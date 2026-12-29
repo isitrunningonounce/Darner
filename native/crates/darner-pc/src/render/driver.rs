@@ -20,7 +20,10 @@ use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::System::Memory::{MEM_COMMIT, MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQuery};
 use windows::Win32::System::ProcessStatus::K32GetMappedFileNameW;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetThreadTimes, OpenThread, THREAD_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetThreadPriority, GetThreadTimes, OpenThread, SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_BELOW_NORMAL, THREAD_QUERY_LIMITED_INFORMATION,
+    THREAD_SET_INFORMATION,
+};
 use windows::core::Interface;
 
 use crate::d3d::err;
@@ -205,7 +208,12 @@ impl Place {
     }
 }
 
-/// The time the threads of this process took that the driver compiles on with behind everybody.
+/// The threads of this process that the driver compiles on with behind everybody.
+fn its_threads() -> Vec<u32> {
+    darner_loader::Thread::others().iter().filter(|t| t.name().starts_with("D3D Background")).map(|t| t.id()).collect()
+}
+
+/// The time they took.
 pub(super) fn behind() -> Duration {
     let of = |id| {
         // SAFETY: a handle for the one question, closed behind it.
@@ -219,7 +227,92 @@ pub(super) fn behind() -> Duration {
             Some(Duration::from_nanos((hundreds(kernel) + hundreds(user)) * 100))
         }
     };
-    darner_loader::Thread::others().iter().filter(|t| t.name().starts_with("D3D Background")).filter_map(|t| of(t.id())).sum()
+    its_threads().into_iter().filter_map(of).sum()
+}
+
+/// What `DARNER_PC_RENDER_BEHIND` says of the driver's threads: `1` keeps them to few processors and leaves their rank, `2` ranks them lower as well. Without
+/// it, or with `0`, they are left alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Behind {
+    Free,
+    Apart,
+    Ranked,
+}
+
+impl Behind {
+    pub(super) fn wanted() -> Behind {
+        Self::of(std::env::var("DARNER_PC_RENDER_BEHIND").ok().as_deref())
+    }
+
+    fn of(word: Option<&str>) -> Behind {
+        match word.map(str::trim) {
+            Some("1") => Behind::Apart,
+            Some("2") => Behind::Ranked,
+            _ => Behind::Free,
+        }
+    }
+}
+
+/// How the driver's threads were found and are kept.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Kept {
+    threads: usize,
+    /// The lowest and the highest rank they had.
+    ranks: (i32, i32),
+    /// So many are ranked anew.
+    changed: usize,
+    /// So many Windows would not rank anew.
+    refused: usize,
+    /// The processors they are kept to (nought: all).
+    processors: usize,
+}
+
+impl std::fmt::Display for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Kept { threads, ranks: (low, high), changed, refused, processors } = self;
+        write!(f, "the driver's own threads: {threads}, ranked {low} to {high}, {changed} of them now {}", THREAD_PRIORITY_BELOW_NORMAL.0)?;
+        if *refused > 0 {
+            write!(f, ", {refused} Windows leaves as they are")?;
+        }
+        if *processors > 0 { write!(f, "; kept to {processors} processors") } else { write!(f, "; on any processor") }
+    }
+}
+
+/// The rank such a thread is to have, if not the one it has. Not above the game's, and not idle either: one that has a lock and never gets to run while the
+/// game keeps every processor busy holds up whoever wants that lock. Where they have few processors they can take no more than those, so there the low ones
+/// are raised, to be through with it soon. Elsewhere only high ones are changed.
+fn rank(has: i32, apart: bool) -> Option<THREAD_PRIORITY> {
+    let to = THREAD_PRIORITY_BELOW_NORMAL;
+    (has > to.0 || apart && has < to.0).then_some(to)
+}
+
+/// Has the driver's threads make way for the game's while that is played. For some ten minutes after a start they compile again what the driver learnt, on
+/// four to six of sixteen processors, and take from the other thread of each core they are on, whatever their rank. So they get few processors, and what
+/// they do is done later by that, not left out. What there is to say: something changed since `last`.
+pub(super) fn give_way(how: Behind, last: &mut Option<Kept>) -> Option<Kept> {
+    if how == Behind::Free {
+        return None;
+    }
+    let mut kept = Kept { ranks: (i32::MAX, i32::MIN), ..Kept::default() };
+    for id in its_threads() {
+        // SAFETY: a handle to rank the thread and to say where it runs, closed behind it.
+        unsafe {
+            let Ok(thread) = OpenThread(THREAD_QUERY_LIMITED_INFORMATION | THREAD_SET_INFORMATION, false, id) else { continue };
+            kept.threads += 1;
+            let few = crate::system::cores::set_apart(thread.0);
+            kept.processors = few.unwrap_or(kept.processors);
+            let has = GetThreadPriority(thread);
+            kept.ranks = (kept.ranks.0.min(has), kept.ranks.1.max(has));
+            if how == Behind::Ranked
+                && let Some(to) = rank(has, few.is_some())
+            {
+                *(if SetThreadPriority(thread, to).is_ok() { &mut kept.changed } else { &mut kept.refused }) += 1;
+            }
+            let _ = CloseHandle(thread);
+        }
+    }
+    let same = last.replace(kept).is_some_and(|was| (was.threads, was.refused, was.processors) == (kept.threads, kept.refused, kept.processors));
+    (kept.threads > 0 && (kept.changed > 0 || !same)).then_some(kept)
 }
 
 /// Thousandths of a millisecond a second, by the last two looks.
@@ -284,6 +377,57 @@ fn forget_in(local: &Path, names: &[String]) -> u64 {
 mod tests {
     use super::*;
     use crate::render::testgpu::Gpu;
+
+    #[test]
+    fn the_drivers_threads_make_way_and_no_others() {
+        let (stop, wait) = std::sync::mpsc::channel::<()>();
+        let (says, ids) = std::sync::mpsc::channel();
+        let wait = std::sync::Arc::new(std::sync::Mutex::new(wait));
+        let start = |name: &str| {
+            let (says, wait) = (says.clone(), wait.clone());
+            // SAFETY: the thread's own number.
+            let work = move || {
+                says.send(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() }).unwrap();
+                let _ = wait.lock().unwrap().recv();
+            };
+            let thread = std::thread::Builder::new().name(name.into()).spawn(work).unwrap();
+            (thread, ids.recv().unwrap())
+        };
+        let (its, id) = start("D3D Background Thread 7");
+        let (other, others_id) = start("pc-some-thread");
+        // SAFETY: a question about a thread that waits.
+        let rank = |id| unsafe {
+            let thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, id).unwrap();
+            let rank = GetThreadPriority(thread);
+            let _ = CloseHandle(thread);
+            rank
+        };
+        let mut last = None;
+        assert_eq!((give_way(Behind::Free, &mut last), rank(id)), (None, 0));
+        assert!(give_way(Behind::Apart, &mut last).is_some_and(|said| said.threads >= 1 && said.changed == 0));
+        assert_eq!(rank(id), 0, "only its processors");
+        let said = give_way(Behind::Ranked, &mut last).expect("it is ranked anew");
+        assert!(said.threads >= 1 && said.changed >= 1 && said.ranks.1 >= 0, "{said:?}");
+        assert_eq!((rank(id), rank(others_id)), (THREAD_PRIORITY_BELOW_NORMAL.0, 0));
+        assert_eq!(give_way(Behind::Ranked, &mut last), None, "that is said already");
+        assert_eq!(its_threads().iter().filter(|&&t| t == id || t == others_id).count(), 1);
+        drop(stop);
+        its.join().unwrap();
+        other.join().unwrap();
+    }
+
+    #[test]
+    fn what_is_said_of_them() {
+        let kept = Kept { threads: 6, ranks: (-15, 0), changed: 6, refused: 0, processors: 2 };
+        assert_eq!(kept.to_string(), "the driver's own threads: 6, ranked -15 to 0, 6 of them now -1; kept to 2 processors");
+        let kept = Kept { threads: 6, ranks: (-1, 0), changed: 0, refused: 1, processors: 0 };
+        assert_eq!(kept.to_string(), "the driver's own threads: 6, ranked -1 to 0, 0 of them now -1, 1 Windows leaves as they are; on any processor");
+        assert_eq!([None, Some("0"), Some(" 1 "), Some("2")].map(Behind::of), [Behind::Free, Behind::Free, Behind::Apart, Behind::Ranked]);
+        // Never to idle; a low one only comes up where it can take no more than its few processors.
+        let to = Some(THREAD_PRIORITY_BELOW_NORMAL);
+        assert_eq!([0, 2, -1, -2, -15].map(|has| rank(has, true)), [to, to, None, to, to]);
+        assert_eq!([0, 2, -1, -2, -15].map(|has| rank(has, false)), [to, to, None, None, None]);
+    }
 
     #[test]
     fn what_the_driver_kept_for_one_program_goes_and_nothing_else() {

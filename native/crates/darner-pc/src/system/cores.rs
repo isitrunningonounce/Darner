@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::SystemInformation::*;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, SetProcessDefaultCpuSets, SetThreadSelectedCpuSets};
 
@@ -25,6 +26,8 @@ struct One {
     core: u8,
     /// Which last cache it stands under; counted in its group.
     cache: u8,
+    /// The lower, the slower (all alike on most).
+    class: u8,
 }
 
 /// A cache of the third level: its group, the processors under it, and its bytes.
@@ -85,8 +88,8 @@ fn processors() -> Vec<One> {
     // SAFETY: Windows writes as much as it is told there is room for.
     let ask = |at: *mut u8, room, bytes: &mut u32| unsafe { GetSystemCpuSetInformation(at.cast(), room, bytes, GetCurrentProcess(), 0) };
     // `SYSTEM_CPU_SET_INFORMATION`: size, kind (0), then its name, group, number, core and last cache.
-    let of = |e: &Vec<u8>| One { id: number(&e[8..12]) as u32, group: number(&e[12..14]) as u16, number: e[14], core: e[15], cache: e[16] };
-    entries(0, ask).iter().filter(|e| e.len() >= 17 && number(&e[4..8]) == 0).map(of).collect()
+    let of = |e: &Vec<u8>| One { id: number(&e[8..12]) as u32, group: number(&e[12..14]) as u16, number: e[14], core: e[15], cache: e[16], class: e[18] };
+    entries(0, ask).iter().filter(|e| e.len() >= 19 && number(&e[4..8]) == 0).map(of).collect()
 }
 
 /// Its caches of the third level.
@@ -140,6 +143,49 @@ pub(crate) fn anywhere() {
     }
 }
 
+/// The processors that others' work beside the game is kept to: whole cores, an eighth of all the PC has, the slowest first, then those of a piece that is
+/// not the game's, then the last ones. (A core's second thread takes from the first, however low it ranks: spread over all cores that work slows them all.)
+/// None where there are too few cores to set one apart.
+fn beside(all: &[One], games: &[u32]) -> Vec<One> {
+    let mut cores: BTreeMap<(u16, u8), Vec<One>> = BTreeMap::new();
+    for one in all {
+        cores.entry((one.group, one.core)).or_default().push(*one);
+    }
+    if cores.len() < LEAST {
+        return Vec::new();
+    }
+    let mut cores: Vec<_> = cores.into_iter().collect();
+    cores.sort_by_key(|(name, of)| (of[0].class, games.contains(&of[0].id), std::cmp::Reverse(*name)));
+    let mut few = Vec::new();
+    for (_, of) in cores {
+        few.extend(of);
+        if few.len() >= all.len() / 8 {
+            break;
+        }
+    }
+    few
+}
+
+/// Keeps a thread of somebody else's to the few processors for such work from now on. How many those are; none where nothing is set apart.
+///
+/// # Safety
+/// A thread's handle that may be told so.
+pub(crate) unsafe fn set_apart(thread: HANDLE) -> Option<usize> {
+    static FEW: OnceLock<Vec<u32>> = OnceLock::new();
+    let few = FEW.get_or_init(|| {
+        if crate::panels::on_wine() {
+            return Vec::new();
+        }
+        beside(&processors(), pieces().map_or(&[], |pieces| &pieces.best)).iter().map(|one| one.id).collect()
+    });
+    if few.is_empty() {
+        return None;
+    }
+    // SAFETY: a wish for the caller's thread, with names Windows gave.
+    let done = unsafe { SetThreadSelectedCpuSets(thread, few.as_ptr(), few.len() as u32) };
+    (done != 0).then_some(few.len())
+}
+
 #[cfg(test)]
 mod tests {
     use windows_sys::Win32::System::Threading::GetProcessDefaultCpuSets;
@@ -149,7 +195,7 @@ mod tests {
     /// `pieces` pieces of `cores` cores with `threads` threads each, and their caches in MiB.
     fn made(cores: usize, threads: usize, sizes: &[u32]) -> (Vec<One>, Vec<Cache>) {
         let each = cores * threads;
-        let one = |n: usize| One { id: 256 + n as u32, group: 0, number: n as u8, core: (n / threads * threads) as u8, cache: (n / each * each) as u8 };
+        let one = |n: usize| One { id: 256 + n as u32, group: 0, number: n as u8, core: (n / threads * threads) as u8, cache: (n / each * each) as u8, class: 0 };
         let under = |(i, mib): (usize, &u32)| (0, ((1u64 << each) - 1) << (i * each), mib << 20);
         ((0..each * sizes.len()).map(one).collect(), sizes.iter().enumerate().map(under).collect())
     }
@@ -178,8 +224,27 @@ mod tests {
         assert_eq!(numbers(4, 2, &[16, 16, 16, 16]), None);
         // A large piece beside a small one (cores that save power, under a cache of their own) is no choice either.
         let (mut all, caches) = made(8, 2, &[32]);
-        all.extend((16..18).map(|n| One { id: 256 + n, group: 0, number: n as u8, core: n as u8, cache: 16 }));
+        all.extend((16..18).map(|n| One { id: 256 + n, group: 0, number: n as u8, core: n as u8, cache: 16, class: 0 }));
         assert!(best(&all, &caches).is_none() && best(&[], &[]).is_none());
+    }
+
+    #[test]
+    fn work_beside_the_game_gets_whole_cores_at_the_end() {
+        let few = |all: &[One], games: &[u32]| beside(all, games).iter().map(|one| one.number).collect::<Vec<_>>();
+        let of = |cores, threads, sizes: &[u32]| made(cores, threads, sizes).0;
+        assert_eq!(few(&of(8, 2, &[32]), &[]), [14, 15]);
+        assert_eq!(few(&of(6, 2, &[32]), &[]), [10, 11]);
+        assert_eq!(few(&of(8, 1, &[32]), &[]), [7]);
+        assert_eq!(few(&of(4, 2, &[8]), &[]), [0u8; 0], "none to spare");
+        // Two pieces: that which is not the game's.
+        let two = of(8, 2, &[32, 96]);
+        assert_eq!(few(&two, &[]), [30, 31, 28, 29]);
+        let second: Vec<u32> = two[16..].iter().map(|one| one.id).collect();
+        assert_eq!(few(&two, &second), [14, 15, 12, 13]);
+        // Slow cores before fast ones, wherever they stand.
+        let mut mixed = of(8, 2, &[32]);
+        mixed[4..].iter_mut().for_each(|one| one.class = 1);
+        assert_eq!(few(&mixed, &[]), [2, 3]);
     }
 
     #[test]
