@@ -208,21 +208,29 @@ fn frame_of(window: HWND) -> Option<[i32; 2]> {
     known.then(|| [size(&all)[0] - size(&inside)[0], size(&all)[1] - size(&inside)[1]])
 }
 
-/// A screen: all of it, and what the taskbar leaves of it.
-fn screen(of: HWND, otherwise: u32) -> (HMONITOR, RECT, RECT) {
+/// A screen: all of it, and what the taskbar leaves of it (`None` if Windows has none to report).
+fn screen(of: HWND, otherwise: u32) -> Option<(HMONITOR, RECT, RECT)> {
     // SAFETY: plain questions; the answer goes into a structure that says its size.
     unsafe {
         let monitor = MonitorFromWindow(of, otherwise);
+        if monitor.is_null() {
+            return None;
+        }
         let mut info: MONITORINFO = std::mem::zeroed();
         info.cbSize = size_of::<MONITORINFO>() as u32;
-        GetMonitorInfoW(monitor, &mut info);
-        (monitor, info.rcMonitor, info.rcWork)
+        (GetMonitorInfoW(monitor, &mut info) != 0).then_some((monitor, info.rcMonitor, info.rcWork))
     }
 }
 
 /// The screen it opens on, and what the taskbar leaves of that.
 fn begins_on() -> (RECT, RECT) {
-    super::screens::first().map_or_else(|| { let s = screen(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY); (s.1, s.2) }, |s| (s.all, s.free))
+    super::screens::first().map_or_else(
+        || {
+            screen(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY)
+                .map_or_else(|| { let z = RECT { left: 0, top: 0, right: 0, bottom: 0 }; (z, z) }, |s| (s.1, s.2))
+        },
+        |s| (s.all, s.free),
+    )
 }
 
 fn picture() -> [i32; 2] {
@@ -234,7 +242,8 @@ fn ordinary_place(of: HWND) -> RECT {
     let mut frame = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     // SAFETY: a plain question.
     unsafe { AdjustWindowRectEx(&mut frame, ORDINARY, 0, 0) };
-    place(picture(), &(if of.is_null() { begins_on().1 } else { screen(of, MONITOR_DEFAULTTOPRIMARY).2 }), size(&frame))
+    let free = if of.is_null() { None } else { screen(of, MONITOR_DEFAULTTOPRIMARY).map(|s| s.2) }.unwrap_or_else(|| begins_on().1);
+    place(picture(), &free, size(&frame))
 }
 
 fn move_to(window: HWND, r: &RECT, more: SET_WINDOW_POS_FLAGS) {
@@ -244,14 +253,14 @@ fn move_to(window: HWND, r: &RECT, more: SET_WINDOW_POS_FLAGS) {
 }
 
 /// The screen it is on, and where that lies.
-fn its_screen(window: HWND) -> (isize, [i32; 4]) {
-    let (monitor, r, _) = screen(window, MONITOR_DEFAULTTONEAREST);
-    (monitor as isize, [r.left, r.top, r.right, r.bottom])
+fn its_screen(window: HWND) -> Option<(isize, [i32; 4])> {
+    let (monitor, r, _) = screen(window, MONITOR_DEFAULTTONEAREST)?;
+    Some((monitor as isize, [r.left, r.top, r.right, r.bottom]))
 }
 
-/// Lets it cover the screen it is on.
+/// Lets it cover the screen it is on. Keeps the last known screen if Windows reports none.
 fn cover(window: HWND, more: SET_WINDOW_POS_FLAGS) {
-    let on = its_screen(window);
+    let Some(on) = its_screen(window) else { return };
     // (Before it moves: that brings messages which ask for it.)
     *lock(&SCREEN) = on;
     let [left, top, right, bottom] = on.1;
@@ -384,7 +393,9 @@ extern "system" fn create(
     let window = unsafe { CreateWindowExA(more, class, name, style, at.left, at.top, w, h, none, none, instance, std::ptr::null()) };
     if !window.is_null() {
         WHOLE.store(whole, Release);
-        *lock(&SCREEN) = its_screen(window);
+        if let Some(on) = its_screen(window) {
+            *lock(&SCREEN) = on;
+        }
         WINDOW.store(window as isize, Release);
         super::comfort::dress(window);
         super::iconed(window);
@@ -512,7 +523,7 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
         // Somebody moved it to another screen; or it comes back, and its screen is as large as that no longer.
         WM_WINDOWPOSCHANGED if whole && !is_small(window) => {
             let before = *lock(&SCREEN);
-            if its_screen(window) != before {
+            if its_screen(window).is_some_and(|on| on != before) {
                 cover(window, SWP_NOACTIVATE);
                 says_screen(window);
             }
@@ -568,7 +579,7 @@ pub(crate) fn shows([width, height]: [u32; 2]) {
 
 /// How large the screen is it is on.
 pub(crate) fn screens_size() -> Option<[u32; 2]> {
-    let size = size(&screen(ours()?, MONITOR_DEFAULTTONEAREST).1).map(|n| n.max(0) as u32);
+    let size = size(&screen(ours()?, MONITOR_DEFAULTTONEAREST)?.1).map(|n| n.max(0) as u32);
     (!size.contains(&0)).then_some(size)
 }
 
@@ -629,9 +640,14 @@ mod tests {
 
     #[test]
     fn a_place_no_screen_shows_is_none_to_go_back_to() {
-        let all = screen(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY).1;
+        let all = screen(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY).unwrap().1;
         assert!(on_a_screen(&rect(all.left + 10, all.top + 10, all.left + 700, all.top + 500)));
         assert!(!on_a_screen(&rect(-30_000, -30_000, -29_000, -29_500)));
+    }
+
+    #[test]
+    fn a_missing_screen_is_none_instead_of_zero_rects() {
+        assert!(screen(std::ptr::null_mut(), MONITOR_DEFAULTTONULL).is_none());
     }
 
     #[test]
