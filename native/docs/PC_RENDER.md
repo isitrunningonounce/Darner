@@ -94,7 +94,8 @@ rate is what Windows says of the one the window is on, asked again when that cha
 for the same number of them. Its `auto` begins near 30 frames a second and goes down by a refresh every 48 frames while nearly all of them have the time
 for it; after the first one that does not hold it tries only now and then. Where the screen has a variable rate its next refresh comes only with the
 frame that waits for it, or after 20 ms and more (a laptop stood at 21.5 frames a second that way, its card half idle): after a few such waits the
-clock says when a frame is due. `even` (`by_clock.rs`, after the frame pacer in Vodka) goes by the clock alone: once the middle one of thirty frames takes 6 %
+clock says when a frame is due, and `auto` goes on as `even` does: in whole refreshes a frame that takes 4.1 of them would stay for 5 (an RTX 3080 at 144 Hz
+went to and fro between 36.4 and 29.1 a second). `even` (`by_clock.rs`, after the frame pacer in Vodka) goes by the clock alone: once the middle one of thirty frames takes 6 %
 longer than the limit, each is shown the mean of them and 3 % after the one before, so a slow frame has what a quick one left. Late ones make that time
 longer, room to spare shorter; below 20 a second nothing is held. Neither does anything while frames are generated. The wait lies in the present, so the figures (F3) show it as PRESENT with a
 card that has little to do. Menus are not paced: frames of fewer than 200 draws, if thirty in a row are, as the open map has about that many. `idle.rs`: with `pause_idle`, a game that is paused and untouched for that long makes five frames a second until somebody
