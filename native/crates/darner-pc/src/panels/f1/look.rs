@@ -187,6 +187,8 @@ pub(super) enum Item {
     ZipLogs,
     BugBundle,
     PhonePhotos,
+    /// How screenshots are named (`crate::screenshot::names`): opens the text box.
+    ShotName,
     /// Opens the settings advisor (`super::studio`), where the benchmark is.
     Benchmark,
     /// Player profiles (`crate::panels::f1::base::profiles`): add one, and restart to choose who plays.
@@ -450,7 +452,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("look.section.menu", &["*benchmark", "*see", "*text", "+menu_layout", "+menu_graphs"]),
             ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs", "*bug_bundle", "*phone_photos"]),
-            ("look.section.screenshots", &["+screenshot_folder"]),
+            ("look.section.screenshots", &["+screenshot_folder", "*shot_name"]),
             ("look.section.shaders", &["+preload_workers"]),
         ],
     ),
@@ -1591,6 +1593,7 @@ fn tools_item(key: &str) -> Option<Item> {
         "*zip_logs" => Item::ZipLogs,
         "*bug_bundle" => Item::BugBundle,
         "*phone_photos" => Item::PhonePhotos,
+        "*shot_name" => Item::ShotName,
         // (Else only behind T, Tools, where nobody looks for it and the search does not go.)
         "*benchmark" => Item::Benchmark,
         _ => return None,
@@ -2185,6 +2188,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::ZipLogs
         | Item::BugBundle
         | Item::PhonePhotos
+        | Item::ShotName
         | Item::Benchmark
         | Item::AddPlayer
         | Item::SwitchPlayer
@@ -2846,6 +2850,13 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     run_action(s, item, armed);
                 }
             }
+            Some(Item::ShotName) => {
+                if act & RESET != 0 {
+                    name_shots(s, "");
+                } else if act & CONFIRM != 0 {
+                    open_text_box(s, textbox::Field::ShotName);
+                }
+            }
             Some(Item::Text) => {
                 let now = TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(TEXT_DEFAULT);
                 let n = TEXTS.len();
@@ -2899,7 +2910,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     let page = online::page();
                     match online::run(&s.path, r, step) {
                         online::Done::Note(n) => s.menu.note = (!n.is_empty()).then_some(n),
-                        online::Done::Type(f) => open_text_box(s, f),
+                        online::Done::Type(f) => open_text_box(s, textbox::Field::Online(f)),
                         online::Done::Quiet => {}
                     }
                     if online::page() != page {
@@ -3275,6 +3286,10 @@ fn view(s: &State) -> View {
                         pending: false,
                     }
                 }
+                Item::ShotName => {
+                    let value = crate::screenshot::names();
+                    Line::Row { label: t("look.shot_name.label").to_owned(), values: vec![value.clone()], value, control: Control::Choice, dim: false, pending: false }
+                }
                 Item::KeyboardDriving => {
                     let on = mouse::keyboard_driving_wanted();
                     let pending = on != crate::panels::f1::base::vehicle::keyboard_driving();
@@ -3568,6 +3583,7 @@ fn view(s: &State) -> View {
             let key = tools_action(item).unwrap_or_default();
             (t(&format!("{key}.label")).to_owned(), t(&format!("{key}.about")).to_owned(), Vec::new(), Vec::new())
         }
+        Some(Item::ShotName) => (t("look.shot_name.label").to_owned(), t("look.shot_name.about").to_owned(), Vec::new(), Vec::new()),
         Some(Item::KeyboardDriving) => (
             t("controls.keyboard_driving.label").to_owned(),
             t("controls.about.keyboard_driving").to_owned(),
@@ -4439,8 +4455,11 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
 }
 
 /// Opens the text box for `field`.
-fn open_text_box(s: &mut State, field: online::Field) {
-    let (text, max, masked) = online::field(&s.path, field);
+fn open_text_box(s: &mut State, field: textbox::Field) {
+    let (text, max, masked) = match field {
+        textbox::Field::Online(field) => online::field(&s.path, field),
+        textbox::Field::ShotName => (crate::screenshot::names(), crate::screenshot::LONGEST, false),
+    };
     s.menu.look.typing = Some(textbox::TextBox::new(field, text, max, masked));
     s.menu.look.choosing = None;
 }
@@ -4449,10 +4468,23 @@ fn open_text_box(s: &mut State, field: online::Field) {
 fn close_text_box(s: &mut State, outcome: textbox::Outcome) {
     let Some(tb) = s.menu.look.typing.take() else { return };
     if let textbox::Outcome::Done(text) = outcome {
-        let n = online::commit(&s.path, tb.field, &text);
+        let n = match tb.field {
+            textbox::Field::Online(field) => online::commit(&s.path, field, &text),
+            textbox::Field::ShotName => return name_shots(s, &text),
+        };
         s.menu.note = (!n.is_empty()).then_some(n);
     }
 }
+
+/// How screenshots are named from now on (nothing: as ever), and what the next one would be called.
+fn name_shots(s: &mut State, pattern: &str) {
+    let kept = crate::screenshot::set_names(Some(pattern));
+    menu::set_value(s, SHOT_NAME, kept.as_deref());
+    s.menu.note = crate::screenshot::next_name().map(|name| t("look.shot_name.done").replace("{name}", &name));
+}
+
+/// The menu's file keeps the pattern under this name.
+pub(super) const SHOT_NAME: &str = "screenshot_name";
 
 /// A key of the text box clicked.
 fn text_key(s: &mut State, key: usize) {
@@ -4501,7 +4533,10 @@ pub(super) fn text_poll(s: &mut State, held: u32, pad: u32, before: u32, keys: &
 fn text_box_view(s: &State) -> Option<dmenu::TextBox> {
     let tb = s.menu.look.typing.as_ref()?;
     Some(dmenu::TextBox {
-        title: t(online::field_title(tb.field)).to_owned(),
+        title: match tb.field {
+            textbox::Field::Online(field) => t(online::field_title(field)).to_owned(),
+            textbox::Field::ShotName => t("look.shot_name.title").to_owned(),
+        },
         text: tb.shown(),
         keys: (0..textbox::KEYS).map(|k| tb.label(k)).collect(),
         at: tb.at,

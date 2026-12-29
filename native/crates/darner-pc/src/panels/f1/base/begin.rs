@@ -109,6 +109,7 @@ pub(crate) fn rows(settings: &Path) {
     }
     crate::engine::budget::configure(kept.get("ultrawide").map(String::as_str), kept.get("ultrawide_scale").map(String::as_str));
     super::at_once::begins(&kept);
+    crate::screenshot::set_names(kept.get(super::super::look::SHOT_NAME).map(String::as_str));
     crate::settings::say_the_view(kept.get("view_notice").is_none_or(|v| v != "0"));
     crate::panels::building::tell(kept.get("building_notice").is_none_or(|v| v != "0"));
     crate::settings::let_f7(kept.get("view_key").is_none_or(|v| v != "0"));

@@ -688,6 +688,7 @@ Needs `darner-coop`, `darner-mp` in the native program. Settings: `online\menyoo
 | Shaders: clear and restart | `look.clear_shaders` | works: compiled pipelines only |
 | Zip logs for a bug report | `darner zip-logs` | works; on the bar, in the simple view's footer ("Zip logs"), and a row under Folders in both views |
 | Photos from the phone | F1 only | added here (issue 1274): the JPEGs out of the game's own files into `phone` beside the screenshots (`src/player/photos.rs`); not used in the game yet |
+| Screenshot names | menu `screenshot_name` | added here: a typed pattern with `[date]`, `[time]` and `[number]` (`src/screenshot.rs`); no picture is written over; not used in the game yet |
 | Bug bundle for a picture defect | Ctrl+F12 | added here; a row under Folders in both views, which was used in the game, the keys not yet (`src/bug_bundle.rs`) |
 | Close |  | nat-menu |
 | Save changes |  | nat-menu |

@@ -370,6 +370,8 @@ pub(super) fn reset_all(s: &mut State) {
     if !menu::console_fixed() {
         menu::set_value(s, "console", None);
     }
+    crate::screenshot::set_names(None);
+    menu::set_value(s, super::look::SHOT_NAME, None);
     menu::set_value(s, rig::AUTO_KEY, None);
     menu::set_value(s, rig::OFFERED_KEY, None);
     tracing::info!("settings       menu: every setting reset to its default");
