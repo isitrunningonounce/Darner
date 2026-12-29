@@ -235,7 +235,8 @@ Memory that came from somewhere else is still opened by its address, no more of 
 **Streamed resources.** The engine asks for a resource's chunks all at once and gives them back when it likes, in pieces if it likes: a chunk
 of 64 KiB may come back as 13 parts of 4 KiB and later 3 more. So the pool counts parts, not chunks. What is under 61,442 bytes shares a page with others
 of its side (processor or card), everything else gets pages of its own in blocks of a power of two. 256 MiB of what came back stays filled with
-what was in it, for it is often asked for again.
+what was in it, for it is often asked for again. What came back last goes last, also if it
+had come back before and was used again in between.
 
 - The renderer hears of memory that goes back **before** anybody else can get it (`render::memory_goes`).
 - A place a read is still going to rests until the read has landed (`reads::into`).
