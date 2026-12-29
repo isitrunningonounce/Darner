@@ -79,8 +79,14 @@ fn raw_wanted() -> bool {
 
 pub(super) fn raw_is_there(there: bool) {
     RAW_THERE.store(there, Relaxed);
-    if RAW.load(Relaxed) {
-        tracing::info!("Ray Reconstruction: the raw forms of the programs behind the reflections are {}", if there { "there" } else { "not there: only the picture is cleaned" });
+    // (Without Ray Reconstruction nobody makes them, and nobody misses them.)
+    if !raw_wanted() {
+        return;
+    }
+    if there {
+        tracing::info!("Ray Reconstruction: the raw forms of the programs behind the reflections are there");
+    } else {
+        tracing::warn!("Ray Reconstruction: raw reflections are on in the settings, but not fully in this run: render.raw.pack is missing or can't be read, so only the picture is cleaned");
     }
 }
 
