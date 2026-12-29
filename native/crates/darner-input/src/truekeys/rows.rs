@@ -18,10 +18,10 @@ const ROWS: &[(&str, &str, &str)] = &[
     ("move_down", "foot", "@LS_DOWN"),
     ("move_left", "foot", "@LS_LEFT"),
     ("move_right", "foot", "@LS_RIGHT"),
-    ("look_up", "foot", "GAME_MENU_RIGHT_STICK_UP"),
-    ("look_down", "foot", "GAME_MENU_RIGHT_STICK_DOWN"),
-    ("look_left", "foot", "GAME_MENU_RIGHT_STICK_LEFT"),
-    ("look_right", "foot", "GAME_MENU_RIGHT_STICK_RIGHT"),
+    ("look_up", "common", "@RS_UP"),
+    ("look_down", "common", "@RS_DOWN"),
+    ("look_left", "common", "@RS_LEFT"),
+    ("look_right", "common", "@RS_RIGHT"),
     ("sprint_on_foot", "native", "SPRINT"),
     ("jump_on_foot", "native", "JUMP"),
     ("crouch_on_foot", "native", "DUCK"),
@@ -50,6 +50,14 @@ const ROWS: &[(&str, &str, &str)] = &[
     ("flight_roll_right", "heli", "@ROLL_RIGHT"),
 ];
 
+/// The same for files that had those keys before the groups `@RS_…`, and were left as they are for something of the player's in them.
+const OLDER: &[(&str, &str, &str)] = &[
+    ("look_up", "foot", "GAME_MENU_RIGHT_STICK_UP"),
+    ("look_down", "foot", "GAME_MENU_RIGHT_STICK_DOWN"),
+    ("look_left", "foot", "GAME_MENU_RIGHT_STICK_LEFT"),
+    ("look_right", "foot", "GAME_MENU_RIGHT_STICK_RIGHT"),
+];
+
 /// Whether the list has this row while TrueKeys plays.
 pub fn there_is(row: &str) -> bool {
     ROWS.iter().any(|(name, ..)| *name == row)
@@ -67,12 +75,16 @@ fn is_inner(key: u16) -> bool {
 
 /// The key of a row in this file.
 pub(super) fn key_in(text: &str, row: &str) -> Option<u16> {
-    let (_, section, word) = ROWS.iter().find(|(name, ..)| *name == row)?;
+    ROWS.iter().chain(OLDER).filter(|(name, ..)| *name == row).find_map(|(_, section, word)| key_with(text, section, word))
+}
+
+/// The key whose line in this section has the word.
+fn key_with(text: &str, section: &str, word: &str) -> Option<u16> {
     let mut now = String::new();
     for line in text.lines() {
         if let Some(name) = section_of(line) {
             now = name;
-        } else if now == *section
+        } else if now == section
             && let Some((key, what)) = line.split('#').next().unwrap_or("").split_once('=')
             && what.split_whitespace().any(|w| w.eq_ignore_ascii_case(word))
             && let Some(key) = pad::key_code(key.trim()).filter(|key| !is_inner(*key))
@@ -225,6 +237,9 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), ROWS.len());
+        // The right stick, by the older lines as well.
+        assert_eq!(key_in("[common]\nP = key:Esc\n[foot]\nJ = GAME_MENU_RIGHT_STICK_LEFT\n", "look_left"), Some(u16::from(b'J')));
+        assert_eq!(usual("look_left"), Some(u16::from(b'J')));
         assert!(there_is("reload") && !there_is("walk") && key_in(USUAL, "walk").is_none());
     }
 

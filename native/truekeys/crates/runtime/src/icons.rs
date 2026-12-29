@@ -502,8 +502,7 @@ mod tests {
         for axis in ["SCRIPT_RIGHT_AXIS_X", "FRONTEND_RIGHT_AXIS_X", "GAME_MENU_RIGHT_AXIS_X"] {
             assert!(is_paired_axis(axis));
             assert_eq!(axis_keys(&c, "foot", axis), Some([0x4A, 0x4C]), "{axis}");
-            // The game's own menus read none of what the keys send.
-            assert_eq!(axis_keys(&c, "menu", axis), None);
+            assert_eq!(axis_keys(&c, "menu", axis), Some([0x4A, 0x4C]), "{axis}");
         }
         assert_eq!(axis_keys(&c, "foot", "SCRIPT_RIGHT_AXIS_Y"), Some([0x49, 0x4B]));
         // The radio's rail keeps its wheel.
