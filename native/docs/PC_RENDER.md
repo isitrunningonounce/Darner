@@ -1216,7 +1216,7 @@ was lost, so the log can still name them then.
 | `DARNER_WHAT_LIMITS_FPS=1` | the panel that says what limits the frames (F2) is there from the start |
 | `DARNER_PC_RENDER_DRAIN=<programs>[:n]` | mesh draws of these programs (16 digits each, commas between them, or `all`) go one after another, or `n` at once: for a card that hangs in a long run of them (`drain.rs`) |
 | `DARNER_PC_RENDER_FOG_DOTS=1`, `=0` | with the fog and smoke filter on: lone dots in the fog are taken out on every card, or on none. Without it: on cards of the RX 9000 series only |
-| `DARNER_PC_RENDER_RAW_KEEPS=screen,earlier,bright` | with raw reflections: which of these stay as the engine has them, one or more, to find where a fault comes from: rays of screen space, earlier frames, and samples as they are, without our work on how bright they are (`rr/filters.rs`, `rr/energy.rs`) |
+| `DARNER_PC_RENDER_RAW_KEEPS=screen,earlier,bright,glass` | with Ray Reconstruction: which of these stay as the engine has them, one or more, to find where a fault comes from: rays of screen space, earlier frames, samples as they are, without our work on how bright they are, and how many rays glass gets (`rr/filters.rs`, `rr/energy.rs`) |
 | `DARNER_PC_RENDER_LEARN=0` | tells the driver every second that what it learnt about the programs is of no use any more. It does not stop the driver's own threads: on an RTX 2070 Super they worked as much as before (`driver.rs`) |
 | `DARNER_PC_RENDER_BEHIND=2` | in play the driver's own background threads get a rank just below the game's and are kept to a few processors; `1`: only the processors. Without it they are left alone (being measured: `driver.rs`) |
 | `DARNER_PC_SCALE=<0.2 to 1>` | how much of the output's width and height the title draws itself under its own upscaler (`scale.rs`). Its own is two thirds: 1706x960 for 2560x1440. 1 draws every pixel |
@@ -1331,6 +1331,12 @@ What the model gets besides, each found by a program of the engine's and each by
   Open: ribbed glass flickers at the edges of its ribs with Ray Reconstruction. In a player's clip with the camera still 2.3 % of a door's panes change by more
   than two steps of 255 a picture, against 0.02 % without it; raw reflections make no difference. That these guides do it, as the way ribs face changes from
   point to point, is a guess: the switch is there to find out.
+* **All rays of glass** (`rr/filters.rs`): the engine's step that leaves rays out (`03e3e26783a5799b`) keeps between one and four of each four rays of glass, by the
+  angle it is seen at, the fewest straight on, and others in each frame. Its own filters fill in the rest; without them a pane holds together only
+  while it stands still in the picture. In a player's clip up to a third of the points of a door's pane were dark while the camera turned, and none with raw
+  reflections, which keep every ray of everything. The numbers it goes by for glass are read from memory of ours, so that it keeps all of those; surfaces and
+  water stay as they were. The log: `no ray of glass is left out`. `DARNER_PC_RENDER_RAW_KEEPS=glass` leaves it to the engine. More rays where there is much
+  glass: what that costs is not measured, and nobody has yet seen the game run with it.
 * **How far mirrored light went** (`guides.hlsl`): with a ray for each pixel, one that left the scene counts as far away, and a point the engine left out for its
   budget takes the distance of a neighbour on the same surface. Without that both would move as the mirror itself does, and be smeared as the camera turns.
 * **How mirrored light moves** (`rr/motion.rs`, `rr_motion.hlsl`): where the mirrored thing was in the picture before, from how far the light went and both
