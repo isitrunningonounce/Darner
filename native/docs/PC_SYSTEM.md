@@ -370,9 +370,13 @@ it (`render::being_set`). NVIDIA's driver has crashed there now and then, with a
 
 `system/threads.rs`. The engine lays its threads out for fourteen processors of the console. Here Windows says where they run; only their importance is
 passed on, a little lower where there are few processors, and never below "below normal": what asks for "idle", as the thread that loads the streamed
-world does, would wait for seconds behind other programs and the driver's compiler (`DARNER_TITLE_PRIORITIES=0`: as it asks). What the engine's arithmetic counts on is kept on every thread: numbers next to nothing are
+world does, would wait for seconds behind other programs and the driver's compiler (`DARNER_TITLE_PRIORITIES=0`: as it asks; `=normal`: at normal, a test for a world that comes late with all processors busy). What the engine's arithmetic counts on is kept on every thread: numbers next to nothing are
 nothing. The process asks for waits as short as a millisecond, for its own pixels, and for full speed behind other windows. With `record_side` the
 engine's threads that record and send the drawing are as important as those of its jobs.
+
+`system/behind.rs`. How long those behind the others wait for a processor: a thread of ours stands as high as they do, wants to run every 20 ms, and the
+log's `system:` line says how late it did (`threads behind the others ran ...`) and what the program had of the processors meanwhile. If it is late by
+tens of milliseconds while no read is, the world comes late for want of a processor.
 
 `system/cores.rs`. A processor may be made of pieces with a cache each (a Ryzen 9's two chiplets), and Windows spreads the threads over all of them. The
 menu's row `cores` (`DARNER_CORES=ccd`; `free`, the default: Windows decides) keeps the process to one piece, that with the largest cache, the first where they are

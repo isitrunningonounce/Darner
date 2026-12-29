@@ -51,7 +51,7 @@ impl Counts {
 
 /// What there was between two frames.
 #[derive(Debug, PartialEq)]
-pub(super) struct Since {
+pub(crate) struct Since {
     /// Processors this program kept at work, and all others together.
     ours: f64,
     others: f64,
@@ -67,13 +67,17 @@ impl fmt::Display for Since {
     }
 }
 
-/// Asked once a frame.
+/// Asked once a frame, or once a line of the log.
 #[derive(Default)]
-pub(super) struct Meanwhile(Option<Counts>);
+pub(crate) struct Meanwhile(Option<Counts>);
 
 impl Meanwhile {
+    pub(crate) const fn new() -> Meanwhile {
+        Meanwhile(None)
+    }
+
     /// A frame is over: what there was since the one before it.
-    pub(super) fn frame(&mut self) -> Option<Since> {
+    pub(crate) fn frame(&mut self) -> Option<Since> {
         let now = Counts::now()?;
         let before = self.0.replace(now)?;
         between(&before, &now, std::thread::available_parallelism().map_or(1, usize::from))

@@ -2,6 +2,7 @@
 mod absent;
 mod aim;
 mod alone;
+mod behind;
 pub mod census;
 pub(crate) mod comfort;
 pub(crate) mod cores;
@@ -192,6 +193,7 @@ pub unsafe fn install(hash: &str, base: usize, game: Game) -> Result<(), String>
         store.inspect_err(|why| tracing::warn!("files: textures are unpacked each time, for {} cannot be used: {why}", folder.display())).ok()
     });
     reads::install(reading_threads(), store)?;
+    behind::install(threads::behind());
     let _ = SAYS.set(game.says);
     window::tell(game.messages);
     ending::stops(game.stop);
@@ -234,7 +236,8 @@ pub(crate) fn frame() {
 /// How the game's memory stands, for the log; nothing if it is not ours.
 pub(crate) fn line() -> Option<String> {
     let trap = heap_check::line().or_else(heap_watch::line).map_or_else(String::new, |trap| format!("; {trap}"));
-    (base() != 0).then(|| format!("system: {}; {}; {}{trap}", streamed::line(), reads::line(), memory::line()))
+    let behind = behind::line().map_or_else(String::new, |behind| format!("; {behind}"));
+    (base() != 0).then(|| format!("system: {}; {}; {}{behind}{trap}", streamed::line(), reads::line(), memory::line()))
 }
 
 static SAYS: OnceLock<fn() -> String> = OnceLock::new();
