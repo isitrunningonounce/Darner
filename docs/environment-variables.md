@@ -530,6 +530,7 @@ Each row is read from the code named in its description; most are for investigat
 | `DARNER_ONE_QUEUE` | `1` | unset (off) | The title's compute queues' submissions run on the graphics host queue (one host queue). |
 | `DARNER_OPT_SKIP_UNTOUCHED_LISTS` | `0`, `off` to disable | on | Skips submitting the title's command lists that touch nothing. Logged at start. |
 | `DARNER_PAD_LOG` | any value but `0` | unset (off) | Logs a line when the usages pressed on the Stadia pad change. |
+| `DARNER_PARALLEL_COMPUTE` | `1` | unset (off) | NVIDIA cards with ray tracing on only, for now to be tried out: the title's own asynchronous compute runs beside more recording threads than its five (`native/crates/darner-pc/src/engine/parallel.rs`). Without it that is held off whenever there are more. With it, while Reflex is on, how long a tick waits is always Darner's own reckoning (`render/lead.rs`), not the driver's or Streamline's, and `boost` rests: without that the delay mostly grows. (With Reflex off, and no frame generation of NVIDIA's that needs it, nobody waits, and the delay may grow.) The log says `parallel compute: on`, or why it stays off. |
 | `DARNER_PRELOAD_CPU` | as `DARNER_PRELOAD_THREADS` | unset | Does nothing in the game any more: `darner.exe` makes all shaders before play ([kept shaders](kept-shaders.md)). |
 | `DARNER_RAM_CHECK` | `0` | unset (on) | `0` never says that the memory runs below its rating. |
 | `DARNER_REBAR_POOLS` | `1` | unset (off) | The title's write-combined heap as card memory the CPU maps, with ReBAR on. Read once. |

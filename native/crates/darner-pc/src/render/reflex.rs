@@ -3,7 +3,7 @@
 //! The driver holds the engine's thread at the start of a tick of the game until the card can take the frame that tick makes, so what the player
 //! does is read as late as it can be. For that it is called there, and it is told where a frame's simulation, its lists and its present begin and end,
 //! each time with the frame's number. While we make pictures between the engine's, the driver takes each present for a frame and never holds a tick: how long
-//! one waits is our own reckoning then ([`lead`]). The number is given at the tick and goes along with the frame:
+//! one waits is our own reckoning then ([`lead`]), and beside parallel compute it always is ([`always`]). The number is given at the tick and goes along with the frame:
 //!
 //! * the tick's thread turns the frame heaps once the frame is built ([`frame_built`]);
 //! * the engine's thread that draws takes it from there as it begins ([`posting`]), and puts it into a queue;
@@ -164,9 +164,23 @@ pub(super) fn generates(ours: bool) {
     GENERATES.store(ours, Relaxed);
 }
 
+/// Beside the title's async compute ticks wait by our own reckoning whoever makes pictures between the engine's, or nobody. With the driver's or
+/// Streamline's wait it makes frames shorter, but mostly takes longer from a tick until the card is through (`docs/PC_RENDER.md`, "Reflex").
+fn always() -> bool {
+    crate::engine::threads::parallel_compute()
+}
+
+/// The driver behind Streamline was told to hold nobody, and does.
+static HOLDS_NOBODY: AtomicBool = AtomicBool::new(false);
+
 /// Whether ticks wait by our own reckoning.
 pub(super) fn ours() -> bool {
-    ACTIVE.load(Relaxed) && !BY_STREAMLINE.load(Relaxed) && GIVEN.load(Relaxed) & OURS != 0
+    ACTIVE.load(Relaxed) && leads(GIVEN.load(Relaxed), BY_STREAMLINE.load(Relaxed), HOLDS_NOBODY.load(Relaxed))
+}
+
+/// The same, for a mode that is on. Behind Streamline only once the driver there holds nobody: else a tick would wait twice.
+fn leads(given: u8, by_streamline: bool, holds_nobody: bool) -> bool {
+    given & OURS != 0 && (!by_streamline || holds_nobody)
 }
 
 fn mode(value: Option<f64>) -> u8 {
@@ -200,7 +214,7 @@ fn boosted(mode: u8, ours: bool) -> bool {
 }
 
 fn api() -> Option<Way> {
-    let wanted = if RESTS.load(Relaxed) { OFF } else { waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed)) };
+    let wanted = if RESTS.load(Relaxed) { OFF } else { waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed) || always()) };
     if GIVEN.load(Acquire) != wanted {
         give(wanted);
     }
@@ -234,7 +248,9 @@ fn give(wanted: u8) {
             let answer = streamline::reflex_set(wanted.into());
             let raised = if wanted > WANTED.load(Relaxed) { " (its generated pictures need it, so it is on although the setting says off)" } else { "" };
             tracing::info!("Reflex by Streamline: low latency mode {}{raised}, answer {answer}", ["off", "on", "on, with boost"][usize::from(wanted.min(BOOST))]);
-            on && answer == 0
+            let on = on && answer == 0;
+            HOLDS_NOBODY.store(on && ours && always() && holds_nobody(wanted == BOOST), Relaxed);
+            on
         }
         None => false,
         Some(Err(why)) => {
@@ -276,6 +292,22 @@ fn give(wanted: u8) {
     lead::anew();
     ACTIVE.store(active, Relaxed);
     GIVEN.store(given, Release);
+}
+
+/// Streamline has the mode on, without which it generates nothing; the driver behind it is told to hold nobody, since we do. Its sleep then ends at once.
+/// (`boost` rests as long, see [`boosted`].) `false`: it does not, and Streamline's sleep stays the one that waits.
+#[cold]
+fn holds_nobody(boost: bool) -> bool {
+    let Ok(api) = API.get_or_init(load).as_ref().inspect_err(|why| tracing::warn!("Reflex: the wait stays Streamline's: {why}")) else { return false };
+    let mut mode = SleepMode { version: version::<SleepMode>(), low_latency: 0, boost: 0, least_us: 0, markers: 1, least_queue_time: 0, rest: [0; 30] };
+    // SAFETY: the renderer's device, and a structure of the version it names.
+    let answer = unsafe { (api.set_sleep_mode)(api.device as *mut c_void, &mut mode) };
+    if answer == 0 {
+        tracing::info!("Reflex: the wait is ours, and the driver holds nobody behind Streamline{}", if boost { "; boost rests as long" } else { "" });
+    } else {
+        tracing::warn!("Reflex: the wait stays Streamline's: the driver refuses to hold nobody: {answer}");
+    }
+    answer == 0
 }
 
 fn load() -> Result<Api, String> {
@@ -409,6 +441,9 @@ fn tick_begins() {
         // (Its sleep is told which frame it is for.)
         Way::Streamline => {
             let frame = number();
+            if ours() {
+                lead::waits(frame);
+            }
             (streamline::reflex_sleep(frame), frame)
         }
         Way::Driver(_) if ours() => {
@@ -609,6 +644,19 @@ mod tests {
         assert_eq!([OFF, ON, BOOST].map(|m| waited(m, true)), [OFF, ON | OURS, BOOST | OURS]);
         assert_eq!([OFF, ON, BOOST].map(|m| boosted(m, false)), [false, false, true]);
         assert_eq!([OFF, ON, BOOST].map(|m| boosted(m, true)), [false; 3]);
+    }
+
+    #[test]
+    fn behind_streamline_the_wait_is_ours_only_once_the_driver_holds_nobody() {
+        let given = waited(ON, true);
+        assert!(leads(given, false, false) && leads(given, false, true));
+        assert!(!leads(given, true, false) && leads(given, true, true));
+        // The setting is off, but what Streamline generates needs the mode: that wait is ours as well.
+        assert!(leads(waited(meant(OFF, true), true), true, true));
+        // Off, or the driver's own: nobody waits by our reckoning.
+        for given in [waited(OFF, true), waited(ON, false), waited(BOOST, false)] {
+            assert!(!leads(given, false, true) && !leads(given, true, true));
+        }
     }
 
     #[test]

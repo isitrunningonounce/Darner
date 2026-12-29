@@ -107,7 +107,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Particle quality | `particle_quality` | works |
 | Subsurface scattering | `subsurface_scatter_quality` | works |
 | Tessellation | `tessellation` | works |
-| Asynchronous compute | `async_compute_enabled` | does nothing with more than the engine's own recording threads, as it is by default: its switch is held off then (`engine/threads.rs`) |
+| Asynchronous compute | `async_compute_enabled` | does nothing with more than the engine's own recording threads, as it is by default: its switch is held off then (`engine/threads.rs`), unless `DARNER_PARALLEL_COMPUTE=1` on an NVIDIA card with ray tracing on |
 | Light through thin surfaces | `alpha_transmission` | works |
 | Ray-tracing structure quality | `bvh_quality` | works |
 | Damage models | `damage_models_enabled` | works |

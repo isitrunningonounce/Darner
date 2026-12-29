@@ -35,8 +35,8 @@
 //!    done right after its last (`darner_loader::call_after`): the same
 //!    call, or a copy of the last element where the title makes them alike.
 //!
-//! Async compute is turned off by the title's own switch: each recording
-//! thread would have a second context for it, and the title has twelve
+//! Async compute is turned off by the title's own switch, unless
+//! [`super::parallel`] makes room for it: each recording thread would have a second context for it, and the title has twelve
 //! track slots for all its contexts (the render thread's and five threads'
 //! two each are eleven).
 //!
@@ -68,10 +68,18 @@ static LIVE: OnceLock<Live> = OnceLock::new();
 /// See [`one_queue`].
 static ONE_QUEUE: AtomicBool = AtomicBool::new(false);
 
-/// Async compute was switched off with the threads: all the title draws and computes goes to the graphics queue. For good, once [`recording_threads`]
+/// Async compute was switched off with the threads ([`super::parallel`] leaves it on): all the title draws and computes goes to the graphics queue. For good, once [`recording_threads`]
 /// is through; `false` where the title keeps its own threads.
 pub(crate) fn one_queue() -> bool {
     ONE_QUEUE.load(Ordering::Relaxed)
+}
+
+/// See [`parallel_compute`].
+static PARALLEL: AtomicBool = AtomicBool::new(false);
+
+/// The title's async compute runs beside the added threads ([`super::parallel`]). For good, once [`recording_threads`] is through.
+pub(crate) fn parallel_compute() -> bool {
+    PARALLEL.load(Ordering::Relaxed)
 }
 
 /// The element of an added thread (its number among the added ones, its
@@ -786,6 +794,7 @@ extern "system" fn async_queue(this: usize, b: usize, c: usize, d: usize) -> usi
         for slot in BUILT + 1..(async_queue_size(live.table) - q.events_at) / 8 {
             ((this + q.events_at + slot * 8) as *mut usize).write(create());
         }
+        super::parallel::queue_made(this, std::mem::transmute::<usize, extern "system" fn(usize) -> usize>(live.base + live.table.slot_viewports.allocate));
         result
     }
 }
@@ -908,9 +917,12 @@ pub fn recording_threads(base: usize) {
 
     match place(s, base, tls, threads) {
         Ok(replayed) => {
-            ONE_QUEUE.store(true, Ordering::Relaxed);
+            let parallel = super::parallel::asked();
+            PARALLEL.store(parallel, Ordering::Relaxed);
+            ONE_QUEUE.store(!parallel, Ordering::Relaxed);
             tracing::info!(
-                "recording threads: {threads} (index bytes {added:?} for the added ones), {replayed} setters reach each; async compute off"
+                "recording threads: {threads} (index bytes {added:?} for the added ones), {replayed} setters reach each; async compute {}",
+                if parallel { "on" } else { "off" }
             );
         }
         Err(e) => tracing::warn!("recording threads: {e}; the title keeps its {BUILT}"),
@@ -1021,7 +1033,13 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
         .map_err(|e| format!("the state record's clearing at title+{:#x} not replaced: {e}", s.track_made.rva))?;
     patch("the contexts' slot mask", s.context_slots.rva, s.context_slots.old, &with_last(&s.context_slots, &[((1u32 << threads) - 1) as u8]))?;
     detour("frame_run_render_phases", s.run_phases, run_phases as *const () as usize, &RUN_PHASES)?;
-    patch("async compute's switch", s.async_compute.rva, s.async_compute.old, &with_last(&s.async_compute, &[0]))?;
+    if super::parallel::asked() {
+        // SAFETY: as above.
+        unsafe { super::parallel::install(base, threads) }.map_err(|e| format!("parallel compute: {e}"))?;
+        tracing::info!("parallel compute: on, for {threads} recording threads");
+    } else {
+        patch("async compute's switch", s.async_compute.rva, s.async_compute.old, &with_last(&s.async_compute, &[0]))?;
+    }
     patch("the count", s.count.rva, s.count.old, &with_last(&s.count, &(threads as u32).to_le_bytes()))?;
     Ok(s.replay.len())
 }

@@ -66,6 +66,12 @@ impl Radeon {
 
 static RADEON: OnceLock<Option<Radeon>> = OnceLock::new();
 static RDNA4: OnceLock<bool> = OnceLock::new();
+static IS_NVIDIAS: OnceLock<bool> = OnceLock::new();
+
+/// The renderer's card is one of NVIDIA's. (`false` while there is none.)
+pub(super) fn is_nvidias() -> bool {
+    IS_NVIDIAS.get().copied().unwrap_or(false)
+}
 
 /// Whether a card's maker and number are those of an RX 9000 card.
 fn rdna4(vendor: u32, device: u32) -> bool {
@@ -448,6 +454,7 @@ pub(super) fn make() -> Result<(), String> {
         };
         tracing::info!("PC renderer: the card: {name}, {} MiB, driver {version}; {can:x?}", said.DedicatedVideoMemory >> 20);
         renewed::drawn_with(said.VendorId, &name, driver, crate::panels::on_wine());
+        IS_NVIDIAS.get_or_init(|| said.VendorId == driver_profile::NVIDIA);
         RDNA4.get_or_init(|| rdna4(said.VendorId, said.DeviceId));
         if let Some(kind) = *RADEON.get_or_init(|| Radeon::of(said.VendorId, said.DeviceId)) {
             tracing::info!("PC renderer: one of AMD's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);

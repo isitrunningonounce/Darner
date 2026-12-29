@@ -985,7 +985,10 @@ extern "system" fn frame_ends() -> u64 {
         // SAFETY: the engine's thread at the end of its frame, with the context it goes on to use itself.
         with(ctx, false, "the frame's end", |r| unsafe {
             r.rows_in_place();
-            r.move_pictures(super::stale::full());
+            // (A picture's new place is in use from here on, and filled by a list of the graphics queue's: what runs on a compute queue would not wait for it.)
+            if crate::engine::threads::one_queue() {
+                r.move_pictures(super::stale::full());
+            }
             if super::listing::on() {
                 super::listing::lay("-buffers.txt".into(), s.buffers.all().into_bytes());
                 if labels::on() {

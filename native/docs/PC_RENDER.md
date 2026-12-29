@@ -31,7 +31,7 @@ index buffers, root tables and constants, the pipeline or the program, and the m
 only; everything else is compared with what our list has.
 
 There is one main graphics context (`+0x75DEFE8` points at it) which other code of the engine borrows, one graphics and one compute context for each
-recording thread, and more for async compute: 11 in all, 9 without async compute. A recorder belongs to a context, not to a thread.
+recording thread, and more for async compute: 11 in all, 9 without async compute (with eight recording threads 9, and 17 with `DARNER_PARALLEL_COMPUTE=1`). A recorder belongs to a context, not to a thread.
 
 Constants with nothing bound have a record of their own at `+0x75E7540` (views at `+0x75E7570` and `+0x75E7598`): an empty slot is named by
 these, never by nought.
@@ -593,7 +593,7 @@ sides such a change costs the card 2.6 us, with the use named 0.5 us, whatever e
 On an RX 6600, a target of 2560x1440 that is drawn into and goes home costs 47 us that way, and depth 51 us; by way of `DIRECT_QUEUE_COMMON`, which allows
 the same on the graphics queue alone, 1 to 4 us each. So with AMD's cards, where all the title does runs on the graphics queue, that is home for targets and depth (`Tex::near`). (On an NVIDIA card
 `barriers_cost.rs` shows no difference, so there it is not done by itself.)
-It does with the added recording threads, which switch async compute off (`engine::threads::one_queue`); with the title's own five threads
+It does with the added recording threads, which switch async compute off (`engine::threads::one_queue`) unless `DARNER_PARALLEL_COMPUTE=1` keeps it, with NVIDIA's cards alone; with the title's own five threads
 (`DARNER_SUBRENDER_WORKERS=5`) home is `COMMON` for all. What only shaders write, the twins of depth and the files' textures rest in `COMMON` always. Lists
 of ours that say their own barriers (`Recorder::aside`: the upscalers, Ray Reconstruction, the filters of fog and water) get their textures in
 `COMMON`, the one layout the older barriers of AMD's and NVIDIA's libraries can begin with, and give them back in it. Neural rendering and Frame Warp
@@ -984,6 +984,11 @@ ticks are kept as far apart as the card works on a frame. A frame the card is th
 tick waited for one frame too many, and the card stood, again and again. At 2560x1440 (RTX 5070, DLAA, 2x) over the city: 74.0 to 45.7 ms from the tick until the card is
 through, for 38.2 to 36.5 frames of the engine's a second. While Streamline makes the pictures its own sleep is asked. On a card that is not NVIDIA's
 there is no wait, as before.
+
+With `DARNER_PARALLEL_COMPUTE=1` the reckoning is ours always: while Streamline makes the pictures, and while nobody does. Streamline still has the mode on, because
+it generates nothing without it, and its sleep is still called; but the driver behind it is told to hold nobody, so that sleep ends at once. If the
+driver refuses that, the wait stays Streamline's. `boost` rests as long as the wait is ours. At 2560x1440 (RTX 5070, DLSS quality, NVIDIA's 2x) in the city, from the tick until the
+card is through: 36.9 ms without either, 40.5 with parallel compute alone, 38.9 with our wait alone, 34.9 with both; a frame: 23.9, 21.5, 22.2 and 21.0 ms.
 
 What the player wants of the finished picture stands in `laid.rs`, and the same draw does it. `exposure` multiplies the light of the engine's picture, on a
 screen in HDR in nits, on another one with a gamma of 2.2; the interface and the panels stay as they are. `color_temperature` multiplies

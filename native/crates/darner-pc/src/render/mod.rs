@@ -232,6 +232,11 @@ pub(crate) fn card_memory_to_be() -> u64 {
     card::memory_of_the_first()
 }
 
+/// The renderer's card is one of NVIDIA's (`false` while none is chosen).
+pub(crate) fn card_is_nvidias() -> bool {
+    card::is_nvidias()
+}
+
 /// The card runs programs that trace rays (`true` while none is chosen).
 pub(crate) fn card_traces() -> bool {
     card::traces()

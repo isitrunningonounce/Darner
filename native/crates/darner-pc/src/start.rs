@@ -203,9 +203,10 @@ fn set_up() -> Result<Option<usize>, String> {
     let host = darner_input::Host { image: image.clone(), game: at.game.clone(), frame: render::frames::now, world_drawn: render::frames::world_drawn, held_out: panels::open, first_look: scene::menu::first_look, ask: panels::asked, tell: panels::brief, controls_ready: trainer::controls_ready, hold: trainer::hold_controls };
     // SAFETY: the program of this build, by the hash of the file it was made from; nothing of it has run, and this is its first thread.
     unsafe {
-        engine::threads::recording_threads(base);
         render::wine::tells_vkd3d();
         render::card()?;
+        // (Before any hook, and behind the card: whether the engine's compute queues stay goes by that, too.)
+        engine::threads::recording_threads(base);
         scale::install(base)?;
         let hooks = darner_game::hooks::hooks(title::BUILD).ok_or("the engine: there is no table for this build")?;
         render::upscaler::install(base, hooks, settings::upscaler_kept())?;

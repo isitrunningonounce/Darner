@@ -23,6 +23,7 @@ pub(crate) mod jobs;
 pub mod map_cursor;
 pub(crate) mod object_room;
 pub(crate) mod order;
+pub(crate) mod parallel;
 pub mod rain;
 mod rain_range;
 mod ranges;
