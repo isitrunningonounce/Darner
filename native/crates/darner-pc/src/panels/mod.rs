@@ -600,7 +600,7 @@ impl Panels {
             self.painted[4] = self.awards.as_ref().and_then(|view| awards::paint(view, picture)).map(Arc::new);
         }
         if notice_changed {
-            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, Place::Below));
+            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, &[Place::Below]));
         }
         if figures == 0 {
             (self.painted[1], self.overlay) = (None, Default::default());
@@ -629,10 +629,11 @@ impl Panels {
             if figures > 0 {
                 // (The plain panel stands in where Darner's cannot be painted.)
                 let own = self.overlay.pane(&numbers, figures, picture, now);
-                self.painted[1] = own.or_else(|| self.paint(&numbers.page(more), settings::panel_scale(), place));
+                self.painted[1] = own.or_else(|| self.paint(&numbers.page(more), settings::panel_scale(), &[place]));
             }
             if limits {
-                self.painted[3] = self.paint(&limits::page(&numbers, &limits::Also::now()), settings::panel_scale(), other);
+                // (In the middle it covers neither health nor money. It makes way for the figures.)
+                self.painted[3] = self.paint(&limits::page(&numbers, &limits::Also::now()), settings::panel_scale(), &[Place::Top, other, place]);
             }
         }
         let panes: Vec<_> = self.painted.iter().rev().flatten().cloned().collect();
@@ -688,19 +689,15 @@ impl Panels {
     }
 
     /// A panel for the picture as it is; `scale`: of the usual size of its text.
-    fn paint(&mut self, page: &Page, scale: f32, place: Place) -> Option<Arc<Pane>> {
+    /// `places`: the first of them where it does not cover the figures, or the first.
+    fn paint(&mut self, page: &Page, scale: f32, places: &[Place]) -> Option<Arc<Pane>> {
         let [width, height] = self.picture.map(|n| n as f32);
         // Text is a little over a sixtieth of the picture high, and smaller where the panel would not fit.
         let em = (height / 64.0 * scale).min(0.94 * width / page.size[0]).min(0.94 * height / page.size[1]).max(6.0);
         match paint::paint(page, em) {
             Ok((size, texels)) => {
-                let free = [0, 1].map(|i| self.picture[i].saturating_sub(size[i]));
-                let margin = em.round() as u32;
-                let at = match place {
-                    Place::Below => [free[0] / 2, free[1].saturating_sub(4 * margin)],
-                    Place::Left => free.map(|n| margin.min(n)),
-                    Place::Right => [free[0].saturating_sub(margin), margin.min(free[1])],
-                };
+                let figures: Vec<_> = [1, 5].into_iter().filter_map(|n| self.painted[n].as_ref()).map(|pane| (pane.at, pane.size)).collect();
+                let at = beside(places, self.picture, size, em.round() as u32, &figures);
                 Some(Arc::new(Pane { at, size, texels }))
             }
             Err(why) => {
@@ -713,18 +710,53 @@ impl Panels {
     }
 }
 
+/// Where something of this size lies in the picture: at the first of `places` where it covers none of `others` (where each begins, and its size), or
+/// at the first.
+fn beside(places: &[Place], picture: [u32; 2], size: [u32; 2], margin: u32, others: &[([u32; 2], [u32; 2])]) -> [u32; 2] {
+    let free = [0, 1].map(|i| picture[i].saturating_sub(size[i]));
+    let at = |place: &Place| match place {
+        Place::Below => [free[0] / 2, free[1].saturating_sub(4 * margin)],
+        Place::Top => [free[0] / 2, margin.min(free[1])],
+        Place::Left => free.map(|n| margin.min(n)),
+        Place::Right => [free[0].saturating_sub(margin), margin.min(free[1])],
+    };
+    let covers = |at: &[u32; 2]| others.iter().any(|(its, much)| (0..2).all(|i| at[i] < its[i] + much[i] && its[i] < at[i] + size[i]));
+    places.iter().map(at).find(|at| !covers(at)).unwrap_or_else(|| at(&places[0]))
+}
+
 #[derive(Clone, Copy)]
 enum Place {
     /// In the middle, near the lower edge.
     Below,
     Left,
     Right,
+    /// In the middle, at the upper edge.
+    Top,
 }
 
 pub(crate) use f1::in_front;
 
 #[cfg(test)]
 mod tests {
+    use super::{Place, beside};
+
+    #[test]
+    fn the_box_of_f2_is_in_the_middle_and_makes_way_for_the_figures() {
+        let places = [Place::Top, Place::Left, Place::Right];
+        let at = |others: &[([u32; 2], [u32; 2])]| beside(&places, [1920, 1080], [600, 200], 20, others);
+        assert_eq!(at(&[]), [660, 20]);
+        // Figures in a corner leave the middle free; wide ones, or ones in the middle themselves, do not.
+        assert_eq!(at(&[([1600, 20], [300, 400])]), [660, 20]);
+        assert_eq!(at(&[([1200, 20], [700, 400])]), [20, 20]);
+        assert_eq!(at(&[([800, 20], [300, 40])]), [20, 20]);
+        assert_eq!(at(&[([20, 20], [700, 400])]), [1300, 20]);
+        // One that ends where the other begins does not cover it.
+        assert_eq!(at(&[([1260, 20], [600, 400])]), [660, 20]);
+        // Room nowhere: where it would be anyhow.
+        assert_eq!(at(&[([0, 0], [1920, 1080])]), [660, 20]);
+        assert_eq!(beside(&[Place::Below], [1920, 1080], [600, 200], 20, &[]), [660, 800]);
+    }
+
     #[test]
     fn the_first_four_keys_can_be_left_to_mods() {
         let free = |open, ours| (0x70..=0x7b).filter(|&key| super::left_alone(key, open, ours)).collect::<Vec<usize>>();

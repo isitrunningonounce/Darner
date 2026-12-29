@@ -385,7 +385,7 @@ Darner reads controllers one of two ways, and `play.log` says which (`host pads:
 | Key | What it does |
 |---|---|
 | **F1** or **F10** | Opens and closes the F1 menu (it releases the mouse while open). On a pad: Create / View + Options / Menu, or Create / View + LB + RB (section 2). |
-| **F2** | Shows or hides the box that says what limits the frame rate (F1 > Display and info > What limits FPS). |
+| **F2** | Shows or hides the box that says what limits the frame rate (F1 > Display and info > What limits FPS). It is at the top in the middle, or in a corner if the stats are in its way. |
 | **F3** | Shows or hides the stats panel (F1 > Stats panel). |
 | **F4** | Shows or hides the FPS line at the top (FPS and, with frame generation, FG), until the next start; F1 > Display and info > FPS at the top sets whether it shows at start. |
 | **F5** | With mouse and keyboard: keys act as on foot at the wheel, until pressed again (section 1). |
