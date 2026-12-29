@@ -1298,7 +1298,7 @@ under Direct3D's debug layer: no complaint on an NVIDIA card. FSR 4, which wants
 `upscaler = xess` (`xess_scaled.rs`) has Intel's `libxess.dll` do it, from the first folder with it: the one `DARNER_XESS_PATH` names, `xess` beside the program or
 `darner.exe`, and the one `darner get-xess` fills. It is never taken unasked, and not loaded before it is chosen. A context is made at the first picture for its size and for
 what the engine gives (exposure, a mask); the setting is that whose range holds the size and lies nearest. XeSS takes nothing under a third of the output, so for it sizes are
-rounded up to the engine's steps of 8. Is it refused, DLSS or the engine's own does it until the next start. With `DARNER_XESS_PATH` tests have Intel's library take every size F1
+rounded up to whole tiles of 16 pixels (for the others to the nearest; all of the output is all of it). Is it refused, DLSS or the engine's own does it until the next start. With `DARNER_XESS_PATH` tests have Intel's library take every size F1
 offers and make a picture larger: on an NVIDIA card a square lies where it was, and is softer with the jitter turned round.
 
 Ray Reconstruction wants `nvngx_dlssd.dll` beside `nvngx_dlss.dll`. Older fetches of `darner get-dlss` lack it; the driver may have models of its own instead. If the

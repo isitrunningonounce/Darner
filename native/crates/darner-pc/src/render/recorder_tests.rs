@@ -422,6 +422,7 @@ fn whatever_makes_blocks_waits_unasked() {
     let of = |compute, pixel| [compute, None, pixel];
     assert!(waits_for_blocks(of(None, Some(0x7684_dd77_8f02_c82f)), false) && !waits_for_blocks(of(None, Some(0x52)), false));
     assert!(waits_for_blocks(of(Some(0x542c_f11d_9113_c8ad), None), true) && !waits_for_blocks(of(Some(0x54), None), true));
+    assert!([0x6c41_60ea_b4a5_73bb, 0xdc33_a831_d92a_ddd1].into_iter().all(|skin| waits_for_blocks(of(Some(skin), None), true)));
     // (A context keeps the names of the last program of the other kind.)
     assert!(!waits_for_blocks(of(Some(0x542c_f11d_9113_c8ad), Some(0x52)), false) && !waits_for_blocks(of(None, None), true));
 }

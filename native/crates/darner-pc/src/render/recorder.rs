@@ -501,10 +501,18 @@ fn waits_for_windows(pixel: Option<u64>, work: Work) -> bool {
 }
 
 /// The programs that make a picture on the card and pack it into blocks: the one that paints a tile of the ground, the one that puts a skin together, and
-/// the packers (BC1 fast and slow, BC3, BC5, BC7).
+/// the packers (BC1 fast and slow, BC3, BC5, BC7), and the two that spread what clothes leave on the skin over the gaps of its map and copy it.
 const PAINTS_A_TILE: u64 = 0x7684_dd77_8f02_c82f;
-const MAKES_BLOCKS: [u64; 6] =
-    [0x829c_b781_768e_05c0, 0x542c_f11d_9113_c8ad, 0x4e29_6b18_85c3_7b29, 0x9598_8cc1_e16f_1d89, 0xa2fb_d6dd_5d79_1513, 0xba2e_a928_faff_d2b0];
+const MAKES_BLOCKS: [u64; 8] = [
+    0x829c_b781_768e_05c0,
+    0x542c_f11d_9113_c8ad,
+    0x4e29_6b18_85c3_7b29,
+    0x9598_8cc1_e16f_1d89,
+    0xa2fb_d6dd_5d79_1513,
+    0xba2e_a928_faff_d2b0,
+    0x6c41_60ea_b4a5_73bb,
+    0xdc33_a831_d92a_ddd1,
+];
 
 /// Whether a draw or dispatch waits for all in front of it because it makes blocks. Tile after tile and map after map go through the same few textures:
 /// painted, packed, copied to where they stay. The engine's own barriers do not hold these steps apart, and single blocks of one map stood in another

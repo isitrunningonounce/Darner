@@ -258,17 +258,23 @@ extern "system" fn pick() -> u32 {
     told(picked, able, who() != Who::Own)
 }
 
-/// The engine draws in multiples of 8 this way.
-const GRID: i32 = 8;
+/// The engine sorts its picture into tiles of 16 pixels and keeps some of them in textures of half and a quarter of the size. With half a tile at the
+/// edge (1112 lines, Ultra Quality for a screen of 1440) the two did not agree any more: small blocks on skin beside cloth, lines in reflections. So a
+/// part of the output is always whole tiles. (Found by Vodka for reflections.)
+const GRID: i32 = 16;
 
+/// All of the output is all of it, 1080 lines as well.
 fn drawn(output: i32, part: f32) -> i32 {
+    if part >= 1.0 {
+        return output;
+    }
     let steps = (f64::from(output) * f64::from(part) / f64::from(GRID) + 0.5).floor() as i32;
     steps.min(output / GRID).max(1) * GRID
 }
 
 /// The same for `who`: XeSS takes nothing under a third of the output, so for it a size is never rounded down.
 pub(super) fn drawn_for(who: Who, output: i32, part: f32) -> i32 {
-    if who != Who::Xess {
+    if who != Who::Xess || part >= 1.0 {
         return drawn(output, part);
     }
     let steps = (f64::from(output) * f64::from(part) / f64::from(GRID) - 0.01).ceil() as i32;
@@ -347,12 +353,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes_are_in_steps_of_eight_and_never_more_than_the_output() {
+    fn sizes_are_whole_tiles_and_never_more_than_the_output() {
         assert_eq!((drawn(2560, 1.0), drawn(1440, 1.0)), (2560, 1440));
-        assert_eq!((drawn(2560, 2.0 / 3.0), drawn(1440, 2.0 / 3.0)), (1704, 960));
-        assert_eq!((drawn(1080, 1.0), drawn(4, 0.5)), (1080, 8));
-        // A third of 3440 is 1146.7, and XeSS takes no less.
-        assert_eq!([Who::Fsr, Who::Xess].map(|who| drawn_for(who, 3440, 1.0 / 3.0)), [1144, 1152]);
+        assert_eq!((drawn(2560, 2.0 / 3.0), drawn(1440, 2.0 / 3.0)), (1712, 960));
+        assert_eq!((drawn(1920, 2.0 / 3.0), drawn(1080, 2.0 / 3.0)), (1280, 720));
+        assert_eq!([2560, 3440, 1440].map(|n| drawn(n, 0.77)), [1968, 2656, 1104]);
+        assert_eq!((drawn(1080, 1.0), drawn(4, 0.5)), (1080, 16));
+        for output in [720, 1080, 1440, 1600, 2160, 1280, 1920, 2560, 3440, 3840, 5120] {
+            for part in [0.77, 2.0 / 3.0, 0.58, 0.5, 1.0 / 3.0, 0.99] {
+                for who in [Who::Dlss, Who::Fsr, Who::Xess] {
+                    let n = drawn_for(who, output, part);
+                    assert!(n % 16 == 0 && n <= output, "{output} {part}: {n}");
+                }
+            }
+            assert_eq!([Who::Dlss, Who::Xess].map(|who| drawn_for(who, output, 1.0)), [output; 2]);
+        }
+        // A third of 1080 is 360, and XeSS takes no less.
+        assert_eq!([Who::Fsr, Who::Xess].map(|who| drawn_for(who, 1080, 1.0 / 3.0)), [368, 368]);
+        assert_eq!([Who::Fsr, Who::Xess].map(|who| drawn_for(who, 1600, 1.0 / 3.0)), [528, 544]);
         assert_eq!([1.0, 0.5].map(|part| drawn_for(Who::Xess, 2560, part)), [2560, 1280]);
     }
 
