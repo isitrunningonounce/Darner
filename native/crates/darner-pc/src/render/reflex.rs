@@ -188,9 +188,25 @@ fn meant(wanted: u8, needed: bool) -> u8 {
     if needed { wanted.max(ON) } else { wanted }
 }
 
-/// A mode that is on, and who sees to the wait.
-fn waited(mode: u8, generates: bool) -> u8 {
-    if mode != OFF && generates { mode | OURS } else { mode }
+/// Whether `DARNER_REFLEX_LEAD=1` opts in to our own lead-based wait (`lead.rs`) for Reflex `On` without frame generation (off by default).
+pub(super) fn lead_always() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("DARNER_REFLEX_LEAD")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
+    })
+}
+
+/// A mode that is on, and who sees to the wait. While generating frames, both `On` and `On + Boost` use our wait; when opted in via
+/// `DARNER_REFLEX_LEAD=1` without frame generation, only `On` uses our wait so `On + Boost` keeps the driver's clock boost.
+fn waited(mode: u8, generates: bool, lead_on: bool) -> u8 {
+    let ours = match mode {
+        ON => generates || lead_on,
+        BOOST => generates,
+        _ => false,
+    };
+    if ours { mode | OURS } else { mode }
 }
 
 /// Whether the driver is asked for the card's highest clock. Not beside our own wait: asked for it with the low latency mode off, it held pictures back
@@ -200,7 +216,11 @@ fn boosted(mode: u8, ours: bool) -> bool {
 }
 
 fn api() -> Option<Way> {
-    let wanted = if RESTS.load(Relaxed) { OFF } else { waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed)) };
+    let wanted = if RESTS.load(Relaxed) {
+        OFF
+    } else {
+        waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed), lead_always())
+    };
     if GIVEN.load(Acquire) != wanted {
         give(wanted);
     }
@@ -605,8 +625,10 @@ mod tests {
 
     #[test]
     fn the_wait_is_ours_while_we_make_pictures_and_the_mode_is_on() {
-        assert_eq!([OFF, ON, BOOST].map(|m| waited(m, false)), [OFF, ON, BOOST]);
-        assert_eq!([OFF, ON, BOOST].map(|m| waited(m, true)), [OFF, ON | OURS, BOOST | OURS]);
+        assert_eq!([OFF, ON, BOOST].map(|m| waited(m, false, false)), [OFF, ON, BOOST]);
+        assert_eq!([OFF, ON, BOOST].map(|m| waited(m, true, false)), [OFF, ON | OURS, BOOST | OURS]);
+        assert_eq!([OFF, ON, BOOST].map(|m| waited(m, false, true)), [OFF, ON | OURS, BOOST]);
+        assert_eq!([OFF, ON, BOOST].map(|m| waited(m, true, true)), [OFF, ON | OURS, BOOST | OURS]);
         assert_eq!([OFF, ON, BOOST].map(|m| boosted(m, false)), [false, false, true]);
         assert_eq!([OFF, ON, BOOST].map(|m| boosted(m, true)), [false; 3]);
     }

@@ -19,8 +19,10 @@ const STEP: f64 = 0.15;
 const FARTHEST: f64 = 100.0;
 /// A frame may take so many times what lies between two of them, on average, from its tick's beginning until the card is through with it: the card stands
 /// rather than that what the player does is seen later still. With the driver's sleep it was 1.6 to 1.8 times, more where the processor has more to do;
-/// a fixed time was too short there, and too long elsewhere.
+/// a fixed time was too short there, and too long elsewhere. When `DARNER_REFLEX_LEAD=1` is opted in, the ceiling keeps at least [`FLOOR`] milliseconds
+/// above one frame's cadence so 45-100+ FPS GPUs are not choked below the engine's fixed tick + recording pipeline.
 const LIMIT: f64 = 1.75;
+const FLOOR: f64 = 28.0;
 /// Under a frame-rate cap, keep up to this much cushion (ms) between tick completion (`built`) and batch 0 submission (`first`) — covering
 /// recording-to-first-batch plus headroom for CPU tick jitter so frames never miss `Pace`'s present deadline.
 const CAP_CUSHION: f64 = 10.0;
@@ -163,7 +165,7 @@ impl Lead {
         }
     }
 
-    fn done(&mut self, n: u64, now: Instant, cap: Duration) {
+    fn done(&mut self, n: u64, now: Instant, cap: Duration, floor: f64) {
         while let Some(b) = self.batches.pop_front_if(|b| b.n <= n) {
             let before = self.done.unwrap_or(b.sent);
             let is_first = self.first.is_none();
@@ -187,23 +189,23 @@ impl Lead {
             self.worked += ms(now.saturating_duration_since(before.max(b.sent)));
             self.done = Some(now);
             if let Some(frame) = b.ends {
-                self.frame(frame, now, cap);
+                self.frame(frame, now, cap, floor);
             }
         }
     }
 
     /// The last batch given was the last of `frame`.
-    fn whole(&mut self, frame: u64, cap: Duration) {
+    fn whole(&mut self, frame: u64, cap: Duration, floor: f64) {
         match (self.batches.back_mut(), self.done) {
             (Some(b), _) => b.ends = Some(frame),
             // (The card can be through with all of a frame before it is handed over: what makes the pictures between frames takes its time on the thread that
             // draws. Not counted, such a frame was one more to wait for: the next tick began a whole frame late, the card stood, and that made the next one.)
-            (None, Some(done)) if self.first.is_some() => self.frame(frame, done, cap),
+            (None, Some(done)) if self.first.is_some() => self.frame(frame, done, cap, floor),
             _ => {}
         }
     }
 
-    fn frame(&mut self, frame: u64, now: Instant, cap: Duration) {
+    fn frame(&mut self, frame: u64, now: Instant, cap: Duration, floor: f64) {
         let (worked, stood) = (std::mem::take(&mut self.worked), std::mem::take(&mut self.stood));
         let mut early = std::mem::replace(&mut self.early, f64::MAX);
         let first = self.first.take();
@@ -241,8 +243,9 @@ impl Lead {
         self.spread += ((early - self.usual).abs().min(10.0) - self.spread) * 0.05;
         self.usual += (early - self.usual) * 0.1;
         let period = self.work.max(ms(cap));
+        let ceiling = (LIMIT * self.each).max(self.each + floor);
         let wrong = EARLY + SPREADS * self.spread - early;
-        let step = limited(STEP * wrong.clamp(-self.work, self.work), LIMIT * self.each - self.took, self.ready - self.lead);
+        let step = limited(STEP * wrong.clamp(-self.work, self.work), ceiling - self.took, self.ready - self.lead);
         self.lead = (self.lead + step).clamp(0.0, FARTHEST);
         self.last = Some((frame, self.last.map_or(now, |(_, before)| reckoned(before, now, period))));
         for (count, us) in COUNTS.iter().zip([0.001, worked, stood]) {
@@ -277,9 +280,13 @@ pub(super) fn sent(n: u64) {
     lead().sent(n, Instant::now());
 }
 
+fn floor_now() -> f64 {
+    if super::reflex::lead_always() { FLOOR } else { 0.0 }
+}
+
 /// The card is through with signal `n` of the graphics queue.
 pub(super) fn done(n: u64) {
-    lead().done(n, Instant::now(), super::pace::now());
+    lead().done(n, Instant::now(), super::pace::now(), floor_now());
 }
 
 /// Frame `frame` was given to the card whole.
@@ -287,7 +294,7 @@ pub(super) fn whole(frame: u64) {
     if frame == 0 {
         return;
     }
-    lead().whole(frame, super::pace::now());
+    lead().whole(frame, super::pace::now(), floor_now());
 }
 
 /// The mode was switched on or off: what is known is of another time.
@@ -408,7 +415,7 @@ mod tests {
             // What the card got through with until this tick is known to it; the wait is worked out anew as more is.
             loop {
                 for &(n, t) in ends.iter().filter(|&&(_, t)| t <= tick) {
-                    l.done(n, at(t), Duration::ZERO);
+                    l.done(n, at(t), Duration::ZERO, 0.0);
                 }
                 ends.retain(|&(_, t)| t > tick);
                 let left = ms(l.even(frame, at(tick), Duration::ZERO));
@@ -450,12 +457,12 @@ mod tests {
             let sent = start + frame as u32 * Duration::from_millis(33);
             l.frames.push_back(Frame { n: frame, began: sent - Duration::from_millis(10), built: None, waited: 0.0 });
             l.sent(frame, sent);
-            l.done(frame, sent + Duration::from_millis(20), Duration::ZERO);
-            l.whole(frame, Duration::ZERO);
+            l.done(frame, sent + Duration::from_millis(20), Duration::ZERO, 0.0);
+            l.whole(frame, Duration::ZERO, 0.0);
             assert_eq!((l.last.unwrap().0, l.frames.len(), l.work.round(), l.took.round()), (frame, 0, 20.0, 30.0));
         }
         // Nothing was given to the card since: nothing is counted.
-        l.whole(4, Duration::ZERO);
+        l.whole(4, Duration::ZERO, 0.0);
         assert_eq!(l.last.unwrap().0, 3);
     }
 
@@ -476,8 +483,8 @@ mod tests {
                 for (t, what, n) in to_come.drain(..gone) {
                     match what {
                         0 => l.sent(n, at(t)),
-                        1 => l.done(n, at(t), Duration::ZERO),
-                        _ => l.whole(n, Duration::ZERO),
+                        1 => l.done(n, at(t), Duration::ZERO, 0.0),
+                        _ => l.whole(n, Duration::ZERO, 0.0),
                     }
                 }
                 let left = ms(l.even(frame, at(tick), Duration::ZERO));
@@ -535,7 +542,7 @@ mod tests {
                 let began = tick;
                 loop {
                     for &(id, t) in ends.iter().filter(|&&(_, t)| t <= tick) {
-                        l.done(id, at(t), cap);
+                        l.done(id, at(t), cap, 0.0);
                     }
                     ends.retain(|&(_, t)| t > tick);
                     let left = ms(l.even(frame, at(tick), cap));
