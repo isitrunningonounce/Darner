@@ -1,6 +1,7 @@
 //! Three entries in the game's pause menu, before its Settings row: "Achievements" opens their page ([`super::page`]), "Darner menu" the settings',
 //! "Quit game" the same with its "Save and close game" chosen, which waits for a second press.
-//! (Darner's `achievements/pause.rs`, GPL-3.0-or-later.) `DARNER_PAUSE_ENTRIES=0`: none; without achievements the other two.
+//! (Darner's `achievements/pause.rs`, GPL-3.0-or-later.) `DARNER_PAUSE_ENTRIES=0`: none; `achievements`: that one alone; without achievements
+//! the other two.
 //!
 //! Each entry is a copy that the engine's own code makes of the Settings row, with its own memory in place of what it shares with that row and its
 //! text key changed to one of ours; the engine's text lookup, looked at on its way in, answers our keys. Two callbacks of the page (pointers in
@@ -310,6 +311,8 @@ fn swap_slot(at: usize, old: usize, new: usize) -> bool {
 
 /// The program was another one where the entries go, as a mod's changes would make it.
 static CHANGED: AtomicBool = AtomicBool::new(false);
+/// Neither "Darner menu" nor "Quit game" is wanted.
+static ACHIEVEMENTS_ALONE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the entries are missing because of that. (The menu says so.)
 pub(crate) fn changed_by_another() -> bool {
@@ -321,7 +324,9 @@ pub(crate) fn changed_by_another() -> bool {
 /// # Safety
 /// The program of this build is mapped at `base` and nothing of it runs yet.
 pub(crate) unsafe fn install(base: usize) {
-    if !entries_on(std::env::var("DARNER_PAUSE_ENTRIES").ok().as_deref()) {
+    let asked = std::env::var("DARNER_PAUSE_ENTRIES").ok();
+    ACHIEVEMENTS_ALONE.store(achievements_alone(asked.as_deref()), O);
+    if !entries_on(asked.as_deref()) {
         return tracing::info!("pause menu entries: none (DARNER_PAUSE_ENTRIES=0)");
     }
     if !layout_ok(base, crate::scripthook::image_size(base)) {
@@ -594,9 +599,7 @@ unsafe fn inspect_page(host: usize) {
             return;
         }
     };
-    // (Without achievements the other two.)
-    let wanted: &[u32] = if super::kept() { &[ACH_LABEL, MENU_LABEL, QUIT_LABEL] } else { &[MENU_LABEL, QUIT_LABEL] };
-    for &label in wanted {
+    for &label in wanted(super::kept(), ACHIEVEMENTS_ALONE.load(O)) {
         if scene.rows.iter().any(|r| r.label == label) || CLONE_DISABLED.load(O) {
             continue;
         }
@@ -1175,6 +1178,20 @@ fn entries_on(value: Option<&str>) -> bool {
     !matches!(value.map(str::trim), Some("0" | "off" | "false"))
 }
 
+fn achievements_alone(value: Option<&str>) -> bool {
+    value.map(str::trim) == Some("achievements")
+}
+
+/// Our entries, by whether achievements are `kept` and whether theirs is wanted `alone`.
+fn wanted(kept: bool, alone: bool) -> &'static [u32] {
+    match (kept, alone) {
+        (true, false) => &[ACH_LABEL, MENU_LABEL, QUIT_LABEL],
+        (false, false) => &[MENU_LABEL, QUIT_LABEL],
+        (true, true) => &[ACH_LABEL],
+        (false, true) => &[],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1192,6 +1209,17 @@ mod tests {
         assert!(entries_on(Some("1")));
         assert!(!entries_on(Some(" 0 ")));
         assert!(!entries_on(Some("off")));
+    }
+
+    #[test]
+    fn the_achievements_entry_can_stand_alone() {
+        assert!(entries_on(Some("achievements")) && achievements_alone(Some(" achievements ")));
+        assert!(!achievements_alone(None) && !achievements_alone(Some("1")) && !achievements_alone(Some("0")));
+        assert_eq!(wanted(true, true), [ACH_LABEL]);
+        assert_eq!(wanted(true, false), [ACH_LABEL, MENU_LABEL, QUIT_LABEL]);
+        // Without achievements nothing of ours is left then.
+        assert!(wanted(false, true).is_empty());
+        assert_eq!(wanted(false, false), [MENU_LABEL, QUIT_LABEL]);
     }
 
     #[test]

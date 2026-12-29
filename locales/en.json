@@ -386,6 +386,7 @@
         "look.pace.2": "2 REFRESHES",
         "look.pace.4": "4 REFRESHES",
         "look.pace.even": "EVEN",
+        "look.pause_entries.achievements": "ACHIEVEMENTS ONLY",
         "look.pause_idle.300": "AFTER 5 MIN",
         "look.pause_idle.60": "AFTER 1 MIN",
         "look.pending_restart": "Some changes apply when the game restarts.",

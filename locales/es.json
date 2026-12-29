@@ -417,6 +417,7 @@
         "look.padbind.not_saved": "Bound until the game closes, but settings.ini was not saved ({0}).",
         "look.padbind.saved": "Takes effect at once. Kept in settings.ini under [controller]; macros are written there too (macro_1 to macro_4).",
         "look.padbind.while_menu": "While F1 is open only F1 menu bindings act, so the menu always keeps its buttons.",
+        "look.pause_entries.achievements": "SOLO LOGROS",
         "look.pause_idle.300": "TRAS 5 MIN",
         "look.pause_idle.60": "TRAS 1 MIN",
         "look.pending_restart": "Hay cambios que se aplican al reiniciar el juego.",

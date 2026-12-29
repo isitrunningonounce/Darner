@@ -415,6 +415,7 @@
         "look.padbind.not_saved": "Ativo até fechar o jogo, mas não foi possível salvar em settings.ini ({0}).",
         "look.padbind.saved": "Vale na hora. Salvo em settings.ini na seção [controller]; macros (macro_1 a macro_4) também ficam lá.",
         "look.padbind.while_menu": "Com o menu F1 aberto, apenas os controles do menu funcionam para evitar travar a navegação.",
+        "look.pause_entries.achievements": "Só conquistas",
         "look.pause_idle.300": "Após 5 min",
         "look.pause_idle.60": "Após 1 min",
         "look.pending_restart": "Algumas mudanças exigem reiniciar o jogo.",

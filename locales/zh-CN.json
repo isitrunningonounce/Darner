@@ -419,6 +419,7 @@
         "look.padbind.not_saved": "本次运行有效，但未能保存 settings.ini（{0}）。",
         "look.padbind.saved": "立即生效。保存在 settings.ini 的 [controller] 段下；宏同样写入此处（macro_1 至 macro_4）。",
         "look.padbind.while_menu": "打开 F1 菜单期间仅响应菜单按键，确保菜单始终可操作。",
+        "look.pause_entries.achievements": "仅成就",
         "look.pause_idle.300": "5 分钟后",
         "look.pause_idle.60": "1 分钟后",
         "look.pending_restart": "部分更改将在游戏重启后生效。",
