@@ -673,6 +673,11 @@ impl Views {
         self.places.of(place)
     }
 
+    /// See [`Places::held`].
+    pub(crate) fn held(&self) -> Vec<(usize, u32)> {
+        self.places.held()
+    }
+
     /// Slot `slot` has been written: whoever borrows it has the same words for it.
     fn tell_borrowers(&self, slot: u32) {
         for place in self.places.borrowers(slot) {

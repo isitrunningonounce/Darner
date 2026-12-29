@@ -109,7 +109,12 @@ pub(super) fn pictures_given_up() -> u64 {
 
 /// See [`Submission::how_far`].
 pub(super) fn how_far() -> Option<String> {
-    STATE.get().map(|s| s.lists.how_far())
+    STATE.get().map(|s| {
+        // (Its list of threads names them by the same numbers. One that took such a lock and does not wait inside of ours has left it held.)
+        let held: String = s.r.views.held().iter().map(|(n, thread)| format!(", {n} by thread {thread}")).collect();
+        let held = if held.is_empty() { ", none".into() } else { held };
+        format!("{}; locks of views held{held}", s.lists.how_far())
+    })
 }
 
 /// Draws, those left out until their pipeline is there, and pipelines made ([`super::figures`]).

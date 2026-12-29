@@ -9,7 +9,9 @@
 //! anything is written there ([`Places::written`]). Nobody borrows from a place that has just changed: it may do so in every frame.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, TryLockError};
+
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
 use super::fast::Map;
 
@@ -29,6 +31,8 @@ pub(crate) struct Places {
     lent: Box<[Mutex<Map<u32, Vec<u32>>>]>,
     /// Whoever writes a view of its own for a place that may borrow, or its words, holds its lock. (Taken before the one above.)
     making: Box<[Mutex<()>]>,
+    /// The thread that took each of those last, for a game that stands still.
+    taker: Box<[AtomicU32]>,
     frame: AtomicU32,
 }
 
@@ -44,6 +48,7 @@ impl Places {
             changed: (0..count).map(|_| AtomicU32::new(0)).collect(),
             lent: (0..SHARDS).map(|_| Mutex::default()).collect(),
             making: (0..SHARDS).map(|_| Mutex::default()).collect(),
+            taker: (0..SHARDS).map(|_| AtomicU32::new(0)).collect(),
             frame: AtomicU32::new(1),
         }
     }
@@ -59,7 +64,17 @@ impl Places {
 
     /// Nobody else writes a view or words for `place` until this is dropped.
     pub(crate) fn making(&self, place: u32) -> MutexGuard<'_, ()> {
-        lock(&self.making[place as usize % SHARDS])
+        let n = place as usize % SHARDS;
+        let making = lock(&self.making[n]);
+        // SAFETY: a plain question about this thread.
+        self.taker[n].store(unsafe { GetCurrentThreadId() }, Relaxed);
+        making
+    }
+
+    /// Which of those locks are held just now, and the thread that took each last. (Nobody is waited for.)
+    pub(crate) fn held(&self) -> Vec<(usize, u32)> {
+        let held = self.making.iter().enumerate().filter(|(_, m)| matches!(m.try_lock(), Err(TryLockError::WouldBlock)));
+        held.map(|(n, _)| (n, self.taker[n].load(Relaxed))).collect()
     }
 
     fn lent(&self, lender: u32) -> MutexGuard<'_, Map<u32, Vec<u32>>> {
@@ -141,6 +156,28 @@ impl Places {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_holds_a_lock_can_be_asked_without_waiting() {
+        let p = Places::new(16);
+        assert!(p.held().is_empty());
+        // SAFETY: a plain question about this thread.
+        let me = unsafe { GetCurrentThreadId() };
+        let making = p.making(3);
+        assert_eq!(p.held(), [(3, me)]);
+        // From another thread too, and one that has it next is the one named.
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert_eq!(p.held(), [(3, me)]);
+                let _other = p.making(5);
+                // SAFETY: as above.
+                assert_eq!(p.held(), [(3, me), (5, unsafe { GetCurrentThreadId() })]);
+            });
+        });
+        assert_eq!(p.held(), [(3, me)]);
+        drop(making);
+        assert!(p.held().is_empty());
+    }
 
     #[test]
     fn a_place_borrows_only_what_it_holds_a_copy_of() {
