@@ -336,13 +336,16 @@ static AS_IT_BEGAN: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
 /// Writes a slot's next version beside the one there is, then puts it in its place. What stays is linked.
 fn write(root: &Path, name: &str, shown: Option<&str>, changes: &Changes) -> Result<(), HRESULT> {
     let (slot, patience) = (slot_folder(root, name), Patience::of(PATIENCE));
+    let mut broken = false;
     let (before, highest) = match patience.with(|| latest(&slot)) {
         Ok(before) => {
             let highest = before.as_ref().map_or(0, |before| before.highest);
             (before, highest)
         }
-        // (Or the slot could never be saved to again.)
-        Err(e) if e.kind() == ErrorKind::InvalidData => (None, set_aside(&slot, &patience).map_err(|e| failed(name, &e))?),
+        Err(e) if e.kind() == ErrorKind::InvalidData => {
+            broken = true;
+            (None, versions(&slot).map_err(|e| failed(name, &e))?.first().copied().unwrap_or(0))
+        }
         Err(e) => return Err(failed(name, &e)),
     };
     if before.as_ref().is_some_and(|before| before.name != name) {
@@ -377,6 +380,10 @@ fn write(root: &Path, name: &str, shown: Option<&str>, changes: &Changes) -> Res
         return Err(DISK_FULL);
     }
     let number = highest.checked_add(1).ok_or(NO_ACCESS)?;
+    // (Or the slot could never be saved to again. Not before it is sure that something new comes: without its versions it would pass for empty.)
+    if broken {
+        set_aside(&slot, &patience).map_err(|e| failed(name, &e))?;
+    }
     let shown = shown.or(before.as_ref().map(|before| &*before.shown)).unwrap_or("");
     commit(&slot, number, name, shown, &parts, &patience).map_err(|e| failed(name, &e))?;
     // The versions before it have had their time, but for two: the last one, and the one there was when the game started. If one evening's saves turn out
@@ -389,16 +396,23 @@ fn write(root: &Path, name: &str, shown: Option<&str>, changes: &Changes) -> Res
     Ok(())
 }
 
-/// Puts the versions of a slot out of the way when none of them is whole. Nobody deletes them: somebody may still make something of them. The highest
-/// number among them.
-fn set_aside(slot: &Path, patience: &Patience) -> Io<u64> {
+/// Puts the versions of a slot out of the way when none of them is whole. Nobody deletes them: somebody may still make something of them.
+fn set_aside(slot: &Path, patience: &Patience) -> Io<()> {
     let all = versions(slot)?;
     for number in &all {
         let of = |more: &str| slot.join(format!("v{number}{more}"));
-        patience.with(|| std::fs::rename(of(""), of(".broken")))?;
+        // (One of this number may be there from another time.)
+        let mut to = of(".broken");
+        for n in 2.. {
+            if !to.try_exists()? {
+                break;
+            }
+            to = of(&format!(".broken-{n}"));
+        }
+        patience.with(|| std::fs::rename(of(""), &to))?;
     }
     tracing::warn!("saves: {}: none of its {} versions is whole: they are set aside, and it begins anew", slot.display(), all.len());
-    Ok(all.first().copied().unwrap_or(0))
+    Ok(())
 }
 
 fn commit(slot: &Path, number: u64, name: &str, shown: &str, parts: &[(&str, Part)], patience: &Patience) -> Io<()> {
@@ -925,6 +939,40 @@ mod tests {
         save(8);
         assert_eq!(versions(&slot).unwrap(), [8, 6, 3]);
         assert_eq!(listed(root)[0].bytes(), 1, "only the last one counts for the room there is");
+    }
+
+    /// A slot whose versions are all broken stays as it is when the update is refused.
+    #[test]
+    fn a_refused_update_leaves_a_broken_slot_alone() {
+        let folder = Folder::new();
+        let root = &folder.0;
+        let slot = slot_folder(root, "Player");
+        (1..=3).for_each(|n| write(root, "Player", None, &vec![new("one", &[n])]).unwrap());
+        for number in versions(&slot).unwrap() {
+            std::fs::remove_file(slot.join(format!("v{number}/0"))).unwrap();
+        }
+        let before = versions(&slot).unwrap();
+        assert_eq!(write(root, "Player", None, &vec![new("one", &vec![0; AT_ONCE + 1])]), Err(TOO_MUCH_AT_ONCE));
+        assert_eq!(versions(&slot).unwrap(), before);
+        assert_eq!(latest(&slot).err().map(|e| e.kind()), Some(ErrorKind::InvalidData), "it is broken, not empty");
+        // One that is not refused goes on from the highest number.
+        write(root, "Player", None, &vec![new("one", b"x")]).unwrap();
+        assert_eq!(versions(&slot).unwrap(), [before[0] + 1]);
+    }
+
+    /// Broken ones of the same number are there from another time: the slot can be saved to all the same, and nothing of them is lost.
+    #[test]
+    fn a_slot_that_breaks_twice_can_still_be_saved_to() {
+        let folder = Folder::new();
+        let root = &folder.0;
+        let slot = slot_folder(root, "Player");
+        write(root, "Player", None, &vec![new("one", b"1")]).unwrap();
+        std::fs::remove_file(slot.join("v1/0")).unwrap();
+        std::fs::create_dir_all(slot.join("v1.broken")).unwrap();
+        std::fs::write(slot.join("v1.broken/0"), b"old").unwrap();
+        write(root, "Player", None, &vec![new("one", b"2")]).unwrap();
+        assert_eq!(all(root, "Player"), [("one".into(), b"2".to_vec())]);
+        assert_eq!(std::fs::read(slot.join("v1.broken/0")).unwrap(), b"old");
     }
 
     /// Somebody else has a file open: `others` says with what others may do meanwhile.

@@ -182,7 +182,8 @@ would want one. **Their number must stay 0009000000000001: the saves are filed u
 
 - A change is written into `v<n+1>.new`, flushed, and renamed: a version is there whole or not at all. What the change leaves alone is linked.
 - Reading takes the newest version that is whole and removes nothing. If there are versions and none is whole, that is an error, not an empty slot. The
-  next save into it puts them out of the way (`v<n>.broken`; nobody deletes them, and no version of the game looks at them) and begins anew.
+  next save into it puts them out of the way (`v<n>.broken`, or `v<n>.broken-2` and so on if there is one; nobody deletes them, and no version of the game looks at them) and begins anew.
+  A save that is refused (too large, no room) leaves them where they are.
 - Once the new version is in its place and has been looked at, the ones before it go, but for two: the last one, and the one there was when the game
   started. If a whole evening's saves turn out to be of no use, those of the evening before are still there.
 - **What somebody else has open** just then is waited for, up to five seconds for one thing the game asks (`system/patience.rs`): a virus scanner or a
