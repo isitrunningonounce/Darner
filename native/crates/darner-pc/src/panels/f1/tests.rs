@@ -502,6 +502,38 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     extra::set(state().as_mut().unwrap(), few, 2);
     assert!(menus().contains("fps_behind = 30"), "{}", menus());
     extra::set(state().as_mut().unwrap(), few, 0);
+    // The other game on the televisions, now and at the next start.
+    let tv = extra::start("steam_game_tv").unwrap();
+    assert!(base::ready::not_ready(state().as_ref().unwrap(), look::Item::Start(tv)).is_none() && !crate::television::wanted());
+    extra::set(state().as_mut().unwrap(), tv, 1);
+    assert!(crate::television::wanted() && menus().contains("steam_game_tv = 1"), "{}", menus());
+    crate::television::switch(false);
+    base::begin::rows(&file);
+    assert!(crate::television::wanted());
+    extra::set(state().as_mut().unwrap(), tv, 0);
+    assert!(!crate::television::wanted());
+    // Which game that is: a file of one turns it on, and is known at the next start; a file of none changes nothing, nor does no file.
+    let library = file.with_file_name("steamapps");
+    let exe = library.join("common/A Game/bin/game.exe");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(library.join("appmanifest_7.acf"), "\"AppState\"\n{\n\t\"appid\"\t\t\"7\"\n\t\"name\"\t\t\"A Game\"\n\t\"installdir\"\t\t\"A Game\"\n}\n").unwrap();
+    let name = || crate::television::copy::chosen().map(|game| game.name);
+    let picks = |path: Option<PathBuf>| {
+        let mut held = state();
+        let s = held.as_mut().unwrap();
+        share::start_tv_game_for_test();
+        share::finish_pick(s, Ok(path))
+    };
+    assert!(picks(Some(exe.clone())).contains("A Game"));
+    assert!(crate::television::wanted() && name().as_deref() == Some("A Game") && menus().contains("game.exe"), "{}", menus());
+    picks(None);
+    picks(Some(file.clone()));
+    assert!(crate::television::wanted() && name().as_deref() == Some("A Game"));
+    crate::television::copy::choose(None);
+    base::begin::rows(&file);
+    assert_eq!(name().as_deref(), Some("A Game"), "at the next start");
+    share::tv_game(state().as_mut().unwrap(), None);
+    assert!(!crate::television::wanted() && name().is_none() && !menus().contains("tv_game"), "{}", menus());
     // And F10 alone.
     let switch = extra::start("f10_key").unwrap();
     let opens = || crate::panels::F10_OPENS.load(std::sync::atomic::Ordering::Relaxed);

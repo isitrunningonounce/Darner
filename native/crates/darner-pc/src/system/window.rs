@@ -493,11 +493,19 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
     if message == WM_KEYDOWN && wparam == F7 && lparam & STILL_DOWN == 0 && crate::settings::f7_counts() {
         crate::settings::change_first_person();
     }
+    // (The pointer is the other game's while a television shows that, and it has nothing to point at here.)
+    if message == WM_SETCURSOR && crate::television::has_the_input() && lparam as u16 == HTCLIENT as u16 {
+        // SAFETY: no pointer is one too.
+        unsafe { SetCursor(std::ptr::null_mut()) };
+        return Some(1);
+    }
     if let Some(answer) = MESSAGES.get().and_then(|messages| messages(window, message, wparam, lparam)) {
         return Some(answer);
     }
     let whole = WHOLE.load(Acquire);
     match message {
+        // (It lies above the other game while a television shows that: a click is meant for what is on it.)
+        WM_MOUSEACTIVATE if crate::television::has_the_input() => return Some(MA_NOACTIVATEANDEAT as LRESULT),
         // (All of it is painted anew with every frame.)
         WM_ERASEBKGND => return Some(1),
         // (Windows' own colours may be others now.)

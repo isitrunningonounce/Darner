@@ -41,6 +41,7 @@ mod session;
 pub mod settings;
 pub mod start;
 pub mod system;
+mod television;
 pub mod title;
 // (Its rows are for the menu to call.)
 #[allow(dead_code)]

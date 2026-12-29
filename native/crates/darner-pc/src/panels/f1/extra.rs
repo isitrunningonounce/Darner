@@ -708,6 +708,8 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "quiet_behind", store: Store::Menu, values: OFF_ON, first: None },
     // Fewer frames while another window is in front (`crate::render::behind`).
     Start { key: "fps_behind", store: Store::Menu, values: &[("0", "menu.choice.off"), ("60", "60 FPS"), ("30", "30 FPS")], first: None },
+    // A Steam game of the player's own on the televisions (`crate::television`).
+    Start { key: "steam_game_tv", store: Store::Menu, values: OFF_ON, first: None },
     // The small window while the picture waits for shaders (`crate::panels::building`).
     Start { key: "building_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
     Start { key: "cutscene_gate", store: Store::Menu, values: OFF_ON, first: Some("DARNER_CUTSCENE_GATE") },
@@ -1289,6 +1291,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "f10_key",
     "quiet_behind",
     "fps_behind",
+    "steam_game_tv",
     "building_notice",
     "pace",
     "screenshot_folder",
@@ -1523,6 +1526,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     }
     if o.key == "quiet_behind" {
         super::look::quiet_behind(value == "1");
+        return;
+    }
+    if o.key == "steam_game_tv" {
+        crate::television::switch(value == "1");
         return;
     }
     if o.key == "cutscene_gate" {
