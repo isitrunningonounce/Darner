@@ -50,7 +50,7 @@ fn told() -> Option<[f32; 3]> {
 }
 
 /// Whether the window shows it.
-pub(super) fn on() -> bool {
+pub(crate) fn on() -> bool {
     told().is_some()
 }
 

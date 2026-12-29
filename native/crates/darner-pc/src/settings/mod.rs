@@ -1022,6 +1022,85 @@ extern "system" fn apply(manager: usize, block: *mut u8, flag: u32) -> u64 {
     }
 }
 
+/// The engine's own HDR black level (0 to 100) in its settings.
+const BLACK_LEVEL: usize = 0x488;
+
+/// The engine works out its HDR picture (how bright, how dark, the peak) only when one of these settings changes: +0x25f3140 compares what was with
+/// what is. What it works out at the start is lost, so the picture stays too dark until the player moves one of the sliders in its menu, while that
+/// shows the saved values. Once the world is there, the black level therefore goes one step off and back. (The engine takes it in steps of five: that
+/// is not seen.) That such a step is what helps was found by VODKA.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum HdrStep {
+    Waits,
+    /// The level it had, and the one the engine was given.
+    Off { from: u32, to: u32 },
+    Done,
+}
+
+impl HdrStep {
+    /// What comes next with the engine at `level`, and what it is to be given for that.
+    fn next(self, level: u32) -> (HdrStep, Option<u32>) {
+        match self {
+            // (What cannot be is left alone.)
+            HdrStep::Waits if level > 100 => (HdrStep::Done, None),
+            HdrStep::Waits => {
+                // (Within the same five, for that is all the engine sees; 100 has no other.)
+                let to = if level % 5 == 4 || level == 100 { level - 1 } else { level + 1 };
+                (HdrStep::Off { from: level, to }, Some(to))
+            }
+            HdrStep::Off { from, to } if level == to => (HdrStep::Done, Some(from)),
+            // The player was at it meanwhile, which does the same; or the engine did not take it.
+            HdrStep::Off { .. } | HdrStep::Done => (HdrStep::Done, None),
+        }
+    }
+}
+
+/// Has the engine work out its HDR picture, once ([`HdrStep`]).
+///
+/// # Safety
+/// As for [`hand_over`].
+unsafe fn hdr_takes_its_settings(manager: usize, m: &SettingsManager) {
+    static STEP: Mutex<HdrStep> = Mutex::new(HdrStep::Waits);
+    static SEEN: OnceLock<Instant> = OnceLock::new();
+    let mut step = STEP.lock().unwrap_or_else(PoisonError::into_inner);
+    if *step == HdrStep::Done || !crate::render::hdr::on() || !crate::render::frames::world_drawn() {
+        return;
+    }
+    // SAFETY: by contract.
+    if SEEN.get_or_init(Instant::now).elapsed() < Duration::from_secs(2) || unsafe { waits(manager, m) } {
+        return;
+    }
+    // SAFETY: by contract; the field is this build's.
+    let level = unsafe { Block((manager + m.current_at) as *mut u8).get(BLACK_LEVEL, Kind::U32) } as u32;
+    let (next, given) = step.next(level);
+    *step = next;
+    drop(step);
+    let Some(to) = given else {
+        tracing::info!("settings: the engine's HDR black level is {level} now, and stays");
+        return;
+    };
+    // SAFETY: by contract; the field is this build's.
+    let took = unsafe { give(manager, m, |block| block.put(BLACK_LEVEL, Kind::U32, to.into())) };
+    tracing::info!("settings: HDR: the engine works out its picture anew: black level {level} -> {to}{}", if took { "" } else { " (it has that already)" });
+}
+
+/// Gives the engine a copy of its current settings with something else in it. Whether it changes them.
+///
+/// # Safety
+/// As for [`hand_over`].
+unsafe fn give(manager: usize, m: &SettingsManager, other: impl FnOnce(Block)) -> bool {
+    let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+    let block = copy.as_mut_ptr().cast::<u8>();
+    // SAFETY: as many bytes on both sides, and the copy is ours alone; the function in the keeper's own table, which copies the block.
+    unsafe {
+        std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE);
+        other(Block(block));
+        let table = (manager as *const usize).read();
+        let take: extern "system" fn(usize, *const u8) -> u8 = std::mem::transmute(((table + m.set_slot) as *const usize).read());
+        take(manager, block) & 1 != 0
+    }
+}
+
 /// Something waits for the engine to hear of it.
 static CHANGED: AtomicBool = AtomicBool::new(false);
 static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -1098,7 +1177,10 @@ extern "system" fn asked(manager: usize) -> u64 {
     }
     if let Some(m) = engine::places().ok().and_then(|places| places.settings.as_ref()) {
         // SAFETY: as above.
-        unsafe { look(manager, m) };
+        unsafe {
+            hdr_takes_its_settings(manager, m);
+            look(manager, m);
+        }
     }
     // SAFETY: the engine's function, with its own argument.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(ASKED.load(Relaxed)) };
@@ -1197,6 +1279,21 @@ mod tests {
 
     use super::*;
     use std::os::windows::fs::OpenOptionsExt as _;
+
+    #[test]
+    fn the_hdr_picture_is_worked_out_anew_once_and_the_level_comes_back() {
+        for level in 0..=100 {
+            let (off, Some(to)) = HdrStep::Waits.next(level) else { panic!("{level}: nothing is given") };
+            assert!(to != level && to <= 100, "{level} -> {to}");
+            assert!(to / 5 == level / 5 || level == 100, "{level} -> {to} is seen");
+            assert_eq!(off.next(to), (HdrStep::Done, Some(level)));
+            // The engine did not take it, or the player moved the slider: it is left alone.
+            assert_eq!(off.next(level), (HdrStep::Done, None));
+            assert_eq!(off.next(if level < 50 { 80 } else { 20 }), (HdrStep::Done, None));
+        }
+        assert_eq!(HdrStep::Waits.next(4_000_000), (HdrStep::Done, None));
+        assert_eq!(HdrStep::Done.next(50), (HdrStep::Done, None));
+    }
 
     fn opts(text: &str) -> Vec<Opt> {
         let mut all = options(Path::new("settings.ini"), &file::File::parse(text));
