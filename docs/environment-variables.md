@@ -88,6 +88,8 @@ Set variables in PowerShell before running `darner.exe`, for example `$env:DARNE
 | `DARNER_HAPTICS_LOG` | `0`, `1` | `0` | Logs `PadHaptics` mixer frame rates, drops, and peak levels every 5 seconds. |
 | `DARNER_PAD_EFFECTS_LOG` | `0`, `1` | `0` | Logs PS5 R2 vehicle throttle notch state transitions. |
 
+With the mod **DualSense PS5** (`dualsense-ps5.dll` in the `mods` folder) the native version leaves to it what it does by itself: haptics and vibration, the controller's speaker, and the light bar, each as the mod's own settings say. The triggers stay Darner's. The log says so once at the start.
+
 ### Display, HDR, Upscaling & Frame Generation
 | Variable | Values | Default | Description |
 |---|---|---|---|

@@ -36,6 +36,7 @@ mod mouselook;
 mod native_actions;
 mod options;
 pub mod pad;
+mod pad_mod;
 pub mod pads;
 pub mod pad_bindings;
 mod playstation;
@@ -307,6 +308,7 @@ pub fn stirs() -> bool {
 pub unsafe fn mods_are_in(base: usize) {
     // SAFETY: the caller's promise.
     unsafe { library::look_for_controls(base) };
+    pad_mod::look();
 }
 
 /// The console's controller library, by the name the program has for it.

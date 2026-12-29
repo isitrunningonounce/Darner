@@ -699,6 +699,9 @@ fn pick_bar(title: TitleBar, effects: bool, chosen: Option<[u8; 3]>, configured:
 
 /// The light bar to show: dark where the player wants it so, else [`pick_bar`]'s.
 pub(super) fn lightbar() -> Option<[u8; 3]> {
+    if super::pad_mod::lights() {
+        return None;
+    }
     if super::options::chosen(ControllerOption::LightBarColor) == Some(0.0) {
         return Some([0; 3]);
     }
@@ -2478,9 +2481,11 @@ mod host {
             }
             carrying = carried;
             // Haptics Boost, the same over USB and Bluetooth.
-            let wanted = if carried { (0, 0) } else { super::motor_speeds(kind, asked, haptics::usb::boost()) };
+            // (A mod's too: motor bytes would stop them.)
+            let others = kind == Sony::DualSense && crate::pad_mod::haptics();
+            let wanted = if carried || others { (0, 0) } else { super::motor_speeds(kind, asked, haptics::usb::boost()) };
             let usb_haptics = carried && !bluetooth;
-            let player = if kind != Sony::DualSense {
+            let player = if kind != Sony::DualSense || crate::pad_mod::lights() {
                 None
             } else {
                 super::wanted_player_lights(stars_since.elapsed())
@@ -2493,7 +2498,7 @@ mod host {
                 lightbar: lightbar().or(told.pad.lightbar.and(Some(super::LIGHTBAR_DEFAULT))),
                 audio: PadAudio::new(
                     speaker::audio(id, told.pad.audio.speaker, false),
-                    carried,
+                    carried || others,
                     speaker::mute_light(told.pad.audio.mute_light, muted),
                 ),
                 player,
