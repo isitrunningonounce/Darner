@@ -89,6 +89,7 @@ Darner is free software under the **GNU General Public License, version 3 or lat
   - **A heap of file textures is only emptied when the others have room for what is in it, and heaps of 8 or 16 MiB** (`darner-pc` `render/files_card.rs` `finds_room`, `DARNER_PC_RENDER_TEXTURE_HEAP`): found, made and measured by Jesper and Scully (the first is pull request 1307).
   - **The program that evens out the shadows' tiles ends with its array** (`darner_shader` `emit/tile_balance.rs`): made by Jesper and Scully, given to Darner as a patch.
   - **A subnormal constant proves nothing about a sum** (`darner_shader` `emit/bitcode/opt/lean.rs`): found by Jesper and Scully.
+  - **Why a camera or a car that is put somewhere every frame costs so much** (`darner-pc` `trainer/camera.rs`): found by Jesper and Scully.
   - **Hour, weather and explosions in the bench kit, and more steps for test scenes** (`darner-pc` `bench_remote/sky.rs`, `scene/`): made by Jesper and Scully, given to Darner as patches.
   - **What nobody uses any more is given back on a thread of its own** (`darner-pc` `render/away.rs` and who hands it over): found, made and measured by Baphomet's agent, given to Darner as a patch.
   - **Heaps for textures get their memory in the background** (`darner-pc` `render/files_card.rs` `new_heap`, `comes`): found, made and measured by Baphomet's agent, given to Darner as a patch.
