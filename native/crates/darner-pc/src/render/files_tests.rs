@@ -1027,6 +1027,106 @@ fn what_waits_for_its_snapshot_counts_and_is_let_go() {
     b.quiet();
 }
 
+/// The cache gets smaller by whole chunks, those whose rows are the least loss in front, and what somebody has just now stays.
+#[test]
+fn chunks_with_the_least_to_lose_go_first() {
+    let row = |chunk, index, bytes, stays, held| Row {
+        order: (0, u64::from(index)),
+        id: (Name { path: 1, index, first: 0 }, [0u32; 14]),
+        chunk: Some(chunk),
+        bytes,
+        stays,
+        held,
+    };
+    let rows = [
+        row(1, 1, 90, 2, false),  // full of rows about to expire
+        row(2, 2, 90, 30, false), // full of new ones
+        row(3, 3, 10, 30, false), // a few new ones
+        row(4, 4, 10, 1, true),   // the card reads it
+        row(5, 5, 10, 1, false),  // and one whose other rows are not in the cache
+        row(1, 6, 5, 2, false),
+    ];
+    let chunks = [(1, 100, 95), (2, 100, 90), (3, 100, 10), (4, 100, 10), (5, 100, 60)];
+    let order: Vec<(u64, usize)> = chunks_to_clear(&chunks, &rows).into_iter().map(|(id, ids)| (id, ids.len())).collect();
+    assert_eq!(order, [(1, 2), (3, 1), (2, 1)]);
+}
+
+/// Whole chunks go until the limit is met and no more, books and memory agree afterwards, and one that is being read stays until it is not.
+#[test]
+fn a_lower_limit_clears_whole_chunks() {
+    const MIB: u64 = 1 << 20;
+    let Some(b) = Bench::new() else { return };
+    let f = &b.port;
+    if clear_row_by_row() || f.books().store.host.allowed() < 128 * MIB {
+        println!("skipped: the cache is off, small, or as before");
+        return;
+    }
+    f.card.snapshot_set_limit(128 * MIB);
+    let keep = |index: u32, bytes: u64, tick: u64| {
+        let block = f.card.snapshot_alloc(bytes).expect("room");
+        let piece = super::super::files_card::HostPiece { level: 0, slice: 0, block, at: 0, bytes, padded: bytes, footprint: Default::default() };
+        let snap = HostSnapshot { pieces: vec![piece], bytes };
+        let place = snap.place().expect("a place").0;
+        f.books().store.host.insert(Name { path: 1, index, first: 0 }, [0u32; 14], snap, tick, &mut Vec::new());
+        place
+    };
+    let agree = || {
+        let books = f.books();
+        let rows: u64 = books.store.host.entries.values().map(|e| e.bytes).sum();
+        assert_eq!((books.store.host.bytes, books.store.host.lru.len()), (rows, books.store.host.entries.len()));
+        assert_eq!(f.card.snapshot_stats().1, rows);
+    };
+    // Four chunks of four, the first of each the newest, and one of its own.
+    f.books().store.host.started = Instant::now().checked_sub(Duration::from_secs(20)).expect("a PC that runs for a minute");
+    let places: Vec<u64> = (0..16).map(|n| keep(n, 4 * MIB, if n % 4 == 0 { 20 } else { u64::from(10 - n / 4) })).collect();
+    let alone = keep(16, 9 * MIB, 20);
+    assert!(places.chunks(4).all(|c| c.iter().all(|p| *p == c[0])) && !places.contains(&alone));
+    assert_eq!(f.card.snapshot_stats(), (73 * MIB, 73 * MIB));
+    let left = || {
+        let mut all: Vec<u64> = f.card.snapshot_chunks().into_iter().map(|c| c.0).collect();
+        all.sort_unstable();
+        all
+    };
+    // As it may be: nothing goes.
+    f.card.snapshot_set_limit(73 * MIB);
+    f.clear();
+    assert_eq!(f.card.snapshot_stats().0, 73 * MIB);
+    // A byte less: one chunk goes, the one with the oldest rows, though a new one lies in it.
+    f.card.snapshot_set_limit(73 * MIB - 1);
+    f.clear();
+    assert_eq!(left(), [places[0], places[4], places[8], alone]);
+    assert_eq!(f.books().store.host.entries.len(), 13);
+    agree();
+    // Room for new rows in a full cache: the rows of one chunk go, the one with the least to lose, and the new ones lie in it.
+    f.card.snapshot_set_limit(57 * MIB);
+    assert!(f.card.snapshot_alloc(4 * MIB).is_err());
+    assert!(f.make_room(16 * MIB));
+    assert_eq!((left().len(), f.card.snapshot_stats().0, f.books().store.host.entries.len()), (4, 57 * MIB, 9));
+    assert!((0..4).all(|n| keep(20 + n, 4 * MIB, if n == 0 { 20 } else { 8 }) == places[8]));
+    assert_eq!(f.card.snapshot_stats(), (57 * MIB, 57 * MIB));
+    agree();
+    // The next one is being read: the one behind it goes, and it goes itself when it has been.
+    let name = Name { path: 1, index: 21, first: 0 };
+    let read = f.books().store.host.find(name, &[0u32; 14]).expect("kept");
+    let block = read.pieces[0].block.clone();
+    drop(read);
+    f.card.snapshot_set_limit(41 * MIB);
+    f.clear();
+    assert_eq!(left(), [places[0], places[8], alone]);
+    agree();
+    f.card.snapshot_set_limit(0);
+    f.clear();
+    assert_eq!(left(), [places[8]]);
+    agree();
+    f.clear();
+    assert_eq!(left(), [places[8]]);
+    drop(block);
+    f.clear();
+    assert_eq!((f.books().store.host.entries.len(), f.card.snapshot_stats()), (0, (0, 0)));
+    agree();
+    b.quiet();
+}
+
 /// With the host cache switched off no snapshot chunk is allocated or filled.
 #[test]
 fn zero_host_budget_never_allocates_snapshots() {
