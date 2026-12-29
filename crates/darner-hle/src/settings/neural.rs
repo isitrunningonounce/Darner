@@ -29,7 +29,7 @@ const ROWS: &[(&str, &str, &str)] = &[
     (
         "tone",
         "NR Local Tone",
-        "How much the model may lighten or darken parts of the picture area by area to balance contrast, for example a face in shadow next to a bright window. Higher gives more even, punchier lighting; lower keeps the game's own lighting. At 0% no local tone changes are made. Default: 100%.",
+        "How much the model may lighten or darken parts of the picture area by area to balance contrast, for example a face in shadow next to a bright window. Higher gives more even, punchier lighting; lower keeps the game's own lighting. At 0% no local tone changes are made. If street lamps seem to flash as you drive past them at night, try 25%. Default: 100%.",
     ),
     (
         "structure",
