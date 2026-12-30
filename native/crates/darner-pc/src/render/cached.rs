@@ -90,13 +90,21 @@ pub(super) fn lasting_diff_mode() -> u8 {
 }
 
 /// `DARNER_CACHED_LASTING_WATCH`: on by default (`0` turns it off). Uses `MEM_WRITE_WATCH` on the ordinary half of the frames' data so
-/// `written_back_lasting` copies only the 4 KiB pages the processor wrote since the previous frame.
-pub(super) fn lasting_watch_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        !std::env::var("DARNER_CACHED_LASTING_WATCH")
-            .is_ok_and(|v| ["0", "off", "false", "no"].contains(&v.trim().to_ascii_lowercase().as_str()))
-    })
+/// `written_back_lasting` copies only the 4 KiB pages the processor wrote since the previous frame. Under Wine only with `1`, for a test:
+/// nobody has shown yet that no write is missed there, and each first write to a page costs a signal.
+pub(super) fn lasting_watch_off() -> Option<&'static str> {
+    static OFF: OnceLock<Option<&'static str>> = OnceLock::new();
+    *OFF.get_or_init(|| watch_off(std::env::var("DARNER_CACHED_LASTING_WATCH").ok().as_deref(), crate::panels::on_wine()))
+}
+
+/// Why the pages are not watched, if they are not: what was `said` in the variable, and whether this is Wine.
+fn watch_off(said: Option<&str>, wine: bool) -> Option<&'static str> {
+    let said = said.map(|v| v.trim().to_ascii_lowercase());
+    match said.as_deref() {
+        Some("0" | "off" | "false" | "no") => Some("off by DARNER_CACHED_LASTING_WATCH=0"),
+        Some("1" | "on" | "true" | "yes") => None,
+        _ => wine.then_some("off under Wine; DARNER_CACHED_LASTING_WATCH=1 turns it on"),
+    }
 }
 
 /// Scratch state for `MEM_WRITE_WATCH` incremental copying of `turns.rs` lasting data.
@@ -886,6 +894,16 @@ unsafe fn diff_lines_scalar(from: *const u8, to: *mut u8, shadow: *mut u8, bytes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pages_are_watched_under_wine_only_when_asked_for() {
+        assert_eq!(watch_off(None, false), None);
+        assert!(watch_off(None, true).is_some_and(|why| why.starts_with("off under Wine")));
+        assert_eq!(watch_off(Some(" ON "), true), None);
+        assert_eq!(watch_off(Some("1"), false), None);
+        assert_eq!(watch_off(Some("0"), false), watch_off(Some("off"), true));
+        assert!(watch_off(Some("nonsense"), true).is_some());
+    }
 
     #[repr(align(64))]
     struct Memory([u8; 1 << 14]);

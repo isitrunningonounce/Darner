@@ -1727,10 +1727,8 @@ impl Space {
         // (The tile both kinds share is of the second.)
         let card = (read / GRANULE).min(tiles);
         let own = tiles - card;
-        let watch_off: Option<&'static str> = if !super::cached::lasting_watch_on() {
-            Some("off by DARNER_CACHED_LASTING_WATCH=0")
-        } else if crate::panels::on_wine() {
-            Some("off under Wine")
+        let watch_off: Option<&'static str> = if let Some(why) = super::cached::lasting_watch_off() {
+            Some(why)
         } else if super::cached::checked() {
             Some("off with DARNER_PC_RENDER_CACHED_CHECK=1")
         } else if super::cached::lasting_diff_mode() != 0 {
@@ -3535,7 +3533,7 @@ mod tests {
         let space = Space::new(&gpu.device).expect("the space");
         if space.copies
             || crate::panels::on_wine()
-            || !crate::render::cached::lasting_watch_on()
+            || crate::render::cached::lasting_watch_off().is_some()
             || crate::render::cached::checked()
             || crate::render::cached::lasting_diff_mode() != 0
         {
