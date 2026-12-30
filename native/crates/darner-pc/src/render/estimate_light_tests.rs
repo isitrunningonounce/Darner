@@ -366,6 +366,11 @@ impl Bench {
     }
 
     fn answers_at(&self, view: &View, points: &[Point], texels: &[[u32; 2]]) -> Vec<(V3, V3, bool, u32)> {
+        self.answers_under(view, points, texels, SKY)
+    }
+
+    /// `sky`: what the engine's program had for every ray.
+    fn answers_under(&self, view: &View, points: &[Point], texels: &[[u32; 2]], sky: u32) -> Vec<(V3, V3, bool, u32)> {
         let of = |t: &[u32; 2]| &points[(t[1] * W + t[0]) as usize];
         let count = texels.len() as u32 * RAYS_EACH;
         let ways: Vec<u32> = (0..count).map(|i| (i % RAYS_EACH).wrapping_mul(0x9e37_79b1) >> 6).collect();
@@ -375,7 +380,7 @@ impl Bench {
         const LIST: u32 = 2;
         let begins = [9, 9, 5, 9];
         let list: Vec<u32> = std::iter::repeat_n(0, 5).chain(listed.iter().copied()).collect();
-        let held = [vec![3 << 16, 1 << 16 | LIST], vec![0, 0, listed.len() as u32, 0], begins.to_vec(), list, ways.clone(), probes, vec![SKY; count as usize]].map(|words| {
+        let held = [vec![3 << 16, 1 << 16 | LIST], vec![0, 0, listed.len() as u32, 0], begins.to_vec(), list, ways.clone(), probes, vec![sky; count as usize]].map(|words| {
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             let buffer = committed(&self.gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes.len() as u64, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             self.gpu.write_buffer(&buffer, 0, &bytes);
@@ -725,5 +730,129 @@ fn a_beam_before_the_sky_keeps_its_light() {
     // measured against the still one. Before the edge was held it was 0.16 in the middle and 1.42 for the worst twentieth.
     assert!(calm[1] < 0.1, "it jumps in a picture that does not change: {calm:.4?}");
     assert!(shaking[0] < 0.05 && shaking[1] < calm[1] + 0.05, "a beam before the sky flickers: {shaking:.4?}, still {calm:.4?}");
+    assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
+}
+
+/// The sky by day, brighter than what stands under it.
+const DAY: u32 = 256 | 300 << 9 | 384 << 18 | 16 << 27;
+
+/// A dark garage with a parapet, a lintel and pillars, and before it a street in the sun with a house, a dark hedge and the sky.
+fn garage(from: V3, way: V3) -> (f32, V3, V3) {
+    let mut best = (1000.0, way.map(|v| -v), unpacked(DAY));
+    if way[2] < -1e-6 && from[2] / -way[2] < best.0 {
+        let t = from[2] / -way[2];
+        let y = along(from, way, t)[1];
+        best = (t, [0.0, 0.0, 1.0], if y < 8.0 { [0.03, 0.03, 0.03] } else { [0.5, 0.48, 0.42] });
+    }
+    const DARK: V3 = [0.04, 0.03, 0.025];
+    let mut boxes = vec![
+        ([-40.0, -30.0, 3.0], [40.0, 8.0, 4.0], DARK),
+        ([-40.0, 8.0, 2.3], [40.0, 8.4, 4.0], DARK),
+        ([-40.0, 8.0, 0.0], [-3.0, 8.4, 1.0], DARK),
+        ([3.0, 8.0, 0.0], [40.0, 8.4, 1.0], DARK),
+        ([-40.0, 60.0, 0.0], [-4.0, 70.0, 18.0], [0.7, 0.6, 0.5]),
+        ([4.0, 45.0, 0.0], [40.0, 47.0, 3.5], [0.03, 0.05, 0.02]),
+    ];
+    boxes.extend((-4..5).map(|i| ([i as f32 * 7.0 + 3.0, 8.0, 0.0], [i as f32 * 7.0 + 4.0, 8.8, 3.0], DARK)));
+    for (low, high, light) in boxes {
+        let (mut near, mut far, mut side) = (f32::NEG_INFINITY, f32::INFINITY, 0);
+        for i in 0..3 {
+            let over = if way[i].abs() > 1e-6 { way[i] } else { 1e-6 };
+            let ends = [(low[i] - from[i]) / over, (high[i] - from[i]) / over];
+            if ends[0].min(ends[1]) > near {
+                (near, side) = (ends[0].min(ends[1]), i);
+            }
+            far = far.min(ends[0].max(ends[1]));
+        }
+        if near > 1e-3 && near < far && near < best.0 {
+            let mut n = [0.0; 3];
+            n[side] = -way[side].signum();
+            best = (near, n, light);
+        }
+    }
+    best
+}
+
+/// A street in the sun seen from a dark garage keeps its light while the car goes a few metres: probes out there get neither the garage's shade nor
+/// in one frame the sky and in the next what stands at the opening's edge.
+#[test]
+fn a_street_seen_from_a_garage_keeps_its_light() {
+    let Some(bench) = Bench::new() else { return };
+    let seen_by = |view: &View, [w, h]: [u32; 2]| -> Vec<Point> {
+        let ([right, up, back], eye) = (view.axes(), view.eye());
+        let texel = |i: u32| {
+            let ndc = [((i % w) as f32 + 0.5) / w as f32 * 2.0 - 1.0, 1.0 - ((i / w) as f32 + 0.5) / h as f32 * 2.0];
+            let way = unit(std::array::from_fn(|i| ndc[0] * HALF[0] * right[i] + ndc[1] * HALF[1] * up[i] - back[i]));
+            let (t, n, light) = garage(eye, way);
+            Point { p: along(eye, way, t), n, facing: n, way, light, ball: false, z: -t * dot(way, back) }
+        };
+        (0..w * h).map(texel).collect()
+    };
+    const FRAMES: usize = 90;
+    let path = |i: usize| {
+        let t = i as f32 / FRAMES as f32;
+        looks([-1.0 + 2.0 * t, -4.0 + 6.0 * t, 1.7], 10.0 * (t * 6.0).sin(), 2.0)
+    };
+    for heading in (0..12).map(|i| 30.0 * i as f32) {
+        let view = camera(path(0).eye(), heading);
+        bench.frames(&view, &seen_by(&view, [W, H]), 4, true);
+    }
+    // Places out there and in here, the sky's not.
+    let places: Vec<(V3, bool)> =
+        (0..3).flat_map(|k| seen_by(&path(k * FRAMES / 3), [64, 36])).filter(|q| q.z < 200.0 && (q.p[1] > 12.0 || q.p[1] < 7.0)).map(|q| (q.p, q.p[1] > 12.0)).collect();
+    let mut got: Vec<Vec<(usize, f32, f32)>> = vec![Vec::new(); places.len()];
+    let mut frames: Vec<[f32; 3]> = Vec::new();
+    for i in 0..FRAMES {
+        let view = path(i);
+        let points = seen_by(&view, [W, H]);
+        bench.frames(&view, &points, 1, true);
+        if i % 3 != 0 {
+            continue;
+        }
+        let there = |p: &V3| texel_of(&view, *p).filter(|&(x, y, z)| (points[y * W as usize + x].z / z - 1.0).abs() < 0.02);
+        let (which, texels): (Vec<usize>, Vec<[u32; 2]>) = places.iter().enumerate().filter_map(|(k, p)| there(&p.0).map(|(x, y, _)| (k, [x as u32, y as u32]))).unzip();
+        let rays = bench.answers_under(&view, &points, &texels, DAY);
+        for (k, rays) in which.into_iter().zip(rays.chunks_exact(RAYS_EACH as usize)) {
+            // (Only those that leave the surface.)
+            let at = rays[0].0;
+            let (mut found, mut right, mut count) = (0.0, 0.0, 0.0);
+            for r in rays.iter().filter(|r| r.2) {
+                let (t, _, light) = garage(at, r.1);
+                if t < 0.05 {
+                    continue;
+                }
+                found += luminance(unpacked(r.3));
+                right += luminance(light);
+                count += 1.0;
+            }
+            if places[k].1 {
+                if frames.last().is_none_or(|f| f[0] != i as f32) {
+                    frames.push([i as f32, 0.0, 0.0]);
+                }
+                let f = frames.last_mut().unwrap();
+                (f[1], f[2]) = (f[1] + found, f[2] + right);
+            }
+            got[k].push((i, found / f32::max(count, 1.0), right / f32::max(count, 1.0)));
+        }
+    }
+    let shares: Vec<f32> = frames.iter().map(|f| f[1] / f[2]).collect();
+    println!("the street's light, of what is right: {shares:.2?}");
+    assert!(shares[0] > 0.65, "the street is dark from inside the garage: {:.2}", shares[0]);
+    for outside in [true, false] {
+        let of: Vec<&Vec<_>> = got.iter().zip(&places).filter(|(s, p)| p.1 == outside && s.len() > 5).map(|p| p.0).collect();
+        let sorted = |mut v: Vec<f32>| {
+            v.sort_by(f32::total_cmp);
+            [v[v.len() / 20], v[v.len() / 2], v[v.len() * 95 / 100]]
+        };
+        let share = sorted(of.iter().map(|s| s.iter().map(|v| v.1 / v.2.max(1e-4)).sum::<f32>() / s.len() as f32).collect());
+        let range = sorted(of.iter().map(|s| (s.iter().map(|v| v.1).fold(0.0, f32::max) / s.iter().map(|v| v.1).fold(f32::MAX, f32::min).max(1e-4)).ln()).collect());
+        println!("outside: {outside}, {} places: [twentieth, middle, last twentieth] found of right {share:.2?}, brightest to darkest (ln) {range:.2?}", of.len());
+        if outside {
+            // Before the rays that go up behind the garage's roof had the sky it was 0.78 and 0.58; what is in the garage is a little brighter by it.
+            assert!((0.85..1.15).contains(&share[1]) && range[1] < 0.48, "the street's light goes with the car: {share:.2?}, {range:.2?}");
+        } else {
+            assert!(share[1] < 4.9, "the garage is as bright as the street: {share:.2?}");
+        }
+    }
     assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
 }

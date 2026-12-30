@@ -148,6 +148,8 @@ float4 sent_from(float3 d, out float distance) {
 // What was seen where a ray goes: along it until it is behind that as seen from the eye, then between the last two steps (`t`: how far that is).
 // (What is remembered was seen from where the eye was, and by few directions: a surface may be behind it that is not hidden. Its rays go on until
 // they are before it, and only then can they end.)
+// Whether that went out of sight behind something much nearer than it was itself, and than where it began: how the ray ends nobody has seen.
+static bool out_of_sight = false;
 float4 along_ray(float3 from, float3 way, inout float t, out float away) {
     float before = 0.0;
     sent_from(from, away);
@@ -172,6 +174,14 @@ float4 along_ray(float3 from, float3 way, inout float t, out float away) {
     // door: into the room of the far one.)
     // (Nor does one know of a ray that never came out from behind: it is where it began.)
     float3 at = from + way * (out_of_it ? t : 0.0);
+    // (Some way on: right at the edge of what hides it that is mixed with what is far behind.)
+    out_of_sight = false;
+    for (uint k = 1; k < 5 && ends && !out_of_sight; k++) {
+        float3 q = from + way * (t + 0.15 * k * length(at));
+        float hides;
+        sent_from(q, hides);
+        out_of_sight = hides * 1.5 < min(length(q), length(from));
+    }
     if (ends || !out_of_it) nearest = length(at) / HIDES - 0.1;
     float4 sent = sent_from(at, away);
     nearest = 0.0;
@@ -862,7 +872,8 @@ void answer(uint3 at : SV_DispatchThreadID) {
     // (What is remembered is around where the eye was in the frame before.)
     float3 from = (ndc.x * half_x * right - ndc.y * half_y * up - back) * asfloat(of.y) + eye - cells[VIEW + 3].xyz;
     float t = 0.05 + 0.02 * asfloat(of.y), away;
-    float4 sent = along_ray(from, even_way(ray_words.Load(ray * 4)), t, away);
+    float3 way = even_way(ray_words.Load(ray * 4));
+    float4 sent = along_ray(from, way, t, away);
     // Where nobody has looked it is as beside that, but no window or lamp: half of it, and no more than of the light around.
     float3 guess = 0.5 * min(sent.rgb, cells[CELLS].rgb);
     float known = saturate(sent.w * 4.0);
@@ -870,5 +881,25 @@ void answer(uint3 at : SV_DispatchThreadID) {
     if (!all(isfinite(found))) return;
     // (Past all that was seen there is the sky, which the engine's program has. Where nobody has looked, if there is some of it beside that.)
     float sky = smoothstep(lerp(50.0, 300.0, known), lerp(300.0, 900.0, known), away);
-    ray_light.Store(ray * 4, pack(lerp(found, unpack(ray_light.Load(ray * 4)), sky)));
+    float3 open = unpack(ray_light.Load(ray * 4));
+    if (out_of_sight && way.z > 0.0) {
+        // From under a roof all rays that go up from the street out there end at the roof's edge. They got the light of what is seen right below it,
+        // and the street became darker and brighter as one drove out. What the light around such a probe is tells rooms from streets: under the open
+        // sky things send out a good part of what the sky does, in a room by day next to nothing of it.
+        float far = length(from);
+        float3 to = from / far, side = normalize(abs(to.z) < 0.9 ? cross(to, float3(0, 0, 1)) : float3(1, 0, 0)), above = cross(side, to);
+        float4 around = 0.0;
+        for (uint k = 0; k < 12; k++) {
+            float turn = 2.399963 * k, wide = 0.35 * sqrt((k + 0.5) / 12.0);
+            uint i = element(int2(folded(to + wide * (cos(turn) * side + sin(turn) * above))));
+            float4 one = cells[SENT + i];
+            // (Only what is about as far off: right beside a wall in here is the street in the sun.)
+            float w = one.w * exp2(-10.0 * abs(log2(max(cells[FAR_OFF + i].x, 1e-3) / far)));
+            around += w * float4(one.rgb, 1.0);
+        }
+        float lit = dot(around.rgb, LUMA) / max(around.w, 1e-3) / max(dot(open, LUMA), 1e-6);
+        // (By night the lamps' light is more than the sky's, and stays.)
+        found = lerp(found, max(found, open), smoothstep(0.1, 0.25, lit) * saturate(way.z * 5.0));
+    }
+    ray_light.Store(ray * 4, pack(lerp(found, open, sky)));
 }
