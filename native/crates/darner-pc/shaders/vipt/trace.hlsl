@@ -1933,6 +1933,31 @@ bool drawnToSun(uint2 id, float3 p, float3 n, float z, bool person)
     }
     return false;
 }
+
+// If a ray misses a vehicle, its wheels may be all that casts a shadow.
+// Only trust the interior of a dark patch on the
+// same ground. At a penumbra the two silhouettes can be a pixel apart.
+float groundShadow(uint2 id, float z, float up, float was, float cloud, float light)
+{
+    if (!(was < 0.2 && up > 0.55 && z < FAR_FROM && light > 0.0)) return light;
+    float brightest = was * was;
+    uint count = 0u;
+    [unroll] for (uint j = 0u; j < 4u; j++)
+    {
+        int2 offset = (j < 2u ? int2(2, 0) : int2(0, 2)) * (j & 1u ? -1 : 1);
+        int2 q = int2(id) + offset;
+        if (all(q >= 0) && all(q < int2(gSize)) && abs(sunDepth(uint2(q)) - z) < 0.02 * z)
+        {
+            brightest = max(brightest, maskAt(uint2(q)));
+            count++;
+        }
+    }
+    if (count < 2u) return light;
+    float weight = (1.0 - smoothstep(0.01, 0.09, brightest)) * smoothstep(0.55, 0.8, up);
+    weight *= 1.0 - smoothstep(0.75 * FAR_FROM, FAR_FROM, z);
+    return lerp(light, min(light, was * was / max(cloud, 0.02)), weight);
+}
+
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void sunCompose(uint3 id : SV_DispatchThreadID)
@@ -2001,6 +2026,8 @@ void sunCompose(uint3 id : SV_DispatchThreadID)
             float mapped = NO_FAR ? 0.0 : max(far_, smoothstep(CAST_OWN, 2.0 * CAST_OWN, gCastAt));
             ours = near ? light : lerp(ours, min(ours, light), mapped);
         }
+        if (tree <= 0.0 && !leaves && !strands && kept.x > 0.5)
+            ours = groundShadow(id.xy, z, n.z, was, cloud, ours);
     }
     if (ALONE && ours > 0.0 && !NO_SEARCH && !strands && drawnToSun(id.xy, sunRay(id.xy) * z, sunNormal(id.xy), z, person)) ours = 0.0;
     // Farther than that picture reaches, the title's own shade has them; under leaves, that rays do
@@ -2032,6 +2059,11 @@ void sunCompose(uint3 id : SV_DispatchThreadID)
         if (under) ours = kept.x;
     }
     ours = sqrt(ours * cloud);
+    // The title sees each moving branch, where the ray can see a solid
+    // crown. Use its current coverage on receivers identified by the
+    // tree search. Leave solid blockers and distant cascades alone.
+    if (ALONE && MOVING && !person && !strands && (tree > 0.0 || leaves || lump) && z < FAR_FROM)
+        ours = lerp(was, ours, smoothstep(0.75 * FAR_FROM, FAR_FROM, z));
     shade[id.xy] = lerp(ours, was, saturate((z - 0.8 * sunReach) / (0.2 * sunReach))).xxxx;
 }
 

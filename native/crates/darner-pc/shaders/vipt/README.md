@@ -11,6 +11,7 @@ They are VIPT's files as they are, but for:
 
 - `instead.hlsl`: the comparison line is drawn as an interface panel by `screen.rs` after Ray Reconstruction, outside lighting and history. The split in the lighting stays on the same tile.
 
+- `trace.hlsl`: use the title's moving foliage mask near trees and retain dark ground contact in the interior of a shadow when a ray misses.
 - `trace.hlsl`: an instance without triangles is one whose place is `0xfffffffe` or `0xffffffff`. This renderer writes both, VIPT's host only the second.
 - `guides.hlsl`: the memory of the paths is `u0, space1`, where this renderer's passes have their buffers (VIPT: `u8`), and its includes are beside it.
 - `pane.hlsl`: `waterPut` has a second form (`RAW`) that writes to views at registers instead of by number, for the engine's resolve of water that runs with Ray
