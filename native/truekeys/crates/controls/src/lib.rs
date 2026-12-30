@@ -528,6 +528,8 @@ mod game {
         lists_pad: bool,
         /// `host_pad = auto`: the device in use.
         device: crate::device::Device,
+        /// The keys that are down, for [`device`](Self::device).
+        pressed: crate::device::Down,
         /// Why `host_pad = auto` can't work here was logged.
         auto_warned: bool,
         /// Frames left to tell the game its input listeners are stale in ([`LISTENERS_STALE`]).
@@ -2048,9 +2050,10 @@ mod game {
         let host_presses = hooks::take_host_presses();
         let moved = camera::take_moved();
         let spare = |c: usize| (0x7C..=0x87).contains(&c);
-        let keys_down = wheel != 0
-            || held.iter().any(|&c| !spare(usize::from(c)))
-            || table.0.iter().enumerate().any(|(c, &d)| d & KEY_DOWN != 0 && !spare(c));
+        // (Darner: a key that hangs is none a controller has to wait for.)
+        let in_table = table.0.iter().enumerate().filter(|(_, d)| **d & KEY_DOWN != 0).map(|(c, _)| c as u16);
+        let pressed = k.pressed.step(now, held.iter().copied().chain(in_table).filter(|&c| !spare(usize::from(c))));
+        let keys_down = wheel != 0 || pressed;
         let auto = k.cfg.host_pad == config::HostPad::Auto;
         // SAFETY: the game image is mapped at `base`; seven bytes of its code.
         let auto_ok = k.installed.pad
@@ -4012,6 +4015,7 @@ mod game {
                 own_lists: Vec::new(),
                 lists_pad: false,
                 device: crate::device::Device::default(),
+                pressed: crate::device::Down::default(),
                 auto_warned: false,
                 relisten: 0,
                 lookup_seen: Vec::new(),

@@ -10,6 +10,8 @@
 //! screens, a keyboard mode). That is never the controller: pad input only counts once the
 //! keyboard and mouse have been quiet for [`QUIET_MS`], longer than such a pad lags behind its key.
 
+use alloc::vec::Vec;
+
 /// Pad input counts as a controller's once the keyboard and mouse were quiet this long.
 pub const QUIET_MS: u64 = 400;
 /// With the controller in use the mouse must move this many counts within [`WAKE_MS`] to take the
@@ -29,6 +31,28 @@ const KEPT_OUT_TIMES: u32 = 5;
 /// Input after so long without is another time, and after so long it is the first one again.
 const APART_MS: u64 = 150;
 const FORGOTTEN_MS: u64 = 10_000;
+
+/// (Darner: a key down for so long without a break is no longer a sign of a player at the keyboard, where a controller gives input. One key that hangs
+/// used to keep the controller out for as long as the game ran.)
+pub const HUNG_MS: u64 = 5000;
+
+/// The keys that are down, each with when it went down.
+#[derive(Default)]
+pub struct Down(Vec<(u16, u64)>);
+
+impl Down {
+    /// `down`: the keys and mouse buttons of this step. Whether one of them went down less than [`HUNG_MS`] ago.
+    pub fn step(&mut self, now: u64, down: impl Iterator<Item = u16>) -> bool {
+        let mut new: Vec<(u16, u64)> = Vec::new();
+        for key in down {
+            if new.iter().all(|k| k.0 != key) {
+                new.push((key, self.0.iter().find(|k| k.0 == key).map_or(now, |k| k.1)));
+            }
+        }
+        self.0 = new;
+        self.0.iter().any(|k| now.saturating_sub(k.1) < HUNG_MS)
+    }
+}
 
 #[derive(Default)]
 pub struct Device {
@@ -150,6 +174,29 @@ mod tests {
         assert!(!d.step(10_016, false, 0, true));
         assert!(!d.step(10_032, false, 0, false));
         assert!(d.pad);
+    }
+
+    #[test]
+    fn a_key_that_hangs_does_not_keep_the_controller_out() {
+        const W: u16 = 0x57;
+        const E: u16 = 0x45;
+        let (mut d, mut down) = (Device::default(), Down::default());
+        let mut step = |now: u64, keys: &[u16], pad: bool| {
+            let fresh = down.step(now, keys.iter().copied());
+            d.step(now, fresh, 0, pad);
+            d.pad
+        };
+        // Held to drive: the keyboard has the game, and nothing takes it away without a controller.
+        assert!((0..1000).all(|i| !step(10_000 + i * 16, &[W], false)));
+        // A controller is let in, and stays.
+        assert!(step(30_000, &[W], true) && step(30_016, &[W], false));
+        // Another key takes the game back at once, for as long as it is held and the quiet time after it.
+        assert!(!step(31_000, &[W, E], true) && !step(31_100, &[W, E], true) && !step(31_116, &[W], true));
+        assert!(step(31_100 + QUIET_MS, &[W], true));
+        // Let go and pressed anew it is a key like any other.
+        assert!(step(32_000, &[], false) && !step(32_016, &[W], true));
+        // Held for less it keeps the controller out, as before.
+        assert!(!step(32_016 + HUNG_MS - 16, &[W], true));
     }
 
     #[test]
