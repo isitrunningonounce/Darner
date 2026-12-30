@@ -17,7 +17,12 @@ static BESIDE: AtomicBool = AtomicBool::new(false);
 const FREE: u64 = 512 << 20;
 /// The card's memory is short when less than this is free of what Windows gives us.
 pub(super) const SHORT: u64 = 768 << 20;
-/// The most `DARNER_CARD_RESERVE_MB` may ask for in place of it, in MiB.
+/// What stays free beyond that where there is enough to spare it: nothing up to [`SMALL`], then as much as there is beyond that, up to this. (On a 12 GB
+/// card, six flights each: 7 waits of 20 ms and more for the card's memory with it, 44 without, for 13 to 15 % more read from the drive.)
+const SPARED: u64 = 768 << 20;
+/// Of so much that Windows gives, or less, nothing is spared: textures would go that are wanted again soon.
+const SMALL: u64 = 9 << 30;
+/// The most `DARNER_CARD_RESERVE_MB` may ask for in place of [`SHORT`], in MiB.
 const RESERVE_MOST: u64 = 4096;
 /// So much of the PC's memory, and of what Windows can promise of it, is left to others.
 const OTHERS: u64 = 2 << 30;
@@ -49,23 +54,30 @@ pub(crate) fn of(bytes: u64) -> u64 {
     }
 }
 
-/// Of so many bytes that Windows gives, those that whoever keeps some of the card free counts on. With `DARNER_CARD_RESERVE_MB` it is less: the card is
-/// short sooner by that ([`SHORT`]), and textures nobody shows leave as much more (`files.rs`). (What Windows gives is no promise. Close to it Windows
+/// Of so many bytes that Windows gives, those that whoever keeps some of the card free counts on. On a large card, or with `DARNER_CARD_RESERVE_MB`, it is
+/// less: the card is short sooner by that ([`SHORT`]), and textures nobody shows leave as much more (`files.rs`). (What Windows gives is no promise. Close to it Windows
 /// first puts away memory of ours or of other programs, and whoever makes a heap waits for that, up to 126 ms.)
 pub(super) fn room(bytes: u64) -> u64 {
-    of(bytes.saturating_sub(more()))
+    of(bytes.saturating_sub(more(bytes)))
 }
 
-/// What `DARNER_CARD_RESERVE_MB` asks for beyond [`SHORT`].
-pub(super) fn more() -> u64 {
-    static MORE: OnceLock<u64> = OnceLock::new();
-    *MORE.get_or_init(|| {
-        let Some(said) = std::env::var("DARNER_CARD_RESERVE_MB").ok().filter(|said| !said.trim().is_empty()) else { return 0 };
-        beyond(&said).unwrap_or_else(|| {
-            tracing::warn!("DARNER_CARD_RESERVE_MB={said}: it has to be a number from {} to {RESERVE_MOST}; it stays at {0}", SHORT >> 20);
-            0
-        })
-    })
+/// What stays free beyond [`SHORT`] of so many bytes that Windows gives: what `DARNER_CARD_RESERVE_MB` asks for, else [`spared`].
+pub(super) fn more(bytes: u64) -> u64 {
+    static ASKED: OnceLock<Option<u64>> = OnceLock::new();
+    let asked = *ASKED.get_or_init(|| {
+        let said = std::env::var("DARNER_CARD_RESERVE_MB").ok().filter(|said| !said.trim().is_empty())?;
+        let more = beyond(&said);
+        if more.is_none() {
+            tracing::warn!("DARNER_CARD_RESERVE_MB={said}: it has to be a number from {} to {RESERVE_MOST}; it goes by the card", SHORT >> 20);
+        }
+        more
+    });
+    asked.unwrap_or_else(|| spared(bytes))
+}
+
+/// What a card spares by itself. (It grows with what Windows gives, so that nothing jumps when another program takes some of the card.)
+fn spared(bytes: u64) -> u64 {
+    bytes.saturating_sub(SMALL).min(SPARED)
 }
 
 /// How much more than [`SHORT`] so many MiB are; none: that is no number we take.
@@ -110,7 +122,17 @@ mod tests {
         assert_eq!(["768", " 1600 ", "4096"].map(beyond), [Some(0), Some(832 << 20), Some(3328 << 20)]);
         assert_eq!(["767", "4097", "0", "-1", "", "1.5", "1600 MB"].map(beyond), [None; 7]);
         // (Tests run without the variable.)
-        assert_eq!(room(10 << 30), of(10 << 30));
+        assert_eq!(room(8 << 30), of(8 << 30));
+        assert_eq!(room(12 << 30), of((12 << 30) - SPARED));
+    }
+
+    #[test]
+    fn a_large_card_spares_more_and_a_small_one_nothing() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!([0, 7100, 9216, 9361, 9984, 10338, 15209, 23000].map(|mib| spared(mib * MIB) / MIB), [0, 0, 0, 145, 768, 768, 768, 768]);
+        // What may be filled never falls while Windows gives more.
+        let filled: Vec<u64> = (0..=16 << 10).step_by(64).map(|mib| mib * MIB - spared(mib * MIB)).collect();
+        assert!(filled.is_sorted());
     }
 
     #[test]

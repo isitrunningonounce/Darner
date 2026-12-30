@@ -541,7 +541,8 @@ which is about 6 % of the time played. That is no proof that the moves did it, a
 
 ## A limit for the card's memory
 
-By itself the renderer goes by what Windows gives the game of the card's memory, and keeps a part of that free (`SHORT` in `limit.rs`, `RESERVE` in `files.rs`; `DARNER_CARD_RESERVE_MB` moves both). `limit.rs` takes
+By itself the renderer goes by what Windows gives the game of the card's memory, and keeps a part of that free (`SHORT` in `limit.rs`, `RESERVE` in `files.rs`; `DARNER_CARD_RESERVE_MB` moves both). Where Windows gives more than 9 GiB, up to 768 MiB more than that stay free (`spared`): close to its limit Windows takes long to
+give memory, and frames wait for it. `limit.rs` takes
 less than that as the whole: `DARNER_CARD_BUDGET_MB`, or the menu's "Video memory limit" while the game runs. Everything that asks how much there is goes
 by it: whether a card counts as a small one (at the start only), when textures of the files are taken away, the figures, the log.
 
@@ -1279,7 +1280,7 @@ was lost, so the log can still name them then.
 | `DARNER_PC_RENDER_PREPARE=0` | the start does not look whether pipelines are missing, and compiles none before play |
 | `DARNER_PC_RENDER_KEEP=0` | compiled pipelines are neither kept nor used from disk |
 | `DARNER_PC_RENDER_PIPELINES=<n>` | so many pipeline states stay at the most, whatever memory the PC has (few of them: a test of taking away and making again) |
-| `DARNER_CARD_RESERVE_MB=<n>` | so much of what Windows gives the game of the card stays free before its memory counts as short (768 to 4096; without it 768), and textures nobody shows leave as much more |
+| `DARNER_CARD_RESERVE_MB=<n>` | so much of what Windows gives the game of the card stays free before its memory counts as short (768 to 4096; without it 768 up to 9 GiB, growing to 1536 at 9.75 GiB and more), and textures nobody shows leave as much more |
 | `DARNER_CARD_BUDGET_MB=<n>` | the game takes no more of the card's memory than this (4096 to 22528; F1 has a step about 1 GB below what a card of 6, 8, 10, 12, 16, 20 or 24 GB has) |
 | `DARNER_RRB=1` | textures of the files that the card has no room for lie in the PC's memory |
 | `DARNER_PIPELINE_RELEASE=0` | no pipeline state is taken away while the game runs, however many there are |

@@ -1900,7 +1900,8 @@ impl Files {
         if let Some((room, _)) = budget {
             static SAID: std::sync::Once = std::sync::Once::new();
             SAID.call_once(|| {
-                let (short, later) = (super::limit::SHORT + super::limit::more(), reserve(room) + super::limit::more());
+                let more = super::limit::more(self.card.given());
+                let (short, later) = (super::limit::SHORT + more, reserve(room) + more);
                 tracing::info!(
                     "PC renderer: the card's memory: it is short with less than {} MiB free of what Windows gives; textures nobody shows leave {} MiB",
                     short >> 20,
