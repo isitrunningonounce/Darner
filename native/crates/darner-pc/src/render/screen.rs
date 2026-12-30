@@ -91,6 +91,7 @@ struct State {
     /// What of ours lies over a picture of a size.
     over: fn([u32; 2]) -> Vec<Arc<Pane>>,
     sheets: Vec<Sheet>,
+    comparison: Option<Arc<Pane>>,
     pass: Pass,
     air: Air,
     /// While we make pictures: what the window shows goes to the card by a queue of its own ([`Front`]).
@@ -113,6 +114,21 @@ struct State {
     whys: BTreeMap<String, u64>,
 }
 
+/// A narrow panel within the picture, below the menu. Reusing the same panel also reuses its GPU sheet.
+fn comparison(kept: &mut Option<Arc<Pane>>, canvas: Canvas, edge: u32) -> Option<Arc<Pane>> {
+    let [width, height] = canvas.picture;
+    if edge == 0 || edge >= width || height == 0 {
+        *kept = None;
+        return None;
+    }
+    let at = [canvas.at[0] + edge - 1, canvas.at[1]];
+    let size = [2, height];
+    if kept.as_ref().is_none_or(|p| p.at != at || p.size != size) {
+        *kept = Some(Arc::new(Pane { at, size, texels: vec![0xffff_ffff; height as usize * 2] }));
+    }
+    kept.clone()
+}
+
 impl Screen {
     /// `queue`: the one the engine's graphics lists run on.
     pub(crate) fn new(
@@ -132,6 +148,7 @@ impl Screen {
             window,
             over,
             sheets: Vec::new(),
+            comparison: None,
             pass: Pass::new(device)?,
             air: Air::new(device)?,
             front: None,
@@ -299,7 +316,12 @@ impl State {
         }
         // (Streamline makes them at the present, or we do, never both.)
         let through = self.chain.as_ref().is_some_and(|c| c.through);
-        let panes = (self.over)(size);
+        let mut panes = (self.over)(size);
+        // Keep the divider out of RR, generation inputs and the engine's colour. The panels follow each
+        // real or generated picture through the presenter and already use the interface's HDR white.
+        if let Some(line) = comparison(&mut self.comparison, canvas, super::vipt::divider(canvas.picture[0])) {
+            panes.insert(0, line);
+        }
         let bundled = self.bundle.due();
         let engines = Engines { picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size: picture_is, canvas, format, panes: &panes, bundle: bundled };
         // (Intel's makes and shows them itself, at the present.)

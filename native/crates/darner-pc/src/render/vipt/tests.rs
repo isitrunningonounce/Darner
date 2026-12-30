@@ -184,6 +184,30 @@ fn beside_the_game_s_own_light_nothing_is_left_out() {
     assert!(here.runs(2) && !here.leaves_out(2));
 }
 
+#[test]
+fn the_divider_follows_the_tiles_of_a_single_reconstructed_picture() {
+    let here = Here::new();
+    let render = [1704, 960];
+    here.split.store(true, Relaxed);
+    here.pictured(render, 1, true);
+    assert_eq!(here.divider(2560), 0); // No gather.
+    here.gathered(2, Ok(()));
+    here.pictured(render, 2, true);
+    here.split.store(false, Relaxed); // Menu changed while the picture waited.
+    assert_eq!(here.divider(2560), 1274);
+    assert_eq!(here.divider(2560), 0); // No stale line on the next present.
+    here.pictured(render, 2, true);
+    assert_eq!(here.divider(2560), 0);
+    here.split.store(true, Relaxed);
+    here.pictured(render, 2, false);
+    assert_eq!(here.divider(2560), 0);
+    here.gathered(3, Ok(()));
+    here.pictured([1920, 1080], 3, true);
+    assert_eq!(here.divider(3840), 1920);
+    here.pictured(render, 100, true);
+    assert_eq!(here.divider(2560), 0);
+}
+
 /// The game's own clock runs two seconds of ours for each of its minutes and goes over midnight: what is kept stays. A jump lets go of it, until the sky has followed.
 #[test]
 fn light_of_another_hour_is_let_go() {
