@@ -69,8 +69,9 @@ pub(super) const STEPS: [Step; 1] = [
     // whose list has room for a ray to each point at 3840x2160 (`emit::has_thirds`). And the lens of a scope, on pictures wider than 16:9 (`emit::has_wide_lens`). And the strands of hair, with what blurs them (`emit::has_told_strands`).
     // 7 and 8: the program that places the light probes, which asks its eight cells in a loop now (`by_hash/code.rs`, "Light probes"), and the compute
     // programs whose loops leave by their own end at the limit (`emit/leave.rs`).
-    // 8 on AMD's RX 6000 cards: every program, which goes through the clean-up too (`emit::set_tidy`).)
-    Step { file: "render.pack", tag: b"HUSTLER2", version: 7, nvidia: 8, rdna2: 8, rdna2_anew: 8, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
+    // 8 on AMD's RX 6000 cards: every program, which goes through the clean-up too (`emit::set_tidy`).
+    // 9 there: four programs stand in it a second time, with one way out of their loops (`ONE_WAY` of `darner-pack`); all others are as they were.)
+    Step { file: "render.pack", tag: b"HUSTLER2", version: 7, nvidia: 8, rdna2: 9, rdna2_anew: 8, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
 ];
 
 /// The raw forms of the programs behind the reflections, for players who want those (`rr_raw`): the program does without. The other pack stays as it

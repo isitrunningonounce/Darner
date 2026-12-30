@@ -48,6 +48,19 @@ const JOINED: u8 = 2;
 const PLAIN: u8 = 3;
 /// Half of a mesh and pixel pair whose unpacked `f16` attributes are packed into `i32`.
 const PACKED: u8 = 4;
+/// A compute program whose loops have one way out, for AMD's compiler on Windows (`darner_pack::ONE_WAY`).
+const ONE_WAY: u8 = 5;
+
+/// Whether programs run with one way out of their loops where the pack has them so (it does for AMD's cards of the RX 6000 kind): not with
+/// `DARNER_ONE_WAY_OUT=0`, and not under Wine, where another compiler makes them and nobody has looked.
+fn one_way_wanted() -> bool {
+    static WANTED: OnceLock<bool> = OnceLock::new();
+    *WANTED.get_or_init(|| one_way_wanted_for(std::env::var("DARNER_ONE_WAY_OUT").ok().as_deref(), crate::panels::on_wine()))
+}
+
+fn one_way_wanted_for(asked: Option<&str>, wine: bool) -> bool {
+    asked.map(str::trim) != Some("0") && !wine
+}
 
 /// The end of the name of the file beside a pack that came to harm (`apps/darner`'s `making.rs` looks for it).
 const DAMAGED: &str = "damaged";
@@ -269,13 +282,17 @@ impl Pack {
         self.program(hash, stage).ok()
     }
 
-    /// [`Self::find`] with the reason.
+    /// [`Self::find`] with the reason. One that is there with one way out of its loops too runs so, but for [`one_way_wanted`].
     pub fn program(&self, hash: u64, stage: Stage) -> Result<Program, String> {
+        self.program_in(hash, stage, one_way_wanted())
+    }
+
+    pub(super) fn program_in(&self, hash: u64, stage: Stage, one_way: bool) -> Result<Program, String> {
         if let Some(raw) = self.raw.as_ref().filter(|raw| raw.has(raw_of(hash), stage)) {
-            return raw.program(raw_of(hash), stage);
+            return raw.program_in(raw_of(hash), stage, one_way);
         }
         if let Some(more) = self.behind((hash, stage, USUAL)) {
-            return more.program(hash, stage);
+            return more.program_in(hash, stage, one_way);
         }
         let entry = self.entry((hash, stage, USUAL)).ok_or_else(|| format!("no finished {} program {hash:016x} in the pack", name(stage)))?;
         let bindings = entry.read.get_or_init(|| {
@@ -288,7 +305,7 @@ impl Pack {
         }
         let bindings = bindings.clone().map_err(|e| format!("{} program {hash:016x}: {e}", name(stage)))?;
         let code = self.other(hash, stage).unwrap_or_else(|| {
-            let code = self.code(entry);
+            let code = self.one_way(hash, stage).filter(|_| one_way).unwrap_or_else(|| self.code(entry));
             // (The newer ones are all of the usual form: in the place of a raw one it would be as if nobody had asked for that.)
             match super::renewed::of(hash, stage, &code).filter(|_| !self.is_raw) {
                 Some(newer) => Code { map: Arc::new(Map::ours(newer)), at: 0, len: newer.len() },
@@ -298,8 +315,22 @@ impl Pack {
         Ok(Program { code, bindings })
     }
 
-    /// The pack's own code of program `hash`, where `ours` is the newer one that runs in its place.
+    /// The code of program `hash` with one way out of its loops, of a pack that has it.
+    fn one_way(&self, hash: u64, stage: Stage) -> Option<Code> {
+        self.entry((hash, stage, ONE_WAY)).map(|e| self.code(e))
+    }
+
+    /// Whether `code` is program `hash` with one way out of its loops: then its usual form is there for a driver that refuses this one.
+    pub(super) fn is_one_way(&self, hash: u64, stage: Stage, code: &[u8]) -> bool {
+        self.behind((hash, stage, USUAL)).unwrap_or(self).one_way(hash, stage).is_some_and(|one_way| *one_way == *code)
+    }
+
+    /// The pack's own code of program `hash`, where `ours` is the newer one that runs in its place, or its form with one way out of its loops.
     pub(super) fn own(&self, hash: u64, stage: Stage, ours: &[u8]) -> Option<Code> {
+        if self.is_one_way(hash, stage, ours) {
+            let of = self.behind((hash, stage, USUAL)).unwrap_or(self);
+            return of.entry((hash, stage, USUAL)).map(|e| of.code(e));
+        }
         let code = self.code(self.entry((hash, stage, USUAL))?);
         (super::renewed::of(hash, stage, &code)? == ours && *code != *ours).then_some(code)
     }
@@ -396,7 +427,7 @@ fn index(file: &[u8]) -> Result<Vec<Entry>, String> {
         let Some(&stage) = STAGES.get(usize::from(stage)) else {
             return Err(format!("program {hash:016x} of stage number {stage}"));
         };
-        if [USUAL, JOINED, PLAIN, PACKED].contains(&form) {
+        if [USUAL, JOINED, PLAIN, PACKED, ONE_WAY].contains(&form) {
             let mark = *file[e + 24..].first_chunk().expect("inside a row");
             out.push(Entry { hash, stage, form, at: at as usize, bindings, code, mark, read: OnceLock::new() });
         }
@@ -457,6 +488,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn one_way_out_can_be_turned_off_and_is_off_under_wine() {
+        assert!(one_way_wanted_for(None, false) && one_way_wanted_for(Some("1"), false));
+        assert!(!one_way_wanted_for(Some("0"), false) && !one_way_wanted_for(Some(" 0 "), false));
+        assert!(!one_way_wanted_for(None, true) && !one_way_wanted_for(Some("1"), true));
+    }
+
+    #[test]
     fn a_program_is_found_by_hash_and_stage_with_its_bindings() {
         let pixel = Data::of(PIXEL).with_words(3).written();
         let pack = pack(
@@ -468,6 +506,8 @@ pub(crate) mod tests {
                 (7, 2, 2, vec![], b"joined".to_vec()),
                 (7, 2, 3, vec![], b"plain".to_vec()),
                 (9, 4, 4, vec![], b"packed".to_vec()),
+                (8, 3, 0, Data::of(COMPUTE).written(), b"many ways out".to_vec()),
+                (8, 3, 5, vec![], b"one way out".to_vec()),
                 (3, 4, 0, Data::of(MESH).written(), b"a mesh".to_vec()),
                 (4, 1, 0, Data::of(PIXEL).written(), b"says pixel".to_vec()),
                 (5, 1, 0, b"VSH5 and nonsense".to_vec(), b"x".to_vec()),
@@ -484,7 +524,15 @@ pub(crate) mod tests {
         assert_eq!(pack.program(3, Stage::Vertex).err().unwrap(), "no finished vertex program 0000000000000003 in the pack");
         assert!(pack.program(4, Stage::Vertex).err().unwrap().contains("that of a pixel program"));
         assert!(pack.program(5, Stage::Vertex).err().unwrap().contains("digest"));
-        assert_eq!(pack.programs().count(), 5);
+        assert_eq!(pack.programs().count(), 6);
+        // The form with one way out runs in the place of the usual one, with its bindings, unless somebody wants that; and that is behind it for a
+        // driver that refuses the other.
+        let [usual, other] = [false, true].map(|one_way| pack.program_in(8, Stage::Compute, one_way).unwrap());
+        assert_eq!((&usual.code[..], &other.code[..]), (&b"many ways out"[..], &b"one way out"[..]));
+        assert!(Arc::ptr_eq(&usual.bindings, &other.bindings));
+        assert_eq!(&pack.own(8, Stage::Compute, &other.code).unwrap()[..], b"many ways out");
+        assert!(pack.own(8, Stage::Compute, &usual.code).is_none() && pack.own(7, Stage::Pixel, &found.code).is_none());
+        assert_eq!(&pack.program_in(7, Stage::Pixel, true).unwrap().code[..], b"the pixel one");
         // Read once, the binding data is the same one for everybody; the code outlives the pack.
         assert!(Arc::ptr_eq(&found.bindings, &pack.find(7, Stage::Pixel).unwrap().bindings));
         drop(pack);

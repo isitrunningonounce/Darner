@@ -197,6 +197,8 @@ mod steady;
 mod sun;
 #[cfg(test)]
 mod tiles;
+#[cfg(test)]
+mod ways;
 
 #[cfg(test)]
 mod tests {

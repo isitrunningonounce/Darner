@@ -1185,13 +1185,13 @@ impl Recipe {
         make().or_else(|why| if !own.get() && self.is_own(pack, broken) { make() } else { Err(why) }).map_err(|why: String| self.wrong(pack, &why))
     }
 
-    /// The driver refused pipeline `name`. Where the pack has its program in a plain form too (or a packed pair has its usual form),
+    /// The driver refused pipeline `name`. Where the pack has its program in a plain form too (or a packed pair or one with one way out its usual form),
     /// that is taken from now on: with this card, driver and build of Direct3D, for the list is of those.
     fn refused(&self, device: &ID3D12Device2, pack: &Pack, broken: Option<&Broken>, name: Name) {
         let of = &self.programs.first;
         let packed = self.packed(pack).is_some();
         // SAFETY: a plain query. (A device that is gone refuses everything.)
-        if let Some(broken) = broken.filter(|_| (packed || pack.plain(of.hash, of.stage).is_some()) && unsafe { device.GetDeviceRemovedReason() }.is_ok()) {
+        if let Some(broken) = broken.filter(|_| (packed || pack.plain(of.hash, of.stage).is_some() || pack.is_one_way(of.hash, of.stage, &of.code)) && unsafe { device.GetDeviceRemovedReason() }.is_ok()) {
             tracing::warn!("PC renderer: the driver refuses {}, so another form is made ({name:032x})", self.programs);
             broken.add(name, &self.programs.to_string());
         }
