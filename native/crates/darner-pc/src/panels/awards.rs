@@ -402,7 +402,7 @@ pub(super) fn paint(v: &HubView, [w, h]: [u32; 2]) -> Option<super::Pane> {
     let icons = icons.as_deref().map(Vec::as_slice);
 
     // Title and tabs.
-    p.text(&v.title.to_uppercase(), 46.0, 25.0, 1000.0, 54.0, 36.0, (0xF8, 0xEF, 0xF8), true, Align::Left);
+    p.text(&crate::panels::f1::base::core::i18n::upper(&v.title), 46.0, 25.0, 1000.0, 54.0, 36.0, (0xF8, 0xEF, 0xF8), true, Align::Left);
     p.prompt(v.prompts, Button::Prev, 45.0, 116.5, TAB_PAD, 23.0);
     let boxes = tab_boxes(v.tabs.len());
     for (i, (label, &(x, tw))) in v.tabs.iter().zip(&boxes).enumerate() {
@@ -413,7 +413,7 @@ pub(super) fn paint(v: &HubView, [w, h]: [u32; 2]) -> Option<super::Pane> {
             p.rect(x, 98.0, tw, 37.0, 2.0, (0xF0, 0xD8, 0xF4), 0.18);
         }
         let col = if active { (0x2D, 0x20, 0x31) } else { (0xF2, 0xE5, 0xF2) };
-        p.text(&label.to_uppercase(), x + 11.0, 98.0, tw - 22.0, 37.0, 21.0, col, true, Align::Centre);
+        p.text(&crate::panels::f1::base::core::i18n::upper(label.as_ref()), x + 11.0, 98.0, tw - 22.0, 37.0, 21.0, col, true, Align::Centre);
     }
     let after = boxes.last().map_or(92.0, |&(x, tw)| x + tw + 12.0);
     p.prompt(v.prompts, Button::Next, after, 116.5, TAB_PAD, 23.0);
@@ -467,7 +467,7 @@ pub(super) fn paint(v: &HubView, [w, h]: [u32; 2]) -> Option<super::Pane> {
             p.text(&format!("{}", d.points), 1324.0, 318.0, 120.0, 40.0, 38.0, if d.unlocked { INK } else { FG }, true, Align::Centre);
             p.text("G", 1324.0, 356.0, 120.0, 26.0, 20.0, if d.unlocked { INK } else { FG }, true, Align::Centre);
         }
-        p.text(&d.name.to_uppercase(), 909.0, 486.0, 950.0, 60.0, 36.0, (0xFF, 0xF1, 0xFD), true, Align::Centre);
+        p.text(&crate::panels::f1::base::core::i18n::upper(&d.name), 909.0, 486.0, 950.0, 60.0, 36.0, (0xFF, 0xF1, 0xFD), true, Align::Centre);
         p.wrapped(&d.description, 915.0, 548.0, 938.0, 31.0, 2, 23.0, (0xE0, 0xCE, 0xE4));
         let status = format!("{} {}    {} G    {}", if d.unlocked { "✓" } else { "•" }, d.status, d.points, d.share);
         p.text(&status, 909.0, 622.0, 950.0, 40.0, 22.0, if d.unlocked { ACCENT } else { MUTED }, true, Align::Centre);
@@ -475,7 +475,7 @@ pub(super) fn paint(v: &HubView, [w, h]: [u32; 2]) -> Option<super::Pane> {
     }
 
     // Overall progress and gamerscore.
-    p.text(&v.progress_label.to_uppercase(), 908.0, 733.0, 850.0, 50.0, 28.0, FG, true, Align::Left);
+    p.text(&crate::panels::f1::base::core::i18n::upper(&v.progress_label), 908.0, 733.0, 850.0, 50.0, 28.0, FG, true, Align::Left);
     p.text(&format!("{:.0}%", v.progress * 100.0), 1730.0, 733.0, 144.0, 50.0, 28.0, ACCENT, true, Align::Right);
     p.rect(908.0, 792.0, 966.0, 6.0, 3.0, TRACK, 1.0);
     if v.progress > 0.0 {

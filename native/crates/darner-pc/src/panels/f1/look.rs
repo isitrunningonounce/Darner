@@ -3312,7 +3312,7 @@ fn menu_layout(s: &State) -> String {
 }
 
 fn upper(text: &str, chinese: bool) -> String {
-    if chinese { text.to_owned() } else { text.to_uppercase() }
+    if chinese { text.to_owned() } else { crate::panels::f1::base::core::i18n::upper(text) }
 }
 
 /// The sizes of the new look's text, smallest first: kept value, message key, scale (as
@@ -4498,8 +4498,8 @@ fn darner_view(v: &View) -> dmenu::MenuView {
                 let place = (v.expert && toggle.is_none() && values.len() >= 2)
                     .then(|| values.iter().position(|x| x == value).map(|i| (i + 1, values.len())))
                     .flatten();
-                let label = if !v.expert || v.chinese { label.clone() } else { label.to_uppercase() };
-                let value = if !v.expert || v.chinese { value.clone() } else { value.to_uppercase() };
+                let label = if !v.expert || v.chinese { label.clone() } else { crate::panels::f1::base::core::i18n::upper(label) };
+                let value = if !v.expert || v.chinese { value.clone() } else { crate::panels::f1::base::core::i18n::upper(value) };
                 let tags = v.tags.get(n).cloned().unwrap_or_default();
                 let kind = v.kinds.get(n).copied().unwrap_or_default();
                 dmenu::MenuRow::Setting { label, value, tone, toggle, place, pending: *pending, dim: *dim, tags, kind }
@@ -4547,7 +4547,7 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         tabs: {
             let names = if v.search.is_some() { v.tabs[..v.tabs.len().saturating_sub(1)].to_vec() } else { v.tabs.clone() };
             // The column's tab titles in capitals, easier to read at a glance (anth_iv, 12-17).
-            if v.dock { names.iter().map(|n| n.to_uppercase()).collect() } else { names }
+            if v.dock { names.iter().map(|n| crate::panels::f1::base::core::i18n::upper(n)).collect() } else { names }
         },
         tab: v.tab,
         hover_tab: v.hover_tab,

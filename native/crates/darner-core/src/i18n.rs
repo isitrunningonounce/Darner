@@ -158,6 +158,16 @@ pub fn language() -> &'static str {
     current_catalog().tag
 }
 
+/// A text of the menu in capitals, as its language writes them.
+pub fn upper(text: &str) -> String {
+    upper_in(language(), text)
+}
+
+/// (Turkish has an i with a dot and one without, and each keeps what it has: `to_uppercase` makes the same I of both.)
+fn upper_in(tag: &str, text: &str) -> String {
+    if tag == "tr" { text.replace('i', "İ").to_uppercase() } else { text.to_uppercase() }
+}
+
 pub fn lookup(key: &str) -> Option<&'static str> {
     lookup_in(current_catalog(), key)
 }
@@ -231,6 +241,13 @@ pub fn display_width(text: &str) -> usize {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn capitals_are_the_languages_own() {
+        assert_eq!(upper_in("tr", "Profil, ışık, İşaret"), "PROFİL, IŞIK, İŞARET");
+        assert_eq!(upper_in("de", "Profil, Größe"), "PROFIL, GRÖSSE");
+        assert_eq!(upper_in("en", "Profile"), "PROFILE");
+    }
 
     #[test]
     fn tags_normalise_separators_encodings_aliases_and_subtags() {
