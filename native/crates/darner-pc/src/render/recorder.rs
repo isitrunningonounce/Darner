@@ -950,6 +950,8 @@ impl Recorder {
     pub(crate) fn end(&mut self) {
         self.loose = false;
         let Some(mut open) = self.open.take() else { return };
+        // (Another recorder may put a larger one in its place.)
+        self.bench = self.bench.take().filter(|_| self.compute_queue);
         let r = self.shared();
         if !self.asking.is_empty() {
             self.flush_offload();
