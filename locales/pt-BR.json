@@ -888,7 +888,7 @@
         "look.start.lmb_melee.label": "Clique esquerdo sem arma",
         "look.start.lmb_melee.about": "A pé e desarmado, faz o clique esquerdo enviar B ou X em vez do gatilho (X + RT envia ambos). Requer a versão b99f876b do jogo.",
         "look.start.map_key_speed.label": "Velocidade das teclas no mapa",
-        "look.start.mfg_unlocker.about": "Desbloqueia multiplicadores extras na geração de quadros. Em RTX 40, chega a 3x ou mais sem arquivos extras usando o motor do Darner (no Streamline fica em 2x). A pasta mfg é só para RTX 20/30 via Streamline. Em uma RTX 40, essas imagens chegam com menos regularidade do que em 2x: se girar a câmera não for suave, use 2x ou desative esta opção.",
+        "look.start.mfg_unlocker.about": "Desbloqueia multiplicadores extras na geração de quadros. Em RTX 40, chega a 3x ou mais sem arquivos extras usando o motor do Darner (no Streamline fica em 2x). A pasta mfg é só para RTX 20/30 via Streamline. Essa DLL pode deixar os rostos cinza com o Ray Reconstruction ligado: nesse caso, remova-a ou desligue o Ray Reconstruction. Em uma RTX 40, essas imagens chegam com menos regularidade do que em 2x: se girar a câmera não for suave, use 2x ou desative esta opção.",
         "look.start.mfg_unlocker.label": "MFG Unlocker (Mod RTX 20/30/40)",
         "look.start.aniso.about": "Mantém pisos, ruas e superfícies nítidos quando vistos de lado. Desligado usa o padrão do jogo; 2x a 16x força o nível mínimo (16x pesa muito pouco na GPU). Vale na hora para novas texturas.",
         "look.start.aniso.label": "Filtragem anisotrópica",

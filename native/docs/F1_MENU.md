@@ -345,6 +345,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
   does nothing: there it needs another maker's `winmm.dll` or `MFGUnlocker.dll` (folder `mfg` or `mfg-unlocker`, or beside the program,
   `DARNER_MFG_UNLOCKER_DLL`), loaded before the device is made, and NVIDIA's Streamline files (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`,
   `sl.reflex.dll`, `sl.pcl.dll`), since that file refuses frame generation without Streamline.
+  With that file loaded a player's faces were grey under Ray Reconstruction, at every DLSS quality, and right again without it (RTX 3060 Ti).
   With **Frame generation pacing** on Darner's own it is left out in the native program, and such a card then has no DLSS frame generation; both rows say so.
   On an RTX 40 it is the other way round: Streamline asks the card alone and stays at 2x, so automatic pacing is Darner's own while the unlocker is on, and with
   Streamline picked by name both rows say that it stays at 2x (not if a mod of the player's changes Streamline too).
