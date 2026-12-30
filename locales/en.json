@@ -1037,7 +1037,7 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "The model Ray Reconstruction uses: auto (NVIDIA picks; recommended), or the transformer presets D or E. E can leave trails behind moving cars and make skin look too smooth or shimmer dark; go back to auto if it does. Only with Ray Reconstruction on. Takes effect at the next start.",
         "look.start.rr_preset.label": "Ray Reconstruction preset",
-        "look.start.rr_raw.about": "On: Ray Reconstruction gets every reflection ray of a frame, unsmoothed, each with random numbers of its own, and a picture without broken values. It costs FPS. Turning it on turns Ray Reconstruction on too, which it needs. Only in the native version. Default off. Takes effect at the next start, which takes some seconds longer once. It keeps every ray, so Reflection quality no longer changes how many there are.",
+        "look.start.rr_raw.about": "On: Ray Reconstruction gets every reflection ray of a frame, unsmoothed, and a picture without broken values. Costs FPS. Also turns on Ray Reconstruction, which it needs. Default off. Takes effect at the next start, which takes some seconds longer once. Reflection quality then no longer changes the number of rays.",
         "look.start.water_filter.about": "On: what water mirrors is put together from the light rays around each point, following its own waves, instead of the game's plain mix of earlier frames. Meant to take grain off moving water. Only with ray tracing, and does nothing while Ray Reconstruction makes the pictures. Default off. Counts at once.",
         "look.start.water_filter.label": "Water reflections filter",
         "look.start.rr_raw.label": "Raw reflections (Beer RR)",

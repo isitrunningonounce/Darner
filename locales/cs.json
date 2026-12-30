@@ -1000,7 +1000,7 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "Model, který Ray Reconstruction používá: auto (vybere NVIDIA; doporučeno) nebo předvolby transformeru D či E. E může za jedoucími auty zanechávat stopy a kůže s ním může být příliš hladká nebo tmavě blikat; pak se vrať na auto. Jen se zapnutým Ray Reconstruction. Projeví se při příštím spuštění.",
         "look.start.rr_preset.label": "Předvolba Ray Reconstruction",
-        "look.start.rr_raw.about": "Zapnuto: Ray Reconstruction dostane každý paprsek odrazu ze snímku bez vyhlazení, každý s vlastními náhodnými čísly, a obraz bez vadných hodnot. Stojí FPS. Jen se zapnutým Ray Reconstruction a jen v nativní verzi. Výchozí stav je vypnuto. Projeví se při příštím spuštění, které jednou potrvá o několik sekund déle. Zachová každý paprsek, takže kvalita odrazů už jejich počet nemění.",
+        "look.start.rr_raw.about": "Zapnuto: Ray Reconstruction dostane každý paprsek odrazu ze snímku bez vyhlazení a obraz bez vadných hodnot. Stojí FPS. Zapne i Ray Reconstruction. Výchozí stav je vypnuto. Projeví se při příštím spuštění, které jednou potrvá o několik sekund déle. Kvalita odrazů pak počet paprsků nemění.",
         "look.start.water_filter.about": "Zapnuto: to, co voda odráží, se skládá ze světelných paprsků kolem každého bodu podle jeho vlastních vln, místo prostého míchání dřívějších snímků hrou. Má zmenšit zrnění na pohybující se vodě. Jen s ray tracingem a bez účinku, dokud obraz vytváří Ray Reconstruction. Ve výchozím stavu vypnuto. Platí hned.",
         "look.start.water_filter.label": "Filtr odrazů na vodě",
         "look.start.rr_raw.label": "Surové odrazy (Beer RR)",

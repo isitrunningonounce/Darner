@@ -1004,7 +1004,7 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "Das Modell für Ray Reconstruction: automatisch (NVIDIA wählt) oder die Transformer-Presets D oder E. E kann Schlieren hinter fahrenden Autos lassen und Haut zu glatt oder dunkel flimmernd zeigen; dann zurück auf automatisch. Nur mit Ray Reconstruction an. Wirkt beim nächsten Start.",
         "look.start.rr_preset.label": "Ray-Reconstruction-Preset",
-        "look.start.rr_raw.about": "An: Ray Reconstruction bekommt jeden Spiegelungsstrahl eines Bildes ungeglättet, jeden mit eigenen Zufallszahlen, und ein Bild ohne kaputte Werte. Kostet FPS. Nur mit Ray Reconstruction an und nur in der nativen Version. Standard aus. Wirkt beim nächsten Start, der einmal einige Sekunden länger dauert. Dabei bleibt jeder Strahl, die Reflexionsqualität ändert ihre Zahl also nicht mehr.",
+        "look.start.rr_raw.about": "An: Ray Reconstruction bekommt jeden Spiegelungsstrahl eines Bildes ungeglättet und ein Bild ohne kaputte Werte. Kostet FPS. Schaltet Ray Reconstruction mit ein. Standard aus. Wirkt beim nächsten Start, der einmal einige Sekunden länger dauert. Die Reflexionsqualität ändert dann die Zahl der Strahlen nicht mehr.",
         "look.start.water_filter.about": "An: Was Wasser spiegelt, wird aus den Lichtstrahlen um jeden Punkt zusammengesetzt, entlang seiner eigenen Wellen, statt wie im Spiel nur frühere Bilder zu mischen. Soll Körnung auf bewegtem Wasser verringern. Nur mit Raytracing, und ohne Wirkung, solange Ray Reconstruction die Bilder macht. Standard aus. Wirkt sofort.",
         "look.start.water_filter.label": "Filter für Wasserspiegelungen",
         "look.start.rr_raw.label": "Rohe Spiegelungen (Beer RR)",

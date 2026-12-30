@@ -1000,7 +1000,7 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "Model używany przez Ray Reconstruction: auto (wybiera NVIDIA) albo presety transformer D lub E. E może zostawiać smugi za jadącymi autami, a skóra może być zbyt gładka lub migotać na ciemno; wtedy wróć do auto. Tylko z włączonym Ray Reconstruction. Działa od następnego uruchomienia.",
         "look.start.rr_preset.label": "Preset Ray Reconstruction",
-        "look.start.rr_raw.about": "Wł.: Ray Reconstruction dostaje każdy promień odbicia z klatki bez wygładzania, każdy z własnymi liczbami losowymi, oraz obraz bez błędnych wartości. Kosztuje FPS. Tylko z włączonym Ray Reconstruction i tylko w wersji natywnej. Domyślnie wył. Działa od następnego uruchomienia, które raz potrwa kilka sekund dłużej. Zachowuje każdy promień, więc jakość odbić nie zmienia już ich liczby.",
+        "look.start.rr_raw.about": "Wł.: Ray Reconstruction dostaje każdy promień odbicia z klatki bez wygładzania oraz obraz bez błędnych wartości. Kosztuje FPS. Włącza też Ray Reconstruction. Domyślnie wył. Działa od następnego uruchomienia, które raz potrwa kilka sekund dłużej. Jakość odbić nie zmienia wtedy liczby promieni.",
         "look.start.water_filter.about": "Wł.: to, co odbija woda, jest składane z promieni światła wokół każdego punktu, zgodnie z jego własnymi falami, zamiast zwykłego mieszania wcześniejszych klatek przez grę. Ma zmniejszać ziarno na poruszającej się wodzie. Tylko z ray tracingiem; nie działa, gdy obrazy tworzy Ray Reconstruction. Domyślnie wył. Działa od razu.",
         "look.start.water_filter.label": "Filtr odbić w wodzie",
         "look.start.rr_raw.label": "Surowe odbicia (Beer RR)",

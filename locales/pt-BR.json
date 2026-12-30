@@ -1000,7 +1000,7 @@
         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
         "look.start.rr_preset.about": "Modelo de IA usado no Ray Reconstruction: Automático ou presets Transformer D ou E. O E pode deixar rastros atrás dos carros e a pele lisa demais ou com cintilação escura; nesse caso, volte para Automático. Só funciona com Ray Reconstruction ligado. Requer reiniciar.",
         "look.start.rr_preset.label": "Preset do Ray Reconstruction",
-        "look.start.rr_raw.about": "Ligado: o Ray Reconstruction recebe cada raio de reflexo de um quadro sem suavização, cada um com seus próprios números aleatórios, e uma imagem sem valores quebrados. Custa FPS. Só com o Ray Reconstruction ligado e na versão nativa. Padrão desligado. Vale a partir da próxima inicialização, que demora alguns segundos a mais uma vez. Mantém todos os raios, então a qualidade dos reflexos já não muda quantos são.",
+        "look.start.rr_raw.about": "Ligado: o Ray Reconstruction recebe cada raio de reflexo de um quadro sem suavização e uma imagem sem valores quebrados. Custa FPS. Liga também o Ray Reconstruction. Padrão desligado. Vale a partir da próxima inicialização, que demora alguns segundos a mais uma vez. A qualidade dos reflexos já não muda o número de raios.",
         "look.start.water_filter.about": "Ligado: reduz o granulado nos reflexos da água em movimento acompanhando as ondas. Só funciona com Ray Tracing ligado e sem Ray Reconstruction. Padrão: Desligado. Vale na hora.",
         "look.start.water_filter.label": "Suavizar reflexos da água",
         "look.start.rr_raw.label": "Reflexos brutos (Beer RR)",
