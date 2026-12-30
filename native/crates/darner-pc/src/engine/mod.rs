@@ -21,6 +21,7 @@ mod hair_shadow;
 mod instance_list;
 pub(crate) mod jobs;
 pub mod map_cursor;
+pub(crate) mod job_room;
 pub(crate) mod object_room;
 pub(crate) mod order;
 pub(crate) mod parallel;
@@ -127,6 +128,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         requests::install(base)?;
         uploads::install(base)?;
         object_room::install(base)?;
+        job_room::install(base)?;
         event_room::install(base)?;
         shared_shader::install(base)?;
         water_order::install(base)?;
