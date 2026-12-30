@@ -1,5 +1,5 @@
-//! Packs the moving picture of the window: the `.jpg` files of the folder `art` beside this file, in the order of their names. Without it the
-//! window draws a picture of its own (`src/scene.rs`); no picture is kept in this repository (`.gitignore`).
+//! Packs the moving picture of the window: the `.jpg` files of the folder `art` beside this file, in the order of their names. While
+//! it fetches, and where the folder is not there, the window draws a picture of its own (`src/scene.rs`).
 use std::{env, fs, path::Path};
 
 fn main() {

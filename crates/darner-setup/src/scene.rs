@@ -125,6 +125,19 @@ pub fn hit(x: i32, y: i32, rows: usize) -> Option<Hit> {
     inside(ART, x, y).then_some(Hit::Art)
 }
 
+/// How long the moving picture takes to come round, in seconds.
+const ROUND: f32 = 4.2;
+
+/// Which of its `all` pictures is shown at that moment.
+fn film_at(time: f32, all: usize) -> usize {
+    (time / ROUND * all as f32) as usize % all.max(1)
+}
+
+/// Whether the moving picture is shown: before and after the downloads. While they run, the sunset is.
+fn filmed(busy: bool) -> bool {
+    !busy
+}
+
 /// The three-fold mean over 2r+1 pixels in both directions, which is as good as a bell curve.
 fn blur(px: &mut Vec<[f32; 3]>, w: usize, h: usize, r: usize) {
     let mut other = vec![[0.0; 3]; px.len()];
@@ -477,8 +490,8 @@ impl Scene {
                 }
             }
             Page::Art => {
-                if let Some(film) = &self.film {
-                    let n = (now.time * 25.0) as usize % film.len();
+                if let Some(film) = self.film.as_ref().filter(|_| filmed(now.busy)) {
+                    let n = film_at(now.time, film.len());
                     if n != self.shown {
                         film.read(n, &mut self.art);
                         self.shown = n;
@@ -562,6 +575,13 @@ mod tests {
         assert_eq!(hit(LIST[0] + 5, LIST[1] + 24 + 3 * ROW, 3), None);
         assert!(24 + 10 * ROW <= LIST[3], "ten rows fit");
         assert_eq!(hit(800, 60, 7), Some(Hit::Head));
+    }
+
+    #[test]
+    fn the_moving_picture_goes_round_and_makes_way_for_the_sunset_while_it_fetches() {
+        assert_eq!([0.0, 2.11, 4.19, 4.21, 4.2 * 900.0 + 0.1].map(|t| film_at(t, 53)), [0, 26, 52, 0, 1]);
+        assert_eq!(film_at(3.0, 0), 0);
+        assert_eq!([false, true, false].map(filmed), [true, false, true]);
     }
 
     #[test]
