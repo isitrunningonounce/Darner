@@ -1172,31 +1172,19 @@ fn decode_bindings(file: &str) -> Decoded {
         | if b.axes[0].is_empty() { 0 } else { LT }
         | if b.axes[1].is_empty() { 0 } else { RT };
     b.flight = FlightControls::resolve(&b);
-    let occupied = |key| {
-        b.buttons.iter().any(|&(vk, _)| vk == key)
-            || b.axes.iter().any(|axis| axis.contains(&key))
-            || b.sprint.contains(&key)
-            || b.focus.contains(&key)
-            || [
-                b.handbrake, b.aircraft_yaw_left, b.aircraft_yaw_right, b.aircraft_gear, b.right_stick_mouse,
-                b.native_actions.headlights, b.native_actions.quick_throw, b.native_actions.switch_shoulder,
-                b.native_actions.dive, b.native_actions.vehicle_aim,
-            ].contains(&key)
-    };
     // Older files do not declare Horn. Never take N from another action
     // (especially Y, which exits the vehicle). Honour an explicit choice.
-    if !horn_explicit && occupied(b'N') {
+    if !horn_explicit && b.occupies(b'N') {
         b.horn = 0;
     }
     // Leave explicitly disabled triggers and custom bindings alone.
     let light_key = |axis: usize, key| {
-        if b.axes[axis].is_empty() || key == b.horn || occupied(key) { 0 } else { key }
+        if b.axes[axis].is_empty() || key == b.horn || b.occupies(key) { 0 } else { key }
     };
-    b.light_triggers = [light_key(0, b'U'), light_key(1, b'O')];
-    b.trigger_trim = [
+    (b.light_triggers, b.trigger_trim) = ([light_key(0, b'U'), light_key(1, b'O')], [
         [light_key(0, b'7'), light_key(0, b'8')],
         [light_key(1, b'9'), light_key(1, b'0')],
-    ];
+    ]);
     // Lean and horn consume keys on both seats. Boats keep the land
     // handbrake key (normally Space for X). Only substitute a filtered
     // cap on a boat if the usual first key really is taken there.
@@ -1426,6 +1414,26 @@ fn not_understood(wrong: &[String]) -> Vec<String> {
 /// What there is to say of the player's file, if there is something wrong with it.
 pub fn trouble() -> Vec<String> {
     store().map_or_else(Vec::new, |live| live.wrong.lock().unwrap_or_else(|e| e.into_inner()).clone())
+}
+
+impl Bindings {
+    /// Whether that key does something in the game, the horn aside.
+    fn occupies(&self, key: u8) -> bool {
+        self.buttons.iter().any(|&(vk, _)| vk == key)
+            || self.axes.iter().any(|axis| axis.contains(&key))
+            || self.sprint.contains(&key)
+            || self.focus.contains(&key)
+            || [
+                self.handbrake, self.aircraft_yaw_left, self.aircraft_yaw_right, self.aircraft_gear, self.right_stick_mouse,
+                self.native_actions.headlights, self.native_actions.quick_throw, self.native_actions.switch_shoulder,
+                self.native_actions.dive, self.native_actions.vehicle_aim,
+            ].contains(&key)
+    }
+}
+
+/// Whether the player's own bindings have that key (never while these controls are off).
+pub(crate) fn uses(key: u8) -> bool {
+    load_bindings().is_some_and(|b| b.occupies(key) || b.horn == key)
 }
 
 /// Thread-local cached bindings snapshot (never locks `store()` for a frame

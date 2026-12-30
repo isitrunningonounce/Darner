@@ -1099,6 +1099,12 @@ pub(super) fn act(s: &mut State, a: u32) {
                     })
                     .collect();
                 assign(s, &dest);
+                // (Not in `assign`, which also undoes: what only counts until the next start stays out of the file then.)
+                for &(i, to) in &dest {
+                    if matches!(i, Item::Start(row) if extra::keeps_other(s, row, to)) {
+                        set_to(s, i, to);
+                    }
+                }
                 s.menu.note = Some("Section reset. Ctrl + Z to undo.".into());
             }
             6 => open(s, PageId::Changes),
