@@ -994,6 +994,8 @@
         "look.start.skip_intro.label": "Giriş videolarını atla",
         "look.start.skip_start.about": "AÇIK: A (ENTER) BEKLEYEN BAŞLANGIÇ EKRANI SİZİN YERİNİZE YANITLANIR. VARSAYILAN KAPALI.",
         "look.start.skip_start.label": "BAŞLANGIÇ EKRANINI ATLA",
+        "look.start.skip_flight.about": "AÇIK: kayıtlı oyun yüklenince, kameranın bölge üzerindeki uçuşu (yaklaşık 8 saniye) olmadan hemen hareket edebilirsiniz. Oyun yine bölgenin yüklenmesini bekler. Görevler ve hikâye sahnelerini korur. Bir sonraki yüklemeden itibaren geçerlidir. Varsayılan: KAPALI.",
+        "look.start.skip_flight.label": "Kamera uçuşunu atla",
         "look.start.skip_title_asserts.about": "Açık: oyun devam edebileceği bir yerde kendi denetimlerinden birinde durursa denetim atlanır ve günlüğe yazılır. Bir deneme. Varsayılan kapalı. Bir sonraki başlatmada uygulanır.",
         "look.start.skip_title_asserts.label": "Oyun denetimlerini atla",
         "look.start.dlc_owned.about": "Açık: oyuna eklentilerine (DLC) sahip olduğunuz bildirilir; böylece oyun dosyalarında zaten bulunan ek içerik kullanılır. Bunlara konsolda sahip olan oyuncular içindir. Varsayılan: kapalı. Bir sonraki başlatmada geçerli olur.",

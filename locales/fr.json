@@ -997,6 +997,8 @@
         "look.start.skip_intro.label": "Passer les vidéos d'intro",
         "look.start.skip_start.about": "OUI : L'ÉCRAN D'ACCUEIL QUI ATTEND A (ENTER) EST VALIDÉ POUR VOUS. PAR DÉFAUT NON.",
         "look.start.skip_start.label": "PASSER L'ÉCRAN D'ACCUEIL",
+        "look.start.skip_flight.about": "OUI : une fois la partie chargée, vous pouvez bouger tout de suite, sans le survol du lieu par la caméra (environ 8 secondes). Le jeu attend toujours que le lieu soit chargé. Les missions et l'histoire gardent leurs scènes. S'applique dès le prochain chargement. Par défaut : NON.",
+        "look.start.skip_flight.label": "Passer le survol de la caméra",
         "look.start.skip_title_asserts.about": "Activé : quand le jeu s'arrête sur une de ses vérifications alors qu'il pourrait continuer, elle est passée et notée dans le journal. Un essai. Désactivé par défaut. Pris en compte au prochain démarrage.",
         "look.start.skip_title_asserts.label": "Passer les vérifications du jeu",
         "look.start.dlc_owned.about": "Activé : le jeu est informé que tu possèdes ses extensions (DLC) ; le contenu supplémentaire déjà présent dans tes fichiers de jeu est alors utilisé. Pour ceux qui les possèdent sur console. Désactivé par défaut. Prend effet au prochain démarrage.",

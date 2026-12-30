@@ -766,6 +766,8 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("DARNER_PAUSE_IDLE_SECS"),
     },
     Start { key: "skip_start", store: Store::Menu, values: OFF_ON, first: Some("DARNER_SKIP_START") },
+    // The camera's flight over the place once a saved game has loaded (`crate::engine::arrival`): on, it is left out.
+    Start { key: "skip_flight", store: Store::Menu, values: OFF_ON, first: None },
     Start {
         key: "dsp_gain",
         store: Store::Menu,
@@ -1294,6 +1296,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "screenshot_folder",
     "pause_idle",
     "skip_start",
+    "skip_flight",
     "keep_awake",
     "dark_title",
     "dsp_gain",
@@ -1523,6 +1526,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     }
     if o.key == "quiet_behind" {
         super::look::quiet_behind(value == "1");
+        return;
+    }
+    if o.key == "skip_flight" {
+        crate::engine::arrival::leave_out(value == "1");
         return;
     }
     if o.key == "cutscene_gate" {

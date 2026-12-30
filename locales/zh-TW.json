@@ -996,6 +996,8 @@
         "look.start.skip_intro.label": "跳過片頭影片",
         "look.start.skip_start.about": "開啟：自動回應等待 A (ENTER) 的開始畫面。預設關閉。",
         "look.start.skip_start.label": "跳過開始畫面",
+        "look.start.skip_flight.about": "開：讀取存檔後即可立刻行動，不再播放鏡頭飛越當地的畫面（約 8 秒）。遊戲仍會等待該地點載入完成。任務和劇情的場景保持不變。從下次讀取起生效。預設關。",
+        "look.start.skip_flight.label": "跳過鏡頭飛行",
         "look.start.skip_title_asserts.about": "開：當遊戲停在自身某個本可繼續的檢查上時，略過該檢查並記錄到日誌。試驗功能。預設關閉。下次啟動時生效。",
         "look.start.skip_title_asserts.label": "略過遊戲檢查",
         "look.start.dlc_owned.about": "開啟：告知遊戲你擁有其追加內容（DLC），從而使用遊戲檔案中已有的額外內容。適用於在主機上擁有這些內容的玩家。預設關閉。下次啟動時生效。",
