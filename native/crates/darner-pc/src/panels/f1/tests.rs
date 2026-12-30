@@ -607,6 +607,17 @@ fn the_rows_of_the_controls_say_when_a_mod_has_them() {
     assert!(!extra::STARTS.iter().any(|o| look::held_by_a_mod(o.key, false)));
 }
 
+/// More than 2x picked while Streamline holds an RTX 40 at that: said beside the row where it is picked.
+#[test]
+fn a_pick_streamline_does_not_reach_is_told() {
+    let def = |key: &str| crate::panels::f1::base::settings::SETTINGS.iter().find(|d| d.key == key).unwrap();
+    let row = def("frame_generation");
+    let told: Vec<&str> = row.choices.iter().enumerate().filter(|(i, _)| look::picked_beyond_two(row, Some(*i), true)).map(|(_, c)| c.text).collect();
+    assert_eq!(told, ["3x", "4x", "5x", "6x"]);
+    assert!(!look::picked_beyond_two(row, None, true) && !look::picked_beyond_two(row, Some(3), false));
+    assert!(!look::picked_beyond_two(def("frame_generator"), Some(1), true));
+}
+
 /// Nothing here reads `DARNER_CONTROLS`: a launcher from before that still sets it must not lock the rows.
 #[test]
 fn a_launcher_from_before_leaves_the_input_mode_to_the_menu() {

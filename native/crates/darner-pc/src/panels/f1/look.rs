@@ -1106,6 +1106,12 @@ pub(super) fn held_by_a_mod(key: &str, brought: bool) -> bool {
     brought && matches!(key, "controls" | "pc_controls" | "prompts")
 }
 
+/// Whether the row for generated pictures has more than 2x picked while Streamline holds the card (`held`) at that. It was said beside
+/// the pacing row alone, and a player took a run at 2x for one at 4x.
+pub(super) fn picked_beyond_two(def: &crate::panels::f1::base::settings::Setting, wanted: Option<usize>, held: bool) -> bool {
+    held && def.key == "frame_generation" && wanted.is_some_and(|i| def.choices[i].value > 1.0)
+}
+
 /// The tabs with the options there are, every option in one of them.
 fn tabs(s: &State) -> Vec<Tab> {
     let find = |key: &str| s.opts.iter().position(|o| o.def.key == key);
@@ -3981,6 +3987,9 @@ fn view(s: &State) -> View {
             }
             if let Some(own) = kept_from_draw_distance(s, opt.def.key) {
                 notes.push(crate::panels::f1::base::core::i18n::format("look.draw_distance.kept", &[&own]));
+            }
+            if picked_beyond_two(opt.def, opt.wanted, crate::render::mfg::is_held_by_streamline()) {
+                notes.push(format!("{}: {}", super::extra::words("fg_backend", "label"), t("look.fg_backend.two")));
             }
             if matches!(opt.def.key, "scaling_mode" | "upscaler_mode") {
                 let (w, h) = output_size(s);
