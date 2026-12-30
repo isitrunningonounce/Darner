@@ -815,18 +815,12 @@ fn each(count: usize, threads: usize, one: &(dyn Fn(usize) + Sync), tell: &dyn F
     })
 }
 
-/// The pack of the version before, if programs in it still come out the same for `card`.
-fn open_before(before: Option<&Path>, card: Card) -> Option<Before> {
-    // (All of these go through the clean-up since this version. The next one can take them from this one's again.)
-    before.filter(|_| !card.tidied()).and_then(|path| Before::open(path).ok())
-}
-
 /// Makes the pack at `out` from `containers`, each with its [`hash`], on `threads` threads. What it has made stays in the folder `work` (on the
 /// same disk as `out`), where another start goes on from it. `tell` hears how much of how much is done, from this thread. The file is
 /// there whole or not at all; an error is one of the disk, never of a program.
 ///
 /// `before`: the pack the version before made of the same game for the same card. The programs that have not changed since ([`anew`]) come
-/// from it; where it cannot be read, or none came out the same ([`open_before`]), all are made.
+/// from it; where it cannot be read, all are made. (Where every one of them has changed, whoever knows that gives none.)
 pub fn make<C: AsRef<[u8]> + Sync>(
     containers: &[(u64, C)],
     card: Card,
@@ -837,7 +831,7 @@ pub fn make<C: AsRef<[u8]> + Sync>(
     check: Check<'_>,
     tell: &dyn Fn(u64, u64),
 ) -> Result<Went, String> {
-    let before = open_before(before, card);
+    let before = before.and_then(|path| Before::open(path).ok());
     // (The others' programs do not depend on it.)
     let behind = if card.nvidia {
         let containers: Vec<(u64, &[u8])> = containers.iter().map(|c| (c.0, c.1.as_ref())).collect();
@@ -1127,20 +1121,6 @@ mod tests {
         assert!(PATTERNS.is_sorted() && anew(PATTERNS[0]) && anew(PATTERNS[54]));
     }
 
-    /// Every program for these goes through the clean-up since this version: a player's old pack has none that comes out the same.
-    #[test]
-    fn a_card_whose_programs_are_cleaned_takes_nothing_from_the_pack_before() {
-        let at = Folder::new("before-amd");
-        let old = at.0.join("old.pack");
-        for (card, takes) in [(CARD, true), (AMDS, true), (Card { rdna2: true, ..AMDS }, false)] {
-            let mut pack = Pack::open(&at.0, card).unwrap();
-            pack.put(1, &one(1, Stage::Compute, b"one")).unwrap();
-            pack.finish(&old).unwrap();
-            assert!(Before::open(&old).is_ok());
-            assert_eq!(open_before(Some(&old), card).is_some(), takes);
-        }
-    }
-
     #[test]
     fn what_comes_out_the_same_is_taken_from_the_pack_before() {
         let at = Folder::new("before");
@@ -1178,6 +1158,13 @@ mod tests {
         let containers = [1, 3, 4, 5].map(|hash| (hash, b"no container"));
         let went = make(&containers, CARD, Some(&old), &next, &out, 2, &|_| Ok(()), &|_, _| ()).unwrap();
         assert_eq!((went.taken, went.missing.iter().map(|m| m.hash).collect::<Vec<_>>()), (4, vec![4]));
+        // For every kind of card: whether the pack is one to take from is for who gives it to say (`making.rs` of the app knows its number).
+        for (n, card) in [AMDS, Card { rdna2: true, ..AMDS }, Card { cleaned: true, ..AMDS }].into_iter().enumerate() {
+            let next = at.0.join(format!("next-{n}"));
+            std::fs::create_dir_all(&next).unwrap();
+            let went = make(&containers, card, Some(&old), &next, &at.0.join(format!("new-{n}.pack")), 2, &|_| Ok(()), &|_, _| ()).unwrap();
+            assert_eq!(went.taken, 4, "{card}");
+        }
         let new = Before::open(&out).unwrap();
         assert_eq!(new.has(3).unwrap().into_iter().map(|m| m.code).collect::<Vec<_>>(), [&b"not rooted"[..], b"not rooted, masked"]);
         // No pack at all, or something else: everything is made.
