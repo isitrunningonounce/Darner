@@ -372,8 +372,8 @@ pub const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "DpadRight", aliases: &[], label: "D-Pad Right / Interact", about: "D-Pad Right / Context Interact / Partner Menu.", default_text: "E, Right" },
     ControlMeta { key: "Horn", aliases: &[], label: "Horn", about: "Sound the horn while driving. Ctrl and Shift are reserved for leaning by default.", default_text: "N" },
     ControlMeta { key: "Handbrake", aliases: &[], label: "Driving Handbrake (A)", about: "Land-vehicle handbrake when KeyboardDriving=1 (boats keep Space=X to jump).", default_text: "Space" },
-    ControlMeta { key: "AircraftYawLeft", aliases: &["aircraft_yaw_left", "YawLeft"], label: "Aircraft Yaw Left (X)", about: "Yaw left in aircraft when KeyboardDriving=1 (Space fires RB when Q is yaw). To yaw with a Move Left key, give Move Left a second key: that one rolls.", default_text: "Q" },
-    ControlMeta { key: "AircraftYawRight", aliases: &["aircraft_yaw_right", "YawRight"], label: "Aircraft Yaw Right (B)", about: "Yaw right in aircraft when KeyboardDriving=1 (default E; Delete disables). To yaw with a Move Right key, give Move Right a second key: that one rolls.", default_text: "E" },
+    ControlMeta { key: "AircraftYawLeft", aliases: &["aircraft_yaw_left", "YawLeft"], label: "Aircraft Yaw Left (X)", about: "Yaw left in aircraft when KeyboardDriving=1 (Space fires RB when Q is yaw). To yaw with a Move Left key, set 'Aircraft: roll left', or give Move Left a second key: that one rolls.", default_text: "Q" },
+    ControlMeta { key: "AircraftYawRight", aliases: &["aircraft_yaw_right", "YawRight"], label: "Aircraft Yaw Right (B)", about: "Yaw right in aircraft when KeyboardDriving=1 (default E; Delete disables). To yaw with a Move Right key, set 'Aircraft: roll right', or give Move Right a second key: that one rolls.", default_text: "E" },
     ControlMeta { key: "AircraftPitchForward", aliases: &[], label: "Aircraft Pitch Forward", about: "Lower the nose. Bind both pitch directions to use forward/back for throttle.", default_text: "Shift" },
     ControlMeta { key: "AircraftPitchBack", aliases: &[], label: "Aircraft Pitch Back", about: "Raise the nose. Clear either pitch direction to restore forward/back for pitch.", default_text: "Ctrl" },
     ControlMeta { key: "AircraftGear", aliases: &["aircraft_gear", "LandingGear"], label: "Aircraft Landing Gear (LS)", about: "Toggle landing gear while piloting. This key takes priority over Quick Throw.", default_text: "G" },
@@ -2287,6 +2287,8 @@ struct GameplayControls {
     sprint_tap_release: bool,
     /// What [`eval_pad`] is told of as a wheel is the phone.
     phone: bool,
+    /// Keys of their own roll the aircraft to the left, to the right ([`crate::actions`]).
+    rolls: [bool; 2],
 }
 
 // Read from the original mask, so swaps and cycles cannot cascade.
@@ -2440,7 +2442,7 @@ fn eval_pad(
     let rt_base = trigger(1);
     // A key that turns the aircraft does not roll it too, if another one is there to roll that way.
     let sideways = |i: usize| {
-        let others = b.axes[i].iter().any(|vk| !yaw_skip.contains(vk));
+        let others = gameplay_controls.rolls[i - 2] || b.axes[i].iter().any(|vk| !yaw_skip.contains(vk));
         axis_any(&b.axes[i], if piloting && others { &yaw_skip } else { &[] })
     };
     let (move_left, move_right) = (sideways(2), sideways(3));
@@ -2861,6 +2863,7 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         gameplay_controls.blocked_triggers = m.triggers.held_over;
     }
     gameplay_controls.phone = phone_up;
+    gameplay_controls.rolls = took.rolls;
     let mut pad = eval_pad(
         b,
         held,
@@ -5010,6 +5013,14 @@ mod tests {
         let b = parse("MoveLeft = A\nMoveRight = D, Num6\nAircraftYawLeft = A\nAircraftYawRight = D").unwrap();
         let of = |vks: &[u8]| { let pad = flight_pad(&b, vks, Seat::AircraftPilot, UiMode::None); (pad.left_x, pad.buttons) };
         assert_eq!((of(b"A"), of(b"D")), ((-1.0, X), (0.0, B)));
+        // The key to roll with may be one of its own (`flight_roll_left` of `controls.ini`), which no line here sees.
+        let b = parse("MoveLeft = A\nMoveRight = D\nAircraftYawLeft = A\nAircraftYawRight = D").unwrap();
+        let of = |vks: &[u8], rolls| {
+            let keys = ks(vks);
+            let of = GameplayControls { rolls, ..GameplayControls::default() };
+            eval_pad(&b, |vk| key_held(keys, vk), keys, Seat::AircraftPilot, false, false, UiMode::None, PadState::default(), 0, [0.0; 2], of).left_x
+        };
+        assert_eq!([of(b"A", [true; 2]), of(b"D", [true; 2]), of(b"A", [false, true]), of(b"D", [false, true])], [0.0, 0.0, -1.0, 0.0]);
     }
 
     #[test]
