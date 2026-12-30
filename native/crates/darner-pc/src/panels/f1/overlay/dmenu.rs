@@ -314,6 +314,46 @@ const HEADER_H: f32 = 26.0;
 const DOT: f32 = 6.0;
 const DOT_GAP: f32 = 9.0;
 
+/// A name without what stands in brackets behind it: "Max (best quality)" is "Max". (The
+/// description beside the list has it whole.)
+fn without_aside(name: &str) -> &str {
+    match name.split_once(['(', '\u{ff08}']) {
+        Some((short, _)) if !short.trim().is_empty() => short.trim_end(),
+        _ => name,
+    }
+}
+
+/// Which names the strip of presets shows in `room` units, how wide each is and the room beside
+/// each: the first of `kinds` that fits, close together if need be. (None fits: the last of them,
+/// and the drawing cuts them.)
+fn strip_of<'a, const N: usize>(kinds: [(Vec<&'a str>, Vec<f32>); N], room: f32) -> (Vec<&'a str>, Vec<f32>, f32) {
+    const PADS: [f32; 2] = [24.0, 10.0];
+    let mut last = None;
+    for (names, words) in kinds {
+        let all: f32 = words.iter().sum();
+        if let Some(pad) = PADS.into_iter().find(|pad| all + pad * words.len() as f32 <= room) {
+            return (names, words, pad);
+        }
+        last = Some((names, words, PADS[1]));
+    }
+    last.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod strip_tests {
+    use super::*;
+
+    #[test]
+    fn a_strip_shows_whole_names_as_long_as_they_fit() {
+        let kinds = || [(vec!["Low", "Max (best quality)"], vec![30.0, 130.0]), (vec!["Low", "Max"], vec![30.0, 32.0])];
+        assert_eq!(strip_of(kinds(), 300.0), (vec!["Low", "Max (best quality)"], vec![30.0, 130.0], 24.0));
+        assert_eq!(strip_of(kinds(), 185.0).2, 10.0);
+        assert_eq!(strip_of(kinds(), 150.0), (vec!["Low", "Max"], vec![30.0, 32.0], 24.0));
+        assert_eq!(strip_of(kinds(), 50.0).0, ["Low", "Max"]);
+        assert_eq!(["Max (best quality)", "High", "(odd)", "最高（最佳画质）"].map(without_aside), ["Max", "High", "(odd)", "最高"]);
+    }
+}
+
 /// The scale and size of the box for a picture `height` lines high: pixels a unit (1 at 1080
 /// lines), and the box's width and height.
 fn layout(height: u32) -> (f32, u32, u32) {
@@ -1360,8 +1400,13 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         };
         if i == 1 && let Some((selected, names)) = &v.presets && !names.is_empty() {
             let face = font(14.0, true);
-            let widths: Vec<f32> = names.iter().map(|n| c.text_size(n, face).0 as f32 / k + 24.0).collect();
-            let spare = g.list_right - LIST_LEFT - widths.iter().sum::<f32>();
+            let room = g.list_right - LIST_LEFT;
+            let mut wide = |names: &[&str]| names.iter().map(|n| c.text_size(n, face).0 as f32 / k).collect::<Vec<f32>>();
+            let whole: Vec<&str> = names.iter().map(String::as_str).collect();
+            let short: Vec<&str> = names.iter().map(|name| without_aside(name)).collect();
+            let (names, words, pad) = strip_of([(whole.clone(), wide(&whole)), (short.clone(), wide(&short))], room);
+            let widths: Vec<f32> = words.iter().map(|word| word + pad).collect();
+            let spare = room - widths.iter().sum::<f32>();
             let mut edge = LIST_LEFT;
             for (index, name) in names.iter().enumerate() {
                 let unit = if spare < 0.0 { (g.list_right - LIST_LEFT) / names.len() as f32 }
@@ -1372,7 +1417,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
                 let fill = if active { theme::PINK } else { theme::MENU_BG };
                 let bounds = (p(x + 1.0), p(top + 3.0), p(x + unit - 1.0), p(top + ROW_H - 3.0));
                 c.round_rect(bounds, p(5.0), fill, fill, 1.0, None);
-                let name = cut(&mut c, name, face, px(unit - 8.0));
+                let name = cut(&mut c, name, face, px(unit - 4.0));
                 let left = px(x + unit / 2.0) - c.text_size(&name, face).0 / 2;
                 c.text_mid(left, mid, &name, face, if active { theme::BG } else { theme::TEXT }, false);
                 hits.shortcuts.push((Hit::Preset(index), rect(x, top, x + unit, top + ROW_H)));
@@ -1519,7 +1564,13 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
                 end - c.text_mid(end, mid, &shown, face, colour, true)
             }
         };
-        // The tags, right to left before the value.
+        let name = if pending {
+            format!("{label} *")
+        } else {
+            label.clone()
+        };
+        let name_room = c.text_size(&name, face).0 + px(16.0);
+        // The tags, right to left before the value. (None that would cost the name its end.)
         let tag_face = font(12.0, true);
         let mut value_left = value_left;
         let mut tag_span: Option<(u32, u32)> = None;
@@ -1527,7 +1578,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
             let tw = c.text_size(word, tag_face).0 + px(14.0);
             let x1 = value_left - px(10.0);
             let x0 = x1 - tw;
-            if x0 < label_x + px(160.0) {
+            if x0 < label_x + px(160.0).max(name_room) {
                 break;
             }
             let (ty0, ty1) = (px(top + ROW_H / 2.0 - 10.0), px(top + ROW_H / 2.0 + 10.0));
@@ -1537,11 +1588,6 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
             value_left = x0;
         }
         let room = value_left - px(16.0) - label_x;
-        let name = if pending {
-            format!("{label} *")
-        } else {
-            label.clone()
-        };
         let name = cut(&mut c, &name, face, room);
         c.text_mid(label_x, mid, &name, face, ink, false);
         hits.rows
