@@ -351,6 +351,27 @@ fn presents_go_round_with_few_lists_and_let_go_of_what_they_showed() {
 
 /// An overlay, say, that keeps the window's buffers when they go: other ones are to be seen all the same.
 #[test]
+fn a_list_that_never_went_to_the_card_begins_again() {
+    let Some(gpu) = Gpu::get() else { return };
+    for kind in [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE] {
+        // SAFETY: a plain creation.
+        let queue = unsafe { gpu.device.CreateCommandQueue::<ID3D12CommandQueue>(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }) }.unwrap();
+        let mut air = Air::of(&gpu.device, kind).unwrap();
+        // Two frames fail after theirs was begun, one goes to the card, one more fails, and the next goes again.
+        for flies in [false, false, true, false, true] {
+            let i = air.open(&gpu.device).unwrap();
+            if flies {
+                air.fly(i, &queue).unwrap();
+                air.wait(air.n).unwrap();
+            }
+        }
+        assert_eq!((air.all.len(), air.n), (1, 2), "{kind:?}");
+    }
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+#[test]
 fn a_window_whose_old_buffers_somebody_holds_shows_new_ones() {
     // (The same one each time it is asked for, as the game's is.)
     fn the_window(size: [u32; 2]) -> Option<usize> {
