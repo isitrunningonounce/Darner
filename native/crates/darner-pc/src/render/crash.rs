@@ -225,6 +225,11 @@ pub(super) fn stops() {
     GONE.store(true, Relaxed);
 }
 
+/// Whether a list that went to the card found its device gone.
+pub(super) fn stopped() -> bool {
+    GONE.load(Relaxed)
+}
+
 fn keep(list: usize, crumbs: Vec<Crumb>) {
     if !GONE.load(Relaxed) {
         lists().insert(list, crumbs);

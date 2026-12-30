@@ -174,6 +174,8 @@ impl Screen {
             super::neural::not_run();
             ends_if_gone(&s.device, &why);
             note(&mut s.whys, why);
+        } else {
+            ends_if_stopped(&s.device);
         }
     }
 
@@ -205,6 +207,14 @@ fn ends_if_gone(device: &ID3D12Device, why: &str) {
         let told = super::crash::told(device);
         super::neural::lost();
         system::lost(&format!("a present: {why}{told}"));
+    }
+}
+
+/// The window took the picture. That says nothing where Streamline is between us and it: it takes every picture of a card that is gone, a tenth of a
+/// second later each time, and the game stood there with a still picture and its sound until the player ended it.
+fn ends_if_stopped(device: &ID3D12Device) {
+    if super::crash::stopped() {
+        ends_if_gone(device, "the card stopped before it, though the window took the picture");
     }
 }
 
