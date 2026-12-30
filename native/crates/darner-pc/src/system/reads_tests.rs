@@ -93,8 +93,12 @@ fn no_more_unpack_at_once_than_may_and_nobody_waits_for_good() {
 #[test]
 fn what_is_late_is_not_unpacked_behind_the_game() {
     let (soon, late) = (LATE - Duration::from_millis(1), LATE);
-    assert_eq!([SOON, SOMETIME].map(|lane| unpacked_at(true, lane, soon)), [THREAD_PRIORITY_BELOW_NORMAL; 2]);
-    assert_eq!([(true, URGENT, soon), (true, SOON, late), (true, SOMETIME, late), (false, SOMETIME, soon)].map(|(h, l, w)| unpacked_at(h, l, w)), [THREAD_PRIORITY_NORMAL; 4]);
+    assert_eq!([SOON, SOMETIME].map(|lane| unpacked_at(true, lane, soon, false)), [THREAD_PRIORITY_BELOW_NORMAL; 2]);
+    assert_eq!([(true, URGENT, soon), (true, SOON, late), (true, SOMETIME, late), (false, SOMETIME, soon)].map(|(h, l, w)| unpacked_at(h, l, w, false)), [THREAD_PRIORITY_NORMAL; 4]);
+    // For measuring, all of it behind, for a much shorter time.
+    let soon = LATE_BEHIND - Duration::from_millis(1);
+    assert_eq!([(true, URGENT), (false, URGENT), (false, SOMETIME)].map(|(h, l)| unpacked_at(h, l, soon, true)), [THREAD_PRIORITY_BELOW_NORMAL; 3]);
+    assert_eq!([URGENT, SOON, SOMETIME].map(|l| unpacked_at(true, l, LATE_BEHIND, true)), [THREAD_PRIORITY_NORMAL; 3]);
 }
 
 #[test]

@@ -247,11 +247,31 @@ struct Counts {
 /// A read that waited for so long is not one of many that can wait.
 const LATE: Duration = Duration::from_millis(500);
 
+/// The same while all unpacking stands behind the game ([`all_behind`]): much sooner, since what plays next is among it.
+const LATE_BEHIND: Duration = Duration::from_millis(50);
+
+/// Measuring only (`DARNER_TEST_UNPACK_BEHIND=1`): whoever unpacks stands one step below normal, whatever the engine calls urgent. Pictures of 35 to
+/// 45 ms came while these threads were at work, and fell with the engine's own threads one step up (`DARNER_TEST_KEY_THREADS_UP`): this is the other way
+/// round, and leaves the engine's as they are.
+fn all_behind() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("DARNER_TEST_UNPACK_BEHIND").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("files: measuring: all unpacking stands one step below normal (DARNER_TEST_UNPACK_BEHIND=1)");
+        }
+        on
+    })
+}
+
 /// How a read is unpacked: the helpers' stand behind the game's threads. (What plays next does not, whoever does it. Neither does what is late: on
 /// a processor that is busy with the game on all its threads the helpers came to nothing, and what they had begun came last of all. A player's log,
 /// 6 threads: 39 MiB a second for each of ours, for 200 to 800 elsewhere, up to 2,700 reads waiting and the longest 1 to 3 s all the time; the
 /// road and what stands beside it were missing.)
-fn unpacked_at(helps: bool, lane: usize, waited: Duration) -> THREAD_PRIORITY {
+fn unpacked_at(helps: bool, lane: usize, waited: Duration, all_behind: bool) -> THREAD_PRIORITY {
+    if all_behind {
+        return if waited < LATE_BEHIND { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL };
+    }
     if helps && lane != URGENT && waited < LATE { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL }
 }
 
@@ -434,7 +454,7 @@ impl Reads {
             self.counts.waited.fetch_max(waited.as_micros() as u64, Relaxed);
             self.counts.late.fetch_add(if waited < LATE { 0 } else { 1 + behind.len() as u64 }, Relaxed);
             self.counts.helped.fetch_add(if helps { 1 + behind.len() as u64 } else { 0 }, Relaxed);
-            room.unpacks_at = Some(unpacked_at(helps, lane, waited));
+            room.unpacks_at = Some(unpacked_at(helps, lane, waited, all_behind()));
             if behind.is_empty() {
                 self.finish(next, None, &mut room);
             } else {
