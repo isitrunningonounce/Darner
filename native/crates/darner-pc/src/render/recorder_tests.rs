@@ -1052,7 +1052,7 @@ fn draws_of_every_kind_make_the_picture_they_should() {
     // The list's end is written down too: what became of the draws, and what is in the textures behind them.
     let listing = listing::end().unwrap();
     // SAFETY: as above.
-    assert!(unsafe { d.rec.aside(&[], |list| listing.resolve(list, &d.gpu.device)) });
+    assert!(unsafe { d.rec.aside("test resolve", &[], |list| listing.resolve(list, &d.gpu.device)) });
     assert_eq!(d.results(1).len(), 1);
     let line = d.r.textures.of(0xb000, &[2, 0, 0, 0, 64, 0, 1, 1 | 1 << 16, 10, 1, 0, 0, UNORDERED, 0]).expect("a texture of one dimension");
     let views: ID3D12DescriptorHeap = unsafe {
