@@ -372,8 +372,8 @@ pub const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "DpadRight", aliases: &[], label: "D-Pad Right / Interact", about: "D-Pad Right / Context Interact / Partner Menu.", default_text: "E, Right" },
     ControlMeta { key: "Horn", aliases: &[], label: "Horn", about: "Sound the horn while driving. Ctrl and Shift are reserved for leaning by default.", default_text: "N" },
     ControlMeta { key: "Handbrake", aliases: &[], label: "Driving Handbrake (A)", about: "Land-vehicle handbrake when KeyboardDriving=1 (boats keep Space=X to jump).", default_text: "Space" },
-    ControlMeta { key: "AircraftYawLeft", aliases: &["aircraft_yaw_left", "YawLeft"], label: "Aircraft Yaw Left (X)", about: "Yaw left in aircraft when KeyboardDriving=1 (Space fires RB when Q is yaw).", default_text: "Q" },
-    ControlMeta { key: "AircraftYawRight", aliases: &["aircraft_yaw_right", "YawRight"], label: "Aircraft Yaw Right (B)", about: "Yaw right in aircraft when KeyboardDriving=1 (default E; Delete disables).", default_text: "E" },
+    ControlMeta { key: "AircraftYawLeft", aliases: &["aircraft_yaw_left", "YawLeft"], label: "Aircraft Yaw Left (X)", about: "Yaw left in aircraft when KeyboardDriving=1 (Space fires RB when Q is yaw). To yaw with a Move Left key, give Move Left a second key: that one rolls.", default_text: "Q" },
+    ControlMeta { key: "AircraftYawRight", aliases: &["aircraft_yaw_right", "YawRight"], label: "Aircraft Yaw Right (B)", about: "Yaw right in aircraft when KeyboardDriving=1 (default E; Delete disables). To yaw with a Move Right key, give Move Right a second key: that one rolls.", default_text: "E" },
     ControlMeta { key: "AircraftPitchForward", aliases: &[], label: "Aircraft Pitch Forward", about: "Lower the nose. Bind both pitch directions to use forward/back for throttle.", default_text: "Shift" },
     ControlMeta { key: "AircraftPitchBack", aliases: &[], label: "Aircraft Pitch Back", about: "Raise the nose. Clear either pitch direction to restore forward/back for pitch.", default_text: "Ctrl" },
     ControlMeta { key: "AircraftGear", aliases: &["aircraft_gear", "LandingGear"], label: "Aircraft Landing Gear (LS)", about: "Toggle landing gear while piloting. This key takes priority over Quick Throw.", default_text: "G" },
@@ -2438,8 +2438,12 @@ fn eval_pad(
     };
     let lt_base = trigger(0);
     let rt_base = trigger(1);
-    let move_left = axis_any(&b.axes[2], &[]);
-    let move_right = axis_any(&b.axes[3], &[]);
+    // A key that turns the aircraft does not roll it too, if another one is there to roll that way.
+    let sideways = |i: usize| {
+        let others = b.axes[i].iter().any(|vk| !yaw_skip.contains(vk));
+        axis_any(&b.axes[i], if piloting && others { &yaw_skip } else { &[] })
+    };
+    let (move_left, move_right) = (sideways(2), sideways(3));
     let axis = |vks: &[u8]| f32::from(u8::from(vks.iter().copied().any(&held)));
     let move_down = axis(&b.axes[4]);
     let move_up = axis(&b.axes[5]);
@@ -4987,6 +4991,25 @@ mod tests {
             assert_eq!((native.quick_throw, native.dive), (0, 0));
             assert_eq!((b.native_actions.quick_throw, b.native_actions.dive), (b'G', 0x11));
         }
+    }
+
+    #[test]
+    fn a_key_that_turns_an_aircraft_does_not_roll_it_too() {
+        // On foot and in cars A and D go left and right as ever. In the air they only turn, as other keys are there to roll with.
+        let b = parse("MoveLeft = A, Num4\nMoveRight = D, Num6\nAircraftYawLeft = A\nAircraftYawRight = D\nDpadDown = Down").unwrap();
+        let of = |vks: &[u8], seat| { let pad = flight_pad(&b, vks, seat, UiMode::None); (pad.left_x, pad.buttons) };
+        assert_eq!(of(b"A", Seat::AircraftPilot), (0.0, X));
+        assert_eq!(of(b"D", Seat::AircraftPilot), (0.0, B));
+        assert_eq!(of(&[0x64], Seat::AircraftPilot), (-1.0, 0));
+        assert_eq!(of(&[0x66], Seat::AircraftPilot), (1.0, 0));
+        assert_eq!(of(&[b'A', 0x66], Seat::AircraftPilot), (1.0, X));
+        assert_eq!((of(b"A", Seat::Driver).0, of(b"D", Seat::None).0), (-1.0, 1.0));
+        // With the quick menu open nothing turns, and they roll.
+        assert_eq!(of(&[40, b'A'], Seat::AircraftPilot).0, -1.0);
+        // Where no other key would be left to roll with, they do both.
+        let b = parse("MoveLeft = A\nMoveRight = D, Num6\nAircraftYawLeft = A\nAircraftYawRight = D").unwrap();
+        let of = |vks: &[u8]| { let pad = flight_pad(&b, vks, Seat::AircraftPilot, UiMode::None); (pad.left_x, pad.buttons) };
+        assert_eq!((of(b"A"), of(b"D")), ((-1.0, X), (0.0, B)));
     }
 
     #[test]
