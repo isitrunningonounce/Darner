@@ -731,7 +731,7 @@ pub(super) const STARTS: &[Start] = &[
     // The game is silent while another window is in front (`darner_sound::quiet_behind`).
     Start { key: "quiet_behind", store: Store::Menu, values: OFF_ON, first: None },
     // Fewer frames while another window is in front (`crate::render::behind`).
-    Start { key: "fps_behind", store: Store::Menu, values: &[("0", "menu.choice.off"), ("60", "60 FPS"), ("30", "30 FPS")], first: None },
+    Start { key: "fps_behind", store: Store::Menu, values: &[("0", "menu.choice.off"), ("60", "60 FPS"), ("30", "30 FPS"), ("20", "20 FPS"), ("15", "15 FPS"), ("10", "10 FPS")], first: None },
     // The small window while the picture waits for shaders (`crate::panels::building`).
     Start { key: "building_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
     Start { key: "cutscene_gate", store: Store::Menu, values: OFF_ON, first: Some("DARNER_CUTSCENE_GATE") },
