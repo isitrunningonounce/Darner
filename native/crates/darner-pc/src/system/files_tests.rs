@@ -186,6 +186,16 @@ fn a_plain_file_is_read_anywhere() {
     assert!(file.reads(70_000, 0, 0).unwrap().is_empty());
 }
 
+#[test]
+fn a_read_past_the_end_fills_out_with_noughts() {
+    threads();
+    let folder = Folder::new("past-end");
+    let file = folder.file("short.dat", &bytes(64, 3));
+    let mut out = vec![0xCCu8; 16];
+    read(file, 64, out.as_mut_ptr(), 16);
+    assert!(out.iter().all(|&b| b == 0), "expected zeroes, got {out:?}");
+}
+
 /// Of a packed one, the bytes asked for come out of its blocks.
 #[test]
 fn a_packed_file_is_read_by_its_blocks() {
