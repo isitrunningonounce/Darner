@@ -12,6 +12,7 @@ use super::super::dlssg::{self, For};
 use super::super::even::Even;
 use super::super::fsr::generated as fsrg;
 use super::super::generate::{self, Generator, Lie, Next, One, View};
+use super::super::steps::Steps;
 use super::super::warp;
 use super::*;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
@@ -93,6 +94,8 @@ pub(super) struct Generated {
     made: u64,
     /// The times of what is shown; none inside: they are not to be had.
     even: Option<Option<Even>>,
+    /// How far what is seen moves from each picture to the next.
+    steps: Steps,
     /// The picture as neural rendering made it, of a frame that came to nothing here afterwards: it is shown as it is, and that works on it once.
     pub(super) worked: Option<(ID3D12Resource, DXGI_FORMAT)>,
 }
@@ -347,7 +350,17 @@ impl State {
                 }
             }
         });
+        let looked = if done.is_ok() {
+            // SAFETY: a plain question.
+            let signals = [self.air.n + 1, unsafe { self.air.fence.GetCompletedValue() }];
+            let made: &[_] = if reset { &[] } else { &pictures.generated };
+            // SAFETY: an open list of ours; ours are at home, and kept with the list.
+            unsafe { self.generated.steps.look(&self.device, &list, (of.size, of.format), made, &pictures.real, signals) }
+        } else {
+            None
+        };
         let flight = &mut self.air.all[n];
+        flight.keeps.push(Box::new(looked));
         flight.pictures.extend(std::iter::once(of.picture).chain(of.over.map(|o| &o.0)).cloned());
         flight.keeps.push(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone().ok())));
         flight.keeps.append(&mut keeps);

@@ -1,7 +1,9 @@
 //! What Darner's versions with the console's program of their own ("Classic") left in the cache: the list of the game's pipelines, which the Windows
-//! program is glad of ([`list_of`]), and the shaders and pipelines made for it, which nothing uses any more (`darner clear-shaders`).
+//! program is glad of ([`list_of`]), and the shaders and pipelines made for it, which nothing uses any more: 20 GB on one player's PC. A start deletes
+//! them once nothing wrote there for a while ([`tidy`]), `darner clear-shaders` at once.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use darner_core::i18n;
@@ -175,6 +177,64 @@ fn clear_shaders_in(cache: &Path, pipelines: &Path) -> std::io::Result<u64> {
     Ok(freed)
 }
 
+/// Who still plays an earlier version beside this one has its files written to within that time, and keeps them.
+const UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// The folder's bytes, where all in it was last written to before `since`. `None`: something is newer, or cannot be asked, or is a link.
+fn unused_since(dir: &Path, since: SystemTime) -> Option<u64> {
+    let mut bytes = 0;
+    for entry in std::fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        let kind = entry.file_type().ok()?;
+        if kind.is_dir() {
+            bytes += unused_since(&entry.path(), since)?;
+        } else {
+            let its = kind.is_file().then(|| entry.metadata().ok())??;
+            if its.modified().ok()? >= since {
+                return None;
+            }
+            bytes += its.len();
+        }
+    }
+    Some(bytes)
+}
+
+/// Whether all that lies in it is what Classic's store of shaders has: folders of two hexadecimal digits.
+fn is_shader_store(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.into_iter().all(|entry| {
+            entry.is_ok_and(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name.len() == 2 && name.bytes().all(|b| b.is_ascii_hexdigit()) && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            })
+        })
+    })
+}
+
+/// Deletes the shaders and pipelines made for the console's program where nothing was written to them since `since`. The lists stay (a new version
+/// prepares by them), and so does all of the Windows program's own. How many bytes they held.
+fn tidy(cache: &Path, since: SystemTime) -> u64 {
+    let pipelines = std::fs::read_dir(cache.join("pipelines")).into_iter().flatten().flatten();
+    let blobs = pipelines.filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && is_shader_entry(&e.file_name().to_string_lossy(), true)).map(|e| e.path());
+    let shaders = Some(cache.join("shaders")).filter(|dir| dir.symlink_metadata().is_ok_and(|its| its.is_dir()) && is_shader_store(dir));
+    let old = blobs.chain(shaders).filter_map(|dir| unused_since(&dir, since).map(|bytes| (dir, bytes)));
+    old.filter(|(dir, _)| std::fs::remove_dir_all(dir).inspect_err(|e| println!("cache          could not delete {}: {e}", dir.display())).is_ok())
+        .map(|(_, bytes)| bytes)
+        .sum()
+}
+
+/// [`tidy`] beside the rest of a start, which does not wait for it.
+pub(crate) fn tidy_beside(cache: &Path) {
+    let (cache, Some(since)) = (cache.to_owned(), SystemTime::now().checked_sub(UNUSED)) else { return };
+    std::thread::spawn(move || {
+        let freed = tidy(&cache, since);
+        if freed > 0 {
+            println!("cache          deleted what earlier versions of Darner left there and nothing uses any more: {:.0} MB", freed as f64 / 1e6);
+        }
+    });
+}
+
 /// `darner clear-shaders [EXE]`: deletes what is kept there. Settings, saves and logs are not in the cache and stay; so does what the Windows program
 /// goes by, in the folder `native` beside `darner.exe`, and the graphics driver's own shader cache, which Windows' Disk Cleanup clears.
 pub(crate) fn clear_shaders(exe: Option<&Path>) -> Result<()> {
@@ -232,6 +292,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn only_what_classic_left_and_nobody_wrote_to_lately_is_tidied_away() {
+        let cache = scratch("tidy");
+        let put = |path: &str, bytes: usize| {
+            let path = cache.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, vec![0u8; bytes]).unwrap();
+        };
+        put("shaders/ab/entry", 10);
+        put("pipelines/blobs-windows-v2-x/00/cd", 20);
+        let keeps = ["pipelines/created-pipelines.bin", "pipelines/created-shaders.bin", "pipelines/pc/pipelines.bin", "dstorage/data.bin", "images/kept"];
+        keeps.iter().for_each(|path| put(path, 5));
+        let there = |path: &str| cache.join(path).exists();
+
+        // Written to since: somebody plays the earlier version still.
+        assert_eq!(tidy(&cache, SystemTime::now() - UNUSED), 0);
+        assert!(there("shaders/ab/entry") && there("pipelines/blobs-windows-v2-x/00/cd"));
+
+        let later = SystemTime::now() + Duration::from_secs(60);
+        assert_eq!(tidy(&cache, later), 30);
+        assert!(!there("shaders") && !there("pipelines/blobs-windows-v2-x"));
+        assert!(keeps.iter().all(|path| there(path)));
+        assert_eq!(tidy(&cache, later), 0);
+
+        // A folder of that name with something else in it is not Classic's.
+        put("shaders/ab/entry", 10);
+        put("shaders/mine.hlsl", 1);
+        assert_eq!(tidy(&cache, later), 0);
+        assert!(there("shaders/mine.hlsl") && there("shaders/ab/entry"));
+        let _ = std::fs::remove_dir_all(&cache);
     }
 
     #[test]

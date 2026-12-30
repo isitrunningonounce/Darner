@@ -101,6 +101,8 @@ pub(crate) struct Taken {
     /// RT and LT, and the left stick to the side, of a pilot.
     throttle: [f32; 2],
     roll: f32,
+    /// A pilot has a key of its own to roll to the left, to the right.
+    pub rolls: [bool; 2],
 }
 
 /// Which of the sticks (left, right) the mouse places while a key for that is held.
@@ -161,6 +163,7 @@ pub(crate) fn poll(held: impl Fn(u8) -> bool, focus: &[u8], seat: Seat, world: b
         let [up, down, left, right, fire] = std::array::from_fn(|i| claims(&mut taken, &bound.others[PILOT.start + i]));
         let push = |on| f32::from(u8::from(on));
         (taken.throttle, taken.roll) = ([push(up), push(down)], push(right) - push(left));
+        taken.rolls = [2, 3].map(|i| !bound.others[PILOT.start + i].is_empty());
         buttons |= if fire { RIGHT_SHOULDER } else { 0 };
     }
     if place == 1 && wheel && ways::on("wheel_hold") && held(2) {
@@ -208,6 +211,21 @@ mod tests {
             assert_eq!(of.controls[place], crate::native_actions::joaat(name), "{line}");
         }
         assert!(poll(|_| true, &[], Seat::None, false, false).claimed.is_empty());
+    }
+
+    #[test]
+    fn a_pilot_is_known_to_have_keys_to_roll_with() {
+        let rolls = |said: &'static [(&str, &str)], seat| {
+            bind(|line| said.iter().find(|(l, _)| *l == line).map(|(_, keys)| keys.to_string()));
+            let taken = poll(|_| false, &[], seat, true, false);
+            bind(|_| None);
+            taken.rolls
+        };
+        let both = &[("flight_roll_left", "Num4"), ("flight_roll_right", "Num6")];
+        assert_eq!(rolls(both, Seat::AircraftPilot), [true; 2]);
+        assert_eq!(rolls(&[("flight_roll_right", "Num6")], Seat::AircraftPilot), [false, true]);
+        assert_eq!(rolls(both, Seat::Driver), [false; 2]);
+        assert_eq!(rolls(&[], Seat::AircraftPilot), [false; 2]);
     }
 
     #[test]

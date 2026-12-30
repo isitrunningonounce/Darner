@@ -2304,6 +2304,7 @@ const HOOKS: &[Hooks] = &[Hooks {
             suppress_flag_ptr_at: 0x38,
             mode_at: 0x98,
             override_target_at: 0xA8,
+            pref_dists_at: 0xBC,
             suppress_frame_at: 0xD3,
             suspended_fp_at: 0xD4,
             override_active_at: 0xD6,
@@ -2565,6 +2566,9 @@ pub struct ViewStateLayout {
     pub mode_at: usize,
     /// Persistent override target view mode (`-1` none, `0` third person, `2` first person).
     pub override_target_at: usize,
+    /// The preferred distances, `[u32; 5]`, one for each kind of place the player is in (on foot, in a car, ...): `1..=3` third person, `0` first person.
+    /// Saved games bring them back.
+    pub pref_dists_at: usize,
     /// Per-frame first-person suppress byte cleared during view-state update.
     pub suppress_frame_at: usize,
     /// Non-zero when first-person view was dropped to third person and will auto-restore.

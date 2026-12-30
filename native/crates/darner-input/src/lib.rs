@@ -36,6 +36,7 @@ mod mouselook;
 mod native_actions;
 mod options;
 pub mod pad;
+mod pad_mod;
 pub mod pads;
 pub mod pad_bindings;
 mod playstation;
@@ -65,7 +66,10 @@ use darner_loader::LoadedImage;
 
 use feedback::{Feedback, Motors};
 // For a panel that shows and changes the settings in `bindings.ini`, as the rest of [`mnk`]'s public half is.
-pub use controls_ini::{keep as keep_in_controls_ini, kept as kept_in_controls_ini, path as controls_ini_path, screenshot_keys, screenshot_keys_changed, take_over};
+pub use controls_ini::{
+    OwnKey, keep as keep_in_controls_ini, kept as kept_in_controls_ini, own_keys, own_keys_changed, path as controls_ini_path, screenshot_keys,
+    screenshot_keys_changed, take_over,
+};
 pub use vehicle::{AutoCenterMode, auto_center_hook_active, player_in_vehicle};
 
 /// The one build of the game that this is made for (BLAKE3).
@@ -301,6 +305,11 @@ pub fn paused() -> bool {
     HOST.get().is_some_and(|host| unsafe { mouselook::paused(host.image.base()) })
 }
 
+/// The title's screen that is there in place of the world, if any: the map, a menu, a modal; `None` in the world (the weapon wheel included).
+pub fn menu_or_paused() -> Option<&'static str> {
+    mouselook::menu_or_paused()
+}
+
 /// Whether somebody presses something this very moment, whatever the frames do. (While they go on, [`untouched_for`] says it.)
 pub fn stirs() -> bool {
     frame::stirs()
@@ -313,6 +322,12 @@ pub fn stirs() -> bool {
 pub unsafe fn mods_are_in(base: usize) {
     // SAFETY: the caller's promise.
     unsafe { library::look_for_controls(base) };
+    pad_mod::look();
+}
+
+/// Whether a mod that is loaded has its own keyboard and mouse, so that the player's choice of ours counts for nothing.
+pub fn a_mod_has_the_controls() -> bool {
+    library::a_mod_brought_controls()
 }
 
 /// The console's controller library, by the name the program has for it.

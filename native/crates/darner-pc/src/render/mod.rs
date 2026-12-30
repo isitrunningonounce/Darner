@@ -24,6 +24,7 @@ mod alike;
 mod away;
 pub mod bindings;
 mod broken;
+pub(crate) mod behind;
 pub(crate) mod buffers;
 pub(crate) mod bundle;
 mod cached;
@@ -50,6 +51,7 @@ mod dlssg;
 mod many;
 pub(crate) mod mfg;
 mod nvidia_files;
+pub(crate) mod stood;
 mod device;
 pub mod formats;
 pub mod joined;
@@ -63,6 +65,7 @@ pub mod values;
 pub(crate) mod decode;
 mod ends;
 mod even;
+mod steps;
 pub(crate) mod engine;
 mod fast;
 mod field;
@@ -70,8 +73,10 @@ pub(crate) mod figures;
 mod filling;
 mod finished;
 pub mod generate;
-mod hair;
+pub(crate) mod hair;
+mod handed;
 mod given_back;
+pub(crate) mod glass;
 mod groups;
 pub(crate) mod files;
 pub(crate) mod host_cache;
@@ -92,7 +97,7 @@ mod layouts;
 pub(crate) mod libraries;
 pub(crate) mod limit;
 pub(crate) mod mapper;
-mod meanwhile;
+pub(crate) mod meanwhile;
 mod met;
 mod objects;
 mod on256;
@@ -118,6 +123,7 @@ pub(crate) mod read_back;
 pub(crate) mod recorder;
 mod rectangles;
 pub(crate) mod reflex;
+pub(crate) mod offload;
 pub(crate) mod records;
 pub(crate) mod renewed;
 pub(crate) mod resources;
@@ -148,6 +154,7 @@ pub(crate) mod vipt;
 pub(crate) mod warp;
 pub(crate) mod wine;
 pub(crate) mod xess;
+pub(crate) mod xess_scaled;
 mod work;
 #[cfg(test)]
 pub(crate) mod testgpu;
@@ -218,7 +225,9 @@ pub(crate) use pipelines::being_set;
 
 /// How far the card has come with what it was given, for a game that stands still.
 pub(crate) fn how_far() -> String {
-    hooks::how_far().unwrap_or_else(|| "the card has been given nothing".into())
+    let far = hooks::how_far().unwrap_or_else(|| "the card has been given nothing".into());
+    let front = if streamline::in_foreground() { "in front" } else { "not in front" };
+    format!("{far}; its queues still wait for {}; the game is {front}", stood::WAITS.open())
 }
 
 /// How many bytes of memory the card has (0: there is no card yet).
@@ -229,6 +238,11 @@ pub(crate) fn card_memory() -> u64 {
 /// The same before the renderer has its card: of the one it will take.
 pub(crate) fn card_memory_to_be() -> u64 {
     card::memory_of_the_first()
+}
+
+/// The renderer's card is one of NVIDIA's (`false` while none is chosen).
+pub(crate) fn card_is_nvidias() -> bool {
+    card::is_nvidias()
 }
 
 /// The card runs programs that trace rays (`true` while none is chosen).

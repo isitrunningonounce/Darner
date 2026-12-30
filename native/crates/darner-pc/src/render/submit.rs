@@ -32,6 +32,7 @@ use super::mapper::Mapper;
 use super::objects;
 use super::recorder::{Lists, Open};
 use super::slow::{self, On};
+use super::views::Views;
 use crate::d3d::err;
 
 /// The engine's queues: the one for graphics, four for dispatches alone.
@@ -179,6 +180,8 @@ struct Card {
     queue: ID3D12CommandQueue,
     kind: usize,
     done: ID3D12Fence,
+    /// How far it has waited for the other queue's copies ([`Submission::behind`]).
+    copies_seen: AtomicU64,
     going: Mutex<Going>,
     landing: Mutex<VecDeque<Landing>>,
 }
@@ -208,6 +211,10 @@ pub(crate) struct Submission {
     device: ID3D12Device1,
     /// Who puts memory behind addresses our lists use: the queues wait for it.
     mapper: Arc<Mapper>,
+    /// The fence of a queue whose copies our lists read.
+    copies: Option<ID3D12Fence>,
+    /// Shows textures that came with the lists that go out ([`Views::due`]).
+    views: Option<Arc<Views>>,
     pairs: Mutex<Vec<Pair>>,
     /// Pairs nobody uses, by kind: as the card left them, and begun anew.
     free: [Mutex<Vec<usize>>; 2],
@@ -225,7 +232,7 @@ impl Submission {
         let card = |queue: ID3D12CommandQueue, kind| -> Result<Card, String> {
             // SAFETY: a plain creation.
             let done = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("a fence for our lists"))?;
-            Ok(Card { queue, kind, done, going: Mutex::default(), landing: Mutex::default() })
+            Ok(Card { queue, kind, done, copies_seen: AtomicU64::new(0), going: Mutex::default(), landing: Mutex::default() })
         };
         let compute = || {
             let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_COMPUTE, ..Default::default() };
@@ -236,6 +243,8 @@ impl Submission {
             cards: [card(graphics, 0)?, compute()?, compute()?, compute()?, compute()?],
             device: device.cast().map_err(err("a device that waits for several fences"))?,
             mapper,
+            copies: None,
+            views: None,
             pairs: Mutex::default(),
             free: Default::default(),
             ready: Default::default(),
@@ -243,6 +252,34 @@ impl Submission {
             signals: Signals::new(device)?,
             counts: Counts::default(),
         })
+    }
+
+    /// Lists find what another queue wrote, whose fence this is, once the processor knows it done: a queue waits for the value that is there already, so
+    /// it does not stand still. ([`super::wine::queues_in_step`])
+    pub(crate) fn behind(self, copies: ID3D12Fence) -> Self {
+        Self { copies: Some(copies), ..self }
+    }
+
+    /// Textures that came are shown by whoever sends lists.
+    pub(crate) fn showing(self, views: Arc<Views>) -> Self {
+        views.shown_with_lists();
+        Self { views: Some(views), ..self }
+    }
+
+    /// `true`: the queue was told to wait for copies that are done.
+    fn sees_copies(&self, card: &Card) -> bool {
+        let Some(copies) = &self.copies else { return false };
+        // SAFETY: a plain query.
+        let done = unsafe { copies.GetCompletedValue() };
+        // (All ones: the device is gone.)
+        if done == u64::MAX || done <= card.copies_seen.load(Relaxed) {
+            return false;
+        }
+        // SAFETY: a fence of the same device, which has the value. (If it fails the device is gone, and the next call says it.)
+        let _ = unsafe { card.queue.Wait(copies, done) };
+        super::stood::WAITS.on(super::stood::COPIES, copies, done);
+        card.copies_seen.store(done, Relaxed);
+        true
     }
 
     /// The card's queue for one of the engine's.
@@ -265,6 +302,7 @@ impl Submission {
                     match open.list.cast::<ID3D12CommandList>() {
                         Ok(list) if kind == card.kind => {
                             super::listing::ran(open.name, which);
+                            super::handed::over(open.name);
                             super::neural::ran(open.name);
                             super::generate::ran(open.name);
                             super::bundle::HERE.ran(open.name);
@@ -307,6 +345,16 @@ impl Submission {
         // (If that fails the device is gone, and the next call says it.)
         if self.mapper.before(queue).unwrap_or(false) {
             g.behind |= super::work::MEMORY;
+        }
+        // (First which textures are to be shown, then the wait: their copies are done, so it is for those too.)
+        // SAFETY: a plain query.
+        let due = self.views.as_ref().map(|v| v.due((which == 0).then(|| unsafe { self.cards[0].done.GetCompletedValue() })));
+        self.sees_copies(&self.cards[which]);
+        if let (Some(views), Some(due)) = (&self.views, due) {
+            views.show_due(due);
+            if which == 0 {
+                views.went_with(g.signalled + 1);
+            }
         }
         let behind = std::mem::take(&mut g.behind);
         if which == 0 {
@@ -494,7 +542,7 @@ impl Submission {
     /// A list of ours that will not run.
     fn lost(&self, open: Open, how: &AtomicU64) {
         how.fetch_add(1, Relaxed);
-        self.give_back(open.number);
+        self.waste(open);
     }
 
     /// What the engine's list had in it when it began anew.
@@ -583,6 +631,7 @@ impl Lists for Submission {
     }
 
     fn waste(&self, open: Open) {
+        super::handed::lost(open.name);
         self.give_back(open.number);
     }
 
@@ -716,6 +765,9 @@ impl Signals {
             let _ = queue.Wait(&fence, value);
             fence.GetCompletedValue() >= value
         };
+        if !there {
+            super::stood::WAITS.on(super::stood::ENGINE, &fence, value);
+        }
         // (One that was set once and for all is waited for again and again.)
         if !followed && !there {
             self.strange.fetch_add(1, Relaxed);

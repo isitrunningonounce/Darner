@@ -556,6 +556,9 @@ fn set_walk_stick_icons(st: &State) {
 /// The picture for a game icon number while the keyboard is in use: a left-stick icon shows the
 /// player's walk keys (W A S D in the library, Z Q S D on AZERTY).
 fn kbm_icon(icon: u32) -> u32 {
+    if icons::is_reel(icon, truekeys_controls::runtime::fishing()) {
+        return SCROLL_ICON;
+    }
     icons::walk_sticks()
         .iter()
         .position(|&n| n == icon)

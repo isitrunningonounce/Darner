@@ -5,36 +5,48 @@
 //! are told here how wide a strand is to be at least, as a part of those two pixels. For the engine's own upscaler, and FSR, all stays as the title
 //! has it. Found out and measured by LarpSandwich Native (MochaMishu, GPL-3.0-or-later).
 //!
-//! `DARNER_PC_RENDER_HAIR=game`: the title's own way with DLSS too.
-use std::sync::OnceLock;
+//! F1's row "Hair" (`DARNER_PC_RENDER_HAIR`) says which: `fine` as above, `softer` with strands of a pixel and a half, for whom that is too sharp, or
+//! `game`, the title's own way with DLSS too. It counts from the next frame.
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-/// One pixel of two.
-const NARROW: f32 = 0.5;
+/// What the row can be, and how much of two pixels a strand is wide at least then (nought: the title's own way).
+pub(crate) const CHOICES: &[&str] = &["fine", "softer", "game"];
+const WIDE: [f32; 3] = [0.5, 0.75, 0.0];
+
+static ASKED: AtomicU32 = AtomicU32::new(WIDE[0].to_bits());
+
+/// The row has one of [`CHOICES`] now.
+pub(crate) fn set(choice: &str) -> bool {
+    let Some(i) = CHOICES.iter().position(|c| *c == choice) else { return false };
+    ASKED.store(WIDE[i].to_bits(), Relaxed);
+    true
+}
 
 /// The word both programs ask for: nought is the title's own way.
 pub(super) fn strands() -> u32 {
-    static GAMES: OnceLock<bool> = OnceLock::new();
-    let games = *GAMES.get_or_init(|| as_the_game(std::env::var("DARNER_PC_RENDER_HAIR").ok().as_deref()));
-    word(games, super::upscaler::is_dlss())
+    word(ASKED.load(Relaxed), super::upscaler::is_dlss())
 }
 
-fn as_the_game(value: Option<&str>) -> bool {
-    value.is_some_and(|v| ["game", "0", "off"].contains(&v.trim().to_ascii_lowercase().as_str()))
-}
-
-fn word(games: bool, dlss: bool) -> u32 {
-    if dlss && !games { NARROW.to_bits() } else { 0 }
+fn word(asked: u32, dlss: bool) -> u32 {
+    if dlss { asked } else { 0 }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The choice is one for all.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn strands_are_narrow_with_dlss_alone_and_one_word_brings_back_the_games() {
-        assert_eq!(f32::from_bits(word(false, true)), 0.5);
-        assert_eq!([word(false, false), word(true, true), word(true, false)], [0; 3]);
-        assert!(["game", " Game ", "0", "off"].into_iter().all(|v| as_the_game(Some(v))));
-        assert!(![None, Some(""), Some("1"), Some("fine")].into_iter().any(as_the_game));
+        let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut words = CHOICES.iter().map(|c| {
+            assert!(set(c));
+            f32::from_bits(word(ASKED.load(Relaxed), true))
+        });
+        assert_eq!([words.next(), words.next(), words.next()], [Some(0.5), Some(0.75), Some(0.0)]);
+        assert!(!set("none") && set("fine"));
+        assert_eq!(word(ASKED.load(Relaxed), false), 0);
     }
 }

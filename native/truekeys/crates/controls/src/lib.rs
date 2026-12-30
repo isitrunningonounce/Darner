@@ -133,6 +133,16 @@ pub mod darner_pad {
         crate::config::key_code(name).and_then(|code| u8::try_from(code).ok())
     }
 
+    /// The code of a name in the file, F13 to F24 and the wheel included.
+    pub fn key_code(name: &str) -> Option<u16> {
+        crate::config::key_code(name)
+    }
+
+    /// The file's name for a key (`vk0x..`: it has none).
+    pub fn key_name(code: u16) -> alloc::string::String {
+        crate::config::key_name(code)
+    }
+
     /// The map is open and drawn.
     pub fn map_open() -> bool {
         crate::worldmap::open(host::sys::now_ms(), 300)
@@ -669,6 +679,7 @@ mod game {
         last: BTreeMap<usize, f32>,
         /// A screen of the game's own, and a dialog of its, over the game.
         screen: [bool; 2],
+        pauses: [bool; 3],
         state: &'static str,
         kind: u8,
         installed: hooks::Installed,
@@ -2110,6 +2121,13 @@ mod game {
             k.log.line(&alloc::format!("SCREEN over the game: its own {}, a dialog {}", screen[0], screen[1]));
         }
         k.screen = screen;
+        // Which of the pause marks stand while the player still has the pad: the saved games opened from the pause menu set neither mark of
+        // [`crate::menu::screen_flags`], and photo mode pauses as well.
+        let pauses = if own_pad { crate::menu::pause_flags(base) } else { [false; 3] };
+        if pauses != k.pauses {
+            k.log.line(&alloc::format!("PAUSE marks with the player's own pad: user {}, menu {}, system {}", pauses[0], pauses[1], pauses[2]));
+        }
+        k.pauses = pauses;
         // The trigger pressure note, once per load into the world.
         // SAFETY: as above.
         let world = unsafe { !((base + LOCAL_PLAYER) as *const *const u8).read().is_null() };
@@ -2190,6 +2208,9 @@ mod game {
                 crate::worldmap::zoom(if k.cfg.map_wheel_invert { -notches } else { notches });
             }
             let button = held.contains(&0x01);
+            if focus.is_some() && !button && crate::worldmap::picks_from_list(host::os::async_key_down, k.map_pan_keys) {
+                crate::worldmap::reset_cursor();
+            }
             if button && !k.map_button {
                 k.map_moved = 0;
                 k.map_dragging = false;
@@ -2498,6 +2519,7 @@ mod game {
             None
         };
         hooks::learn::set_tracking(hooks::learn::FISHING_READS, k.fishing_active);
+        crate::fishing::LINE_OUT.store(k.fishing_active, core::sync::atomic::Ordering::Relaxed);
         if !k.fishing_active {
             k.fishing_wheel = crate::fishing::FishingWheel::default();
             k.fishing_phase = crate::fishing::FishingPhase::default();
@@ -4066,6 +4088,7 @@ mod game {
                 wheel_next: 0,
                 last: BTreeMap::new(),
                 screen: [false; 2],
+                pauses: [false; 3],
                 state: "",
                 kind: 0,
                 installed,
@@ -4318,6 +4341,11 @@ mod game {
         pub fn pool_near() -> bool {
             let seen = crate::hooks::POOL_FRAME.load(Ordering::Relaxed);
             seen != 0 && crate::hooks::learn::frame().wrapping_sub(seen) <= 120
+        }
+
+        /// Whether a fishing line is out: the wheel turns the reel then, not the mouse.
+        pub fn fishing() -> bool {
+            crate::fishing::LINE_OUT.load(Ordering::Relaxed)
         }
 
         /// Starts the controls once (from a game thread, after the game's start-up code ran).

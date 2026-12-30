@@ -549,9 +549,10 @@ pub(super) fn zip_logs(s: &mut State) {
     say(s, t(if started.is_ok() { "look.zip_logs.zipping" } else { "look.zip_logs.failed" }));
 }
 
-/// The zip's path in what `darner zip-logs` printed ("Logs zipped (12 KB): <path>").
+/// The zip's path in what `darner zip-logs` printed ("Logs zipped (12 KB): <path>",
+/// in whatever language: all of them have the size and the path this way).
 fn zipped_path(out: &str) -> Option<PathBuf> {
-    out.lines().find_map(|l| l.strip_prefix("Logs zipped (")).and_then(|rest| rest.split_once("): ")).map(|(_, p)| PathBuf::from(p.trim()))
+    out.lines().find_map(|l| l.split_once(" KB): ")).map(|(_, p)| PathBuf::from(p.trim()))
 }
 
 /// A note the zip thread left, for the next showing.
@@ -911,6 +912,8 @@ mod tests {
         let out = "in the zip: logs/a.log\nLogs zipped (12 KB): C:\\Games\\darner\\logs\\darner-logs-1.zip\nReview the ZIP before sharing.\n";
         assert_eq!(zipped_path(out), Some(PathBuf::from(r"C:\Games\darner\logs\darner-logs-1.zip")));
         assert_eq!(zipped_path("No log files found yet.\n"), None);
+        let turkish = "zip içinde: a.log\nGünlükler zip'lendi (12 KB): C:\\logs\\a.zip\n";
+        assert_eq!(zipped_path(turkish), Some(PathBuf::from(r"C:\logs\a.zip")));
     }
 
     /// Run again saves at once and lists its changes with UNDO (BACK picked first); UNDO puts

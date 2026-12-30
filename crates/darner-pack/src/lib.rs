@@ -39,6 +39,8 @@ pub struct Card {
     pub rdna2: bool,
     /// One of those whose programs let every lane go on past a kill, as the later cards' do (`DARNER_KILLS_GO_ON=1`).
     pub going_on: bool,
+    /// A later one of AMD's whose programs go through the pack's clean-up, as those of the RX 6000 kind do (`DARNER_AMD_CLEAN_UP=1`).
+    pub cleaned: bool,
     /// The most lanes of a wave.
     pub lanes: u32,
     /// It traces rays out of ordinary programs (DXR 1.1). Else no program for it does: every ray hits nothing.
@@ -52,10 +54,19 @@ const RDNA2: &str = "-rdna2";
 const LATER: &str = "-later";
 /// Behind [`RDNA2`], by [`Card::going_on`].
 const GOING_ON: &str = "-going-on";
+/// Behind [`LATER`], by [`Card::cleaned`].
+const CLEANED: &str = "-cleaned";
 
 /// Whether AMD's card with this number is of the RX 6000 kind, those inside a processor among them. (0x73f0 lies between them and is a later one.)
 pub fn is_rdna2(device: u32) -> bool {
     device != 0x73f0 && matches!(device, 0x73a0..=0x73ff | 0x7420..=0x743f | 0x163f | 0x1435 | 0x1681 | 0x164e | 0x13c0 | 0x1506)
+}
+
+impl Card {
+    /// Whether its programs go through the clean-up alone (`emit::set_tidy`). Seen on an RX 6600; on the later ones it is on trial.
+    fn tidied(self) -> bool {
+        self.rdna2 || self.cleaned
+    }
 }
 
 impl std::fmt::Display for Card {
@@ -63,7 +74,7 @@ impl std::fmt::Display for Card {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let maker = if self.nvidia { "nvidia" } else if self.amd { "amd" } else { "other" };
         let kind = if !self.amd { "" } else if self.rdna2 { RDNA2 } else { LATER };
-        let on = if self.going_on { GOING_ON } else { "" };
+        let on = if self.going_on { GOING_ON } else if self.cleaned { CLEANED } else { "" };
         write!(f, "{maker}-{}{kind}{on}{}", self.lanes, if self.rays { "" } else { NO_RAYS })
     }
 }
@@ -73,15 +84,16 @@ impl std::str::FromStr for Card {
 
     fn from_str(word: &str) -> Result<Self, ()> {
         let (word, rays) = word.strip_suffix(NO_RAYS).map_or((word, true), |word| (word, false));
+        let (word, cleaned) = word.strip_suffix(CLEANED).map_or((word, false), |word| (word, true));
         let (word, going_on) = word.strip_suffix(GOING_ON).map_or((word, false), |word| (word, true));
         let (word, rdna2) = word.strip_suffix(RDNA2).map_or((word, false), |word| (word, true));
         let (word, later) = word.strip_suffix(LATER).map_or((word, false), |word| (word, true));
         let (maker, lanes) = word.split_once('-').ok_or(())?;
-        if (maker == "amd") != (rdna2 || later) || rdna2 && later || going_on && !rdna2 {
+        if (maker == "amd") != (rdna2 || later) || rdna2 && later || going_on && !rdna2 || cleaned && !later {
             return Err(());
         }
         let lanes = lanes.parse().map_err(|_| ())?;
-        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", rdna2, going_on, lanes, rays }).ok_or(())
+        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", rdna2, going_on, cleaned, lanes, rays }).ok_or(())
     }
 }
 
@@ -104,7 +116,7 @@ pub struct Made {
     pub code: Vec<u8>,
     /// It is one we wrote.
     pub ours: bool,
-    /// Its form: [`USUAL`], [`JOINED`] or [`PLAIN`].
+    /// Its form: [`USUAL`], [`JOINED`], [`PLAIN`] or [`PACKED`].
     pub form: u8,
 }
 
@@ -115,6 +127,19 @@ pub const JOINED: u8 = 2;
 /// A program of [`REFUSED`] without the pack's own clean-up (`emit::without_lean`), for a driver that refuses its usual form. Its code alone: what
 /// it binds stands with that.
 pub const PLAIN: u8 = 3;
+/// Half of a pair whose two adjacent 4-column `f32` linear attributes hold unpacked `f16` halves and are packed into one `i32` constant attribute
+/// (`darner_shader::emit::handed::with_packed_halves`). Its code alone: what it binds stands with the usual form.
+pub const PACKED: u8 = 4;
+
+/// Isolated 1-to-1 `(mesh, pixel)` pairs checked for half-pair packing on each player's PC from their own game files.
+const PACKED_PAIRS: [(u64, u64); 2] = [
+    (0xdf4b_2c77_98c1_4c90, 0xd9fc_b8a4_425f_c59b),
+    (0xa6a6_702e_5c2a_8ba9, 0x43fc_2af1_f709_20f1),
+];
+
+fn is_packed_pair(hash: u64, stage: Stage) -> bool {
+    PACKED_PAIRS.iter().any(|&(m, p)| (stage == Stage::Mesh && hash == m) || (stage == Stage::Pixel && hash == p))
+}
 
 /// The 32 forms of the pass that gathers the light of lamps. Some older drivers of NVIDIA's refuse all of them on RTX 30 and 40 cards, at every start
 /// (0x8007000E after a fifth of a second; Windows' word for it is memory, of which there is enough). The same drivers take them from Darner's classic
@@ -147,6 +172,8 @@ pub struct Went {
     pub joined: usize,
     /// Plain forms.
     pub plain: usize,
+    /// Half-pair packed forms.
+    pub packed: usize,
     /// Of all, those a start before this one had made.
     pub kept: usize,
     /// Of all, those the pack of the version before had, which come out the same.
@@ -201,6 +228,7 @@ pub fn set_card(card: Card) {
     emit::set_host_max_wave(card.lanes);
     // (Compared with a ready pack's on this kind of card alone.)
     emit::set_lean(card.nvidia);
+    emit::set_tidy(card.tidied());
     // (Without them such a card refuses a program that has one, whatever else that does.)
     emit::set_host_ray_queries(card.rays);
 }
@@ -301,6 +329,10 @@ const FENCED: u64 = 0x5cf0_0dc3_9042_edaf;
 /// that the depth may be tested first; it does no more (`emit`, `lean_writes_outputs_alone`). One that is not named here is as it was, and right.
 static STOPS: [u64; 674] = include!("stops.rs");
 
+/// The compute programs with a loop that is left by its own end at the limit now, not out of the middle of the program (`emit/leave.rs`), as
+/// `darner shader-prints` found them for four kinds of card.
+static LOOPS: [u64; 1310] = include!("loops.rs");
+
 /// The programs that choose the far trees and plants, whose halves wait for each other before a group is taken off the count (the
 /// converter's own rules: `by_hash/code.rs`, "The far trees and plants").
 const PLANTS: [u64; 6] =
@@ -333,9 +365,15 @@ const PANES: u64 = 0x3499_2f2b_65a7_89a5;
 /// Three that come out otherwise since a subnormal constant proves nothing about a sum (`emit/bitcode/opt/lean.rs`): found by comparing whole packs.
 const SUBNORMAL: [u64; 3] = [0x7421_5959_5de9_348f, 0xb732_4d93_c0a2_2cfd, 0xe9cd_8f41_b9ec_3aa5];
 
+/// What brings the light of the screen's probes to the pixels: one with no probe that faces its way is not black any more (`by_hash/code.rs`).
+const PROBES: u64 = 0x4078_fdca_3135_1a73;
+
+/// The road material, whose layers' normals are read with gradients made above their branches now (`emit/bitcode/opt/more/road.rs`).
+const ROAD: u64 = 0xd4f7_cbbb_f181_e452;
+
 /// Whether the converter makes program `hash` otherwise than for the pack of the version before.
 fn anew(hash: u64) -> bool {
-    IDLE_SINCE.contains(&hash) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || PLANTS.contains(&hash) || [GRID, FENCED, GLASS, BALANCE, PANES].contains(&hash) || STOPS.binary_search(&hash).is_ok() || PATTERNS.binary_search(&hash).is_ok() || SUBNORMAL.contains(&hash) || emit::has_light_in_order(hash) || emit::has_thirds(hash) || emit::has_wide_lens(hash) || emit::has_told_strands(hash)
+    IDLE_SINCE.contains(&hash) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || PLANTS.contains(&hash) || [GRID, FENCED, GLASS, BALANCE, PANES, PROBES, ROAD].contains(&hash) || LOOPS.binary_search(&hash).is_ok() || STOPS.binary_search(&hash).is_ok() || PATTERNS.binary_search(&hash).is_ok() || SUBNORMAL.contains(&hash) || emit::has_light_in_order(hash) || emit::has_thirds(hash) || emit::has_wide_lens(hash) || emit::has_told_strands(hash)
 }
 
 /// Runs `f` with the rules for program `hash` alone.
@@ -445,6 +483,21 @@ fn plain(hash: u64, container: &[u8], usual: &Made) -> Result<Made, Missing> {
         Ok(Made { hash, stage: usual.stage, bindings: Vec::new(), code: host.dxil, ours: false, form: PLAIN })
     };
     made().map_err(|why| Missing { hash, stage: Some(usual.stage), why })
+}
+
+fn packed(hash: u64, stage: Stage, container: &[u8], usual: &Made, behind_mesh: bool) -> Result<Made, String> {
+    let native = guarded(|| native(container))?;
+    let translate = || by_program(hash, || emit::translate(container));
+    let bound = || emit::with_light_in_order(|| emit::with_unknown_rows(behind_mesh, || bound(true, translate)));
+    let (host, applied) = handed::with_packed_halves_checked(|| guarded(|| bound().map_err(|e| e.to_string())));
+    let host = host?;
+    if !applied {
+        return Err(format!("packed {hash:016x} ({stage:?}): half-pair rule did not apply"));
+    }
+    if bindings::written(&host, &native, &[])? != usual.bindings {
+        return Err(format!("packed {hash:016x} ({stage:?}): its packed form binds something else"));
+    }
+    Ok(Made { hash, stage, bindings: Vec::new(), code: host.dxil, ours: false, form: PACKED })
 }
 
 fn too_much(container: &[u8]) -> Result<bool, String> {
@@ -759,6 +812,7 @@ impl State<'_> {
         self.went.made[m.stage as usize] += usize::from(m.form == USUAL);
         self.went.joined += usize::from(m.form == JOINED);
         self.went.plain += usize::from(m.form == PLAIN);
+        self.went.packed += usize::from(m.form == PACKED);
         self.went.ours += usize::from(m.ours);
         self.went.kept += usize::from(is_kept);
     }
@@ -807,7 +861,7 @@ fn each(count: usize, threads: usize, one: &(dyn Fn(usize) + Sync), tell: &dyn F
 /// there whole or not at all; an error is one of the disk, never of a program.
 ///
 /// `before`: the pack the version before made of the same game for the same card. The programs that have not changed since ([`anew`]) come
-/// from it; where it cannot be read, all are made.
+/// from it; where it cannot be read, all are made. (Where every one of them has changed, whoever knows that gives none.)
 pub fn make<C: AsRef<[u8]> + Sync>(
     containers: &[(u64, C)],
     card: Card,
@@ -828,7 +882,7 @@ pub fn make<C: AsRef<[u8]> + Sync>(
     };
     let taken = |hash| before.as_ref().and_then(|before| before.has(hash));
     let refused: &[u64] = if card.nvidia { &REFUSED } else { &[] };
-    make_of(containers, card, &taken, refused, work, out, threads, check, tell, &|hash, container| program(hash, container, behind.contains(&hash)))
+    make_of(containers, card, &taken, refused, Some(&behind), work, out, threads, check, tell, &|hash, container| program(hash, container, behind.contains(&hash)))
 }
 
 /// [`make`] of programs that did not come with the game's own: what a pixel program of these stands behind cannot be told from them alone (a mod
@@ -844,7 +898,7 @@ pub fn make_others<C: AsRef<[u8]> + Sync>(
 ) -> Result<Went, String> {
     let refused: &[u64] = if card.nvidia { &REFUSED } else { &[] };
     let pixel = |container: &[u8]| guarded(|| native(container)).is_ok_and(|native| native.stage == HwStage::Ps);
-    make_of(containers, card, &|_| None, refused, work, out, threads, check, tell, &|hash, container| {
+    make_of(containers, card, &|_| None, refused, None, work, out, threads, check, tell, &|hash, container| {
         program(hash, container, card.nvidia && pixel(container))
     })
 }
@@ -859,7 +913,7 @@ pub fn make_raw<C: AsRef<[u8]> + Sync>(
     check: Check<'_>,
     tell: &dyn Fn(u64, u64),
 ) -> Result<Went, String> {
-    make_of(containers, card, &|_| None, &[], work, out, threads, check, tell, &raw_program)
+    make_of(containers, card, &|_| None, &[], None, work, out, threads, check, tell, &raw_program)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -868,6 +922,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
     card: Card,
     taken: &(dyn Fn(u64) -> Option<Vec<Made>> + Sync),
     refused: &[u64],
+    behind: Option<&HashSet<u64>>,
     work: &Path,
     out: &Path,
     threads: usize,
@@ -904,6 +959,16 @@ fn make_of<C: AsRef<[u8]> + Sync>(
         // (Ours are the whole program and stand in no pair that needs this.)
         let good = || made.iter().filter_map(|m| m.as_ref().ok());
         let plain = good().next().filter(|m| !m.ours && refused.contains(&hash)).map(|m| checked(plain(hash, container, m), check));
+        let packed = behind.and_then(|set| {
+            let m = good().find(|m| !m.ours && is_packed_pair(hash, m.stage))?;
+            match packed(hash, m.stage, container, m, set.contains(&hash)).and_then(|p| check(&p).map(|()| p)) {
+                Ok(p) => Some(p),
+                Err(why) => {
+                    eprintln!("darner-pack: {why}");
+                    None
+                }
+            }
+        });
         let first = good().next().filter(|m| !m.ours);
         let pixel = first.filter(|m| m.stage == Stage::Pixel);
         let large = first.is_some_and(|m| m.stage == Stage::Mesh) && too_much(container).unwrap_or(false);
@@ -921,6 +986,9 @@ fn make_of<C: AsRef<[u8]> + Sync>(
         state.went.taken += taken_of_it;
         made.into_iter().for_each(|m| state.add(m, is_kept));
         plain.into_iter().for_each(|m| state.add(m, false));
+        if let Some(p) = packed {
+            state.add(Ok(p), false);
+        }
     };
     let mut all = each(containers.len(), threads, &program, &|done| tell(done as u64, total));
 
@@ -952,22 +1020,46 @@ fn make_of<C: AsRef<[u8]> + Sync>(
 mod tests {
     use super::*;
 
-    const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, going_on: false, lanes: 32, rays: true };
+    const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, going_on: false, cleaned: false, lanes: 32, rays: true };
     const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
 
     #[test]
+    fn packed_pairs_match_only_their_own_stages() {
+        assert_ne!(PACKED, USUAL);
+        assert_ne!(PACKED, JOINED);
+        assert_ne!(PACKED, PLAIN);
+        for &(m, p) in &PACKED_PAIRS {
+            assert!(is_packed_pair(m, Stage::Mesh));
+            assert!(is_packed_pair(p, Stage::Pixel));
+            assert!(!is_packed_pair(m, Stage::Pixel));
+            assert!(!is_packed_pair(p, Stage::Mesh));
+            assert!(!is_packed_pair(p, Stage::Quad));
+        }
+        assert!(!is_packed_pair(0, Stage::Mesh));
+    }
+
+    #[test]
     fn a_kind_of_card_is_one_word() {
-        let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { rdna2: true, going_on: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
+        let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { rdna2: true, going_on: true, ..AMDS }, Card { cleaned: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
         for card in all.into_iter().chain(all.map(|card| Card { rays: false, ..card })) {
             assert_eq!(card.to_string().parse(), Ok(card));
         }
         // (The name of the files that are there already.)
         assert_eq!((CARD.to_string(), Card { rays: false, ..CARD }.to_string()), ("nvidia-32".into(), "nvidia-32-without-rays".into()));
         assert_eq!("".parse::<Card>(), Err(()));
-        for no in ["matrox-32", "amd-64", "nvidia-32-rdna2", "amd-64-later-rdna2", "amd-64-later-going-on", "nvidia-32-going-on"] {
+        for no in ["matrox-32", "amd-64", "nvidia-32-rdna2", "amd-64-later-rdna2", "amd-64-later-going-on", "nvidia-32-going-on", "amd-64-rdna2-cleaned", "nvidia-32-cleaned", "other-32-cleaned"] {
             assert_eq!(no.parse::<Card>(), Err(()), "{no}");
         }
         assert_eq!(Card { rdna2: true, rays: false, ..AMDS }.to_string(), "amd-64-rdna2-without-rays");
+        assert_eq!((AMDS.to_string(), Card { cleaned: true, ..AMDS }.to_string()), ("amd-64-later".into(), "amd-64-later-cleaned".into()));
+    }
+
+    #[test]
+    fn the_clean_up_alone_is_for_the_older_cards_and_for_who_asks() {
+        let rdna2 = Card { rdna2: true, ..AMDS };
+        for (card, tidied) in [(rdna2, true), (Card { going_on: true, ..rdna2 }, true), (Card { cleaned: true, ..AMDS }, true), (AMDS, false), (CARD, false), (Card { nvidia: false, ..CARD }, false)] {
+            assert_eq!(card.tidied(), tidied, "{card}");
+        }
     }
 
     #[test]
@@ -1095,8 +1187,9 @@ mod tests {
     #[test]
     fn the_programs_that_stop_at_the_loops_limit_stand_in_order() {
         assert!(STOPS.is_sorted_by(|a, b| a < b));
-        assert!(anew(STOPS[0]) && anew(STOPS[STOPS.len() - 1]) && anew(FENCED) && anew(GLASS) && !anew(TURNS));
+        assert!(anew(STOPS[0]) && anew(STOPS[STOPS.len() - 1]) && anew(FENCED) && anew(GLASS) && anew(TURNS));
         assert!(PATTERNS.is_sorted() && anew(PATTERNS[0]) && anew(PATTERNS[54]));
+        assert!(LOOPS.is_sorted_by(|a, b| a < b) && anew(LOOPS[0]) && anew(LOOPS[LOOPS.len() - 1]));
     }
 
     #[test]
@@ -1119,7 +1212,7 @@ mod tests {
             bound(0x002e_93a6_cc2a_a355, Stage::Compute, false, b"ours, as it was"),
             bound(COUNTS[1], Stage::Compute, false, b"counting raw"),
             bound(IDLE_SINCE[0], Stage::Compute, false, b"reading anywhere"),
-            bound(TURNS, Stage::Compute, false, b"as the version before made it already"),
+            bound(0x1171_43a2_78e9_a631, Stage::Compute, false, b"as the version before made it already"),
         ];
         all.iter().for_each(|m| pack.put(m.hash, m).unwrap());
         pack.finish(&old).unwrap();
@@ -1128,7 +1221,7 @@ mod tests {
         bytes[damaged] ^= 1;
         std::fs::write(&old, bytes).unwrap();
         let before = Before::open(&old).unwrap();
-        let taken = [1, 2, 3, 4, 5, 6, 7, 0x002e_93a6_cc2a_a355, COUNTS[1], IDLE_SINCE[0], TURNS].map(|hash| before.has(hash).map_or(0, |made| made.len()));
+        let taken = [1, 2, 3, 4, 5, 6, 7, 0x002e_93a6_cc2a_a355, COUNTS[1], IDLE_SINCE[0], 0x1171_43a2_78e9_a631].map(|hash| before.has(hash).map_or(0, |made| made.len()));
         assert_eq!(taken, [1, 2, 2, 0, 1, 0, 1, 0, 0, 0, 1]);
         // Into the new pack, as they stood there; what is not there is made (here: of no container).
         let (next, out) = (at.0.join("next"), at.0.join("new.pack"));
@@ -1136,6 +1229,13 @@ mod tests {
         let containers = [1, 3, 4, 5].map(|hash| (hash, b"no container"));
         let went = make(&containers, CARD, Some(&old), &next, &out, 2, &|_| Ok(()), &|_, _| ()).unwrap();
         assert_eq!((went.taken, went.missing.iter().map(|m| m.hash).collect::<Vec<_>>()), (4, vec![4]));
+        // For every kind of card: whether the pack is one to take from is for who gives it to say (`making.rs` of the app knows its number).
+        for (n, card) in [AMDS, Card { rdna2: true, ..AMDS }, Card { cleaned: true, ..AMDS }].into_iter().enumerate() {
+            let next = at.0.join(format!("next-{n}"));
+            std::fs::create_dir_all(&next).unwrap();
+            let went = make(&containers, card, Some(&old), &next, &at.0.join(format!("new-{n}.pack")), 2, &|_| Ok(()), &|_, _| ()).unwrap();
+            assert_eq!(went.taken, 4, "{card}");
+        }
         let new = Before::open(&out).unwrap();
         assert_eq!(new.has(3).unwrap().into_iter().map(|m| m.code).collect::<Vec<_>>(), [&b"not rooted"[..], b"not rooted, masked"]);
         // No pack at all, or something else: everything is made.
@@ -1145,7 +1245,7 @@ mod tests {
 
     #[test]
     fn the_light_of_the_pack_before_is_made_again() {
-        assert!(anew(0x39f0_e9ae_b156_a61c) && anew(0xb538_852f_58c9_9307));
+        assert!(anew(0x39f0_e9ae_b156_a61c) && anew(0xb538_852f_58c9_9307) && anew(PROBES));
         assert!(!anew(0x1171_43a2_78e9_a631) && !anew(0x2dc3_64df_5d32_78b8) && !anew(1));
     }
 

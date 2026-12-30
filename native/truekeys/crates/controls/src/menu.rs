@@ -304,6 +304,13 @@ pub fn system_paused(base: usize) -> bool {
     r8(base + SYSTEM_PAUSE) == 1
 }
 
+/// The game's pause marks (`darner-input`'s `mouselook` has them too): the player's, the pause menu's, the system's.
+const PAUSES: [usize; 3] = [0x0ABB_E2E0, 0x0ABB_E2E1, SYSTEM_PAUSE];
+
+pub fn pause_flags(base: usize) -> [bool; 3] {
+    PAUSES.map(|at| r8(base + at) != 0)
+}
+
 /// A screen of the game's own is up (the saved games, for one), and the dialogs' manager, with how many are open at its 0x14: the same places as in
 /// `darner-input`'s `mouselook`.
 const FULL_SCREEN: usize = 0x0984_8C01;

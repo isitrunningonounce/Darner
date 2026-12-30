@@ -1,4 +1,4 @@
-//! NVIDIA's DLSS in the place of the engine's upscaler, and the engine's calls to it, which go on to AMD's FSR if that is to do it ([`super::fsr`]).
+//! NVIDIA's DLSS in the place of the engine's upscaler, and the engine's calls to it, which go on to AMD's FSR ([`super::fsr`]) or Intel's XeSS ([`super::xess_scaled`]) if that is to do it.
 //!
 //! The engine can hand its picture to an upscaler that is not its own ([`super::upscaler`]: which, and how large the engine draws for it). It then
 //! calls four functions of a library of AMD's (their descriptions are public: `ffx_api.h`, `ffx_upscale.h`). Those four are here and are answered by
@@ -22,6 +22,7 @@ use super::sharpen;
 use super::stretch;
 use super::upscaler::{self, Who};
 use super::vipt;
+use super::xess_scaled;
 
 pub(super) type Params = c_void;
 type Init = unsafe extern "C" fn(*const u8, i32, *const u8, *const u16, *mut c_void, u32, *const Info) -> u32;
@@ -287,6 +288,9 @@ struct Asked {
     before: Option<rr::View>,
     /// AMD's, if that is who does it ([`super::fsr`]).
     fsr: Option<fsr::Context>,
+    /// Intel's is to do it, and the one that does ([`super::xess_scaled`]).
+    by_xess: bool,
+    xess: Option<xess_scaled::Context>,
     refused: Option<([u32; 2], [u32; 2], u32)>,
     /// Which made the picture before this one (that with the rays: `true`); none: there is nothing before the next.
     last: Option<bool>,
@@ -299,6 +303,8 @@ static CONTEXTS: Mutex<Option<HashMap<usize, Asked>>> = Mutex::new(None);
 static LEFT: Mutex<Vec<(Instant, usize, usize)>> = Mutex::new(Vec::new());
 /// The same of AMD's contexts.
 static LEFT_FSR: Mutex<Vec<(Instant, fsr::Context)>> = Mutex::new(Vec::new());
+/// And of Intel's.
+static LEFT_XESS: Mutex<Vec<(Instant, xess_scaled::Context)>> = Mutex::new(Vec::new());
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 static MADE: AtomicU64 = AtomicU64::new(0);
 
@@ -369,6 +375,8 @@ extern "system" fn create(context: *mut usize, desc: *const u8, _memory: usize) 
                 Err(why) => tracing::warn!("FSR: not made: {why}{}", if there() { "; DLSS does it" } else { "" }),
             }
         }
+        held(&LEFT_XESS).retain(|(since, _)| since.elapsed() < GONE);
+        asked.by_xess = upscaler::who() == Who::Xess;
         tracing::info!("upscaler: the engine begins with it: at most {:?}, to {:?}, marks {:#x}", asked.most, [field::<u32>(desc, 0x1C), field::<u32>(desc, 0x20)], asked.flags);
         let name = NEXT.fetch_add(1, Relaxed);
         held(&CONTEXTS).get_or_insert_default().insert(name, asked);
@@ -388,6 +396,7 @@ extern "system" fn destroy(context: *mut usize, _memory: usize) -> u32 {
             leave(asked.feature);
             leave(asked.rays);
             held(&LEFT_FSR).extend(asked.fsr.map(|context| (Instant::now(), context)));
+            held(&LEFT_XESS).extend(asked.xess.map(|context| (Instant::now(), context)));
         }
         None => return WRONG,
     }
@@ -605,7 +614,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     let mut all = held(&CONTEXTS);
     let asked = all.as_mut().and_then(|all| all.get_mut(&name)).ok_or("the engine did not begin with it")?;
     // (Nought where the engine has no such mask. Ray Reconstruction takes the first, for raw reflections.)
-    let masks = if asked.fsr.is_some() || (rr::on() && rr::raw()) { [0xD8, 0x108].map(|offset| renderer.textures.get(at(offset))) } else { [None, None] };
+    let masks = if asked.fsr.is_some() || asked.by_xess || (rr::on() && rr::raw()) { [0xD8, 0x108].map(|offset| renderer.textures.get(at(offset))) } else { [None, None] };
     let auto_exposure = asked.flags & AUTO_EXPOSURE != 0 || exposure.is_none();
     let fits = |f: &Feature, model: u32| f.model == model && f.output == output && render[0] <= f.render[0] && render[1] <= f.render[1] && (f.auto_exposure || !auto_exposure);
     if !asked.feature.as_ref().is_some_and(|f| fits(f, MODEL.load(Relaxed))) {
@@ -621,7 +630,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     }
     let jitter = [number(0x168), number(0x16C)];
     let (hdr, vectors_at_output) = (asked.flags & HDR != 0, asked.flags & VECTORS_AT_OUTPUT != 0);
-    let found = if rr::on() && asked.fsr.is_none() {
+    let found = if rr::on() && asked.fsr.is_none() && !asked.by_xess {
         rr::find(&renderer, &rr::Wanted { render, jitter, depth: &depth, vectors: &vectors, hdr, vectors_at_output })
     } else {
         None
@@ -653,6 +662,70 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             // SAFETY: the engine's description; an open list of ours, which keeps the textures.
             done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength()) };
             read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
+            turn(list, &out.resource, Is::Written, Is::Home);
+            if done.is_ok() {
+                inputs = super::generate::copied(list, &depth, &vectors, said);
+            }
+            neural = super::neural::copied(list, &depth, &vectors, said, inputs.as_ref().map(|i| &i.copies));
+            return;
+        }
+        if asked.by_xess {
+            let kind = xess_scaled::Kind {
+                render,
+                output,
+                hdr,
+                vectors_at_output,
+                vectors_jittered: said.vectors_jittered,
+                depth_inverted: said.inverted,
+                exposure: !auto_exposure,
+                mask: masks[0].is_some(),
+            };
+            if asked.xess.as_ref().is_some_and(|context| !context.is_for(kind)) {
+                held(&LEFT_XESS).extend(asked.xess.take().map(|context| (Instant::now(), context)));
+            }
+            if asked.xess.is_none() {
+                match xess_scaled::Context::new(&renderer.device, kind) {
+                    Ok(context) => asked.xess = Some(context),
+                    // (Not there any more, so the engine is asked for a reset: DLSS or its own does it from there on.)
+                    Err(why) => {
+                        xess_scaled::failed(&why);
+                        asked.by_xess = false;
+                    }
+                }
+            }
+        }
+        if let Some(context) = &mut asked.xess {
+            clock::part("XeSS");
+            // (To be sharpened, the picture goes into a texture of ours first.)
+            let between = sharpen::between(&renderer.device, &out, output);
+            if let Some(between) = &between {
+                turn(list, between, Is::Home, Is::Written);
+            }
+            let mut read: Vec<_> = [Some(&color), Some(&depth), Some(&vectors), exposure.as_ref(), masks[0].as_ref()].into_iter().flatten().collect();
+            read.sort_by_key(|t| t.id);
+            read.dedup_by_key(|t| t.id);
+            read.iter().for_each(|t| turn(list, &t.resource, Is::Home, Is::Read));
+            let or_one = |v: f32| if v == 0.0 { 1.0 } else { v };
+            let picture = xess_scaled::Picture {
+                color: &color.resource,
+                depth: &depth.resource,
+                vectors: &vectors.resource,
+                exposure: exposure.as_ref().map(|t| &t.resource),
+                mask: masks[0].as_ref().map(|t| &t.resource),
+                out: between.as_ref().unwrap_or(&out.resource),
+                jitter,
+                vectors_scale: said.vectors_scale.map(or_one),
+                pre_exposure: or_one(number(0x194)),
+                reset,
+            };
+            // SAFETY: an open list of ours, which keeps the textures.
+            done = unsafe { context.record(list, &picture) };
+            read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
+            match &between {
+                Some(between) if done.is_ok() => sharpen::record(&renderer.device, list, between, &out, output, hdr),
+                Some(between) => turn(list, between, Is::Written, Is::Home),
+                None => {}
+            }
             turn(list, &out.resource, Is::Written, Is::Home);
             if done.is_ok() {
                 inputs = super::generate::copied(list, &depth, &vectors, said);
@@ -815,7 +888,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         }
     };
     // SAFETY: the caller's.
-    unsafe { r.aside(&used, recorded_with_the_bundle) };
+    unsafe { r.aside("upscaler", &used, recorded_with_the_bundle) };
     if let Some(bundled) = bundled {
         let (lists, began) = (renderer.lists.clone(), Instant::now());
         bundled.recorded(r.last(), asked.last == Some(true), Box::new(move || lists.through(began)));

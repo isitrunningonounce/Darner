@@ -34,7 +34,7 @@ pub enum Target {
     /// 2 on with boost.
     Reflex,
     /// What answers the title's upscaler (`crate::panels::f1::base::gpu::dlss`): 0 the
-    /// title's own, 1 DLSS, 2 FSR.
+    /// title's own, 1 DLSS, 2 FSR, 4 XeSS.
     Upscaler,
     /// The upscaled picture's sharpening (`crate::panels::f1::base::gpu::sharpen`): 0 off
     /// to 1.
@@ -101,7 +101,7 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
-            Target::UpscalerScale => Some("native with DLSS, quality with FSR"),
+            Target::UpscalerScale => Some("native with DLSS, quality with FSR and XeSS"),
             Target::Sharpening => Some("0.2"),
             Target::Exposure => Some("0.0 EV"),
             Target::Warmth => Some("0%"),
@@ -448,9 +448,9 @@ const DARNERS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS (RTX cards) or AMD FSR (FSR 4 where the card has it, else FSR 3.1). Off: the game's own upscaler, by the render scale.",
+        about: "What upscales the picture: NVIDIA DLSS (RTX cards), AMD FSR (FSR 4 where the card has it, else FSR 3.1) or Intel XeSS (any card). Off: the game's own upscaler, by the render scale.",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0)],
+        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0), c("xess", 4.0)],
         when: When::Reset,
         env: Some("DARNER_UPSCALER"),
     },
@@ -826,7 +826,7 @@ const DARNERS: &[Setting] = &[
     untested("texture_quality", "Texture quality (no effect)", "Texture quality; no reader of it was found.", 0x4d4, Kind::I32, QUALITY, When::Now),
     untested("volumetrics_quality", "Volumetrics quality", "Fog and light shafts as a whole. The game leaves this one unused and goes by \"Volumetric lighting quality\" and \"Volumetric ray marching quality\": change those.", 0x4d8, Kind::I32, QUALITY, When::Now),
     untested("water_quality", "Water quality", "Water as a whole. The game leaves this one unused and goes by \"Water lighting quality\" and \"Water simulation quality\": change those.", 0x4dc, Kind::I32, QUALITY, When::Now),
-    untested("async_compute_enabled", "Asynchronous compute", "Lets the title run work on its asynchronous compute queue.", 0x4f0, Kind::Bool, SWITCH, When::Now),
+    untested("async_compute_enabled", "Asynchronous compute", "Lets the title run work on its asynchronous compute queue.", 0x4f0, Kind::Bool, SWITCH, When::Start("the title's switch for the queue is set once, before it runs")),
     untested("alpha_transmission", "Light through thin surfaces", "Quality of light through thin surfaces (leaves, cloth).", 0x4f4, Kind::I32, QUALITY, When::Now),
     untested("bvh_quality", "Ray-tracing structure quality", "Quality of the ray-tracing structures.", 0x4f8, Kind::I32, QUALITY, When::Now),
     untested("damage_models_enabled", "Damage models", "Damage models of vehicles and objects.", 0x4fc, Kind::Bool, SWITCH, When::Now),
@@ -859,8 +859,8 @@ const DARNERS: &[Setting] = &[
     untested("people_texture_limit", "People texture limit", "Highest texture quality of people.", 0x57c, Kind::I32, QUALITY, When::Now),
     untested("people_props_texture_limit", "People props texture limit", "Highest texture quality of people's props.", 0x580, Kind::I32, QUALITY, When::Now),
     untested("pom_quality", "Parallax occlusion quality", "Quality of parallax occlusion mapping.", 0x584, Kind::I32, QUALITY, When::Now),
-    untested("rt_directional_shadows", "Ray-traced sun shadows", "Ray-traced shadows of the sun.", 0x588, Kind::I32, QUALITY, When::Now),
-    untested("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights.", 0x58c, Kind::I32, QUALITY, When::Start("the title makes the scene they are traced in once, at start")),
+    untested("rt_directional_shadows", "Ray-traced sun shadows", "Ray-traced shadows of the sun. Above \"low\", a car's own shadow can go missing.", 0x588, Kind::I32, QUALITY, When::Now),
+    untested("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights. Above \"low\", shadows of street lamps can go missing at night.", 0x58c, Kind::I32, QUALITY, When::Start("the title makes the scene they are traced in once, at start")),
     untested("rt_lod_light_shadows", "Ray-traced distant lights", "Ray-traced shadows of distant lights.", 0x590, Kind::Bool, SWITCH, When::Now),
     untested("rt_dynamic_shadows", "Ray-traced moving shadows", "Ray-traced shadows of moving objects.", 0x591, Kind::Bool, SWITCH, When::Now),
     untested("shadow_alpha_shadow_quality", "See-through shadow quality", "Quality of shadows of see-through surfaces.", 0x59c, Kind::I32, QUALITY, When::Now),

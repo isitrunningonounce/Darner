@@ -63,6 +63,7 @@ fn upscaler_pick(value: Option<&str>) -> Pick {
         Some("dlss" | "1") => Pick::Dlss,
         Some("fsr" | "2") => Pick::Fsr,
         Some("dittosr" | "3") => Pick::Other,
+        Some("xess" | "4") => Pick::Xess,
         _ => Pick::Default,
     }
 }
@@ -102,6 +103,8 @@ struct Plan {
     fsr_picked: bool,
     /// XeSS was picked as the frame generator, and frame generation is on.
     xess: bool,
+    /// XeSS was picked as the upscaler.
+    xess_upscaler: bool,
 }
 
 /// [`Plan`] of the options and the card's RTX generation (20, 30, 40, 50; `None`: no RTX
@@ -126,6 +129,7 @@ fn plan(upscaler: Pick, generation: bool, generator: Pick, streamline: bool, rtx
         fsr: fsr_up || fsr_fg,
         fsr_picked: upscaler == Pick::Fsr || generation && generator == Pick::Fsr,
         xess: generation && generator == Pick::Xess,
+        xess_upscaler: upscaler == Pick::Xess,
     }
 }
 
@@ -146,13 +150,13 @@ fn amd_missing(folder: Option<&Path>) -> bool {
     !folder.is_some_and(|f| fetched::AMD_FILES.iter().all(|n| f.join(n).is_file()))
 }
 
-/// Whether Intel's files are in one of the places the game looks in (`darner-pc`'s `render/fsr_files.rs`).
-fn has_intels() -> bool {
+/// Whether Intel's `files` are in one of the places the game looks in (`darner-pc`'s `render/fsr_files.rs`).
+fn has_intels(files: &[&str]) -> bool {
     let named = std::env::var_os("DARNER_XESS_PATH").filter(|v| !v.is_empty()).map(PathBuf::from);
     let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
     let beside = beside.into_iter().flat_map(|here| [here.join("native").join("xess"), here.join("xess")]);
     let fetched = darner_core::folders::home().map(|home| fetched::intel_home_in(&home));
-    named.into_iter().chain(beside).chain(fetched).any(|folder| fetched::fetched_intel(&folder))
+    named.into_iter().chain(beside).chain(fetched).any(|folder| files.iter().all(|file| folder.join(file).is_file()))
 }
 
 /// Whether to ask: never asked (no `declined` file), or DLSS or FSR is `picked` now and the
@@ -539,7 +543,7 @@ pub(crate) fn at_start(exe: &Path) {
         let card = gpu.as_ref().map(|g| g.name.as_str()).filter(|_| !plan.fsr_picked);
         offer(Kind::Amd, plan.fsr_picked, card);
     }
-    if plan.xess && !has_intels() {
+    if plan.xess && !has_intels(&fetched::INTEL_FILES[..2]) || plan.xess_upscaler && !has_intels(&fetched::INTEL_FILES[2..]) {
         offer(Kind::Intel, true, None);
     }
 }
@@ -598,6 +602,7 @@ mod tests {
         assert_eq!(upscaler_pick(Some("0")), Pick::Off);
         assert_eq!(upscaler_pick(Some("DLSS")), Pick::Dlss);
         assert_eq!(upscaler_pick(Some("2")), Pick::Fsr);
+        assert_eq!(["XeSS", "4"].map(|v| upscaler_pick(Some(v))), [Pick::Xess; 2]);
         assert_eq!(upscaler_pick(Some("dittosr")), Pick::Other);
         assert_eq!(generator_pick(Some("1")), Pick::Dlss);
         assert_eq!(generator_pick(Some("fsr")), Pick::Fsr);
@@ -645,6 +650,8 @@ mod tests {
         for rtx in [None, Some(30), Some(50)] {
             let p = plan(Pick::Default, true, Pick::Xess, false, rtx);
             assert!(p.xess && p.fsr == rtx.is_none() && !p.fsr_picked, "{rtx:?}");
+            let up = plan(Pick::Xess, false, Pick::Default, false, rtx);
+            assert!(up.xess_upscaler && !up.xess && !up.dlss && !up.fsr && !p.xess_upscaler, "{rtx:?}");
             assert!(!plan(Pick::Default, false, Pick::Xess, false, rtx).xess && !plan(Pick::Default, true, Pick::Default, false, rtx).xess);
         }
     }

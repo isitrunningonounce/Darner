@@ -676,28 +676,33 @@ pub fn renamed_key(key: &str) -> Option<&'static str> {
 }
 
 /// Keys other programs that share the file keep there, which this one has nothing for: they stay as they are, and nobody is warned of them.
-/// (`language`: that of the menu, which ours keeps in a file of its own. `bind_` and `macro_`: buttons of the pad.)
+/// (`language`: that of the menu, which ours keeps in a file of its own. `mfg_unlocker`: a row F1 reads for itself. `bind_` and `macro_`: buttons of the pad.)
 pub fn anothers_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    ["language", "pipeline_cache_dir", "keep_graphics_pipelines"].contains(&key.as_str())
+    ["language", "pipeline_cache_dir", "keep_graphics_pipelines", "mfg_unlocker"].contains(&key.as_str())
         || key.starts_with("bind_")
         || key.starts_with("macro_")
 }
 
-/// Values of options that only such a program has something for: here it is as if the option were at its default. (`xess` was a choice of the
-/// version before this one. Who still had it saw frame generation switched on, and none was made.)
+/// Values of options that only such a program has something for: here it is as if the option were at its default.
 pub fn anothers_value(key: &str, value: &str) -> bool {
     let of: &[&str] = match key {
-        "upscaler" => &["dittosr", "xess"],
+        "upscaler" => &["dittosr"],
         "frame_generator" => &["mvfg", "ditto"],
+        "dlss_preset" => &["e", "f"],
         _ => &[],
     };
     of.iter().any(|v| v.eq_ignore_ascii_case(value))
 }
 
 /// What a value of an earlier version is called today: Ray Reconstruction was a choice of the upscaler's, and is a row of its own beside DLSS now.
+/// And the model NVIDIA's library picks was `auto`.
 pub fn value_today<'a>(key: &str, value: &'a str) -> &'a str {
-    if key == "upscaler" && value.eq_ignore_ascii_case("dlss-rr") { "dlss" } else { value }
+    match key {
+        "upscaler" if value.eq_ignore_ascii_case("dlss-rr") => "dlss",
+        "dlss_preset" if value.eq_ignore_ascii_case("auto") => "default",
+        _ => value,
+    }
 }
 
 /// Every option, in the order of the file and the menu. Left out of the
@@ -784,9 +789,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS or FSR to change the render scale.",
+        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS, FSR or XeSS to change the render scale.",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0)],
+        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 4.0)],
         when: When::Reset,
         env: Some("DARNER_UPSCALER"),
     },
@@ -1534,7 +1539,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "panel_side",
         page: Page::Picture,
-        label: "F9 panel side",
+        label: "Performance panel side",
         about: "Put the F9 performance overlay in the top left (the default) or the top right corner of the screen.",
         target: Target::PanelSide,
         choices: PANEL_SIDES,
@@ -1555,7 +1560,7 @@ pub const SETTINGS: &[Setting] = &[
     untested("texture_quality", "Texture quality (no effect)", "Texture quality; no reader of it was found.", 0x4d4, Kind::I32, QUALITY, When::Now),
     untested("volumetrics_quality", "Volumetrics quality", "Fog and light shafts as a whole. The game leaves this one unused and goes by \"Volumetric lighting quality\" and \"Volumetric ray marching quality\": change those.", 0x4d8, Kind::I32, QUALITY, When::Now),
     untested("water_quality", "Water quality", "Water as a whole. The game leaves this one unused and goes by \"Water lighting quality\" and \"Water simulation quality\": change those.", 0x4dc, Kind::I32, QUALITY, When::Now),
-    untested("async_compute_enabled", "Asynchronous compute", "Lets the title run work on its asynchronous compute queue.", 0x4f0, Kind::Bool, SWITCH, When::Now),
+    untested("async_compute_enabled", "Asynchronous compute", "Lets the title run work on its asynchronous compute queue.", 0x4f0, Kind::Bool, SWITCH, When::Start("the title's switch for the queue is set once, before it runs")),
     untested("alpha_transmission", "Light through thin surfaces", "Quality of light through thin surfaces (leaves, cloth).", 0x4f4, Kind::I32, QUALITY, When::Now),
     untested("bvh_quality", "Ray-tracing structure quality", "Quality of the ray-tracing structures.", 0x4f8, Kind::I32, QUALITY, When::Now),
     untested("damage_models_enabled", "Damage models", "Damage models of vehicles and objects.", 0x4fc, Kind::Bool, SWITCH, When::Now),
@@ -1588,8 +1593,8 @@ pub const SETTINGS: &[Setting] = &[
     untested("people_texture_limit", "People texture limit", "Highest texture quality of people.", 0x57c, Kind::I32, QUALITY, When::Now),
     untested("people_props_texture_limit", "People props texture limit", "Highest texture quality of people's props.", 0x580, Kind::I32, QUALITY, When::Now),
     untested("pom_quality", "Parallax occlusion quality", "Quality of parallax occlusion mapping.", 0x584, Kind::I32, QUALITY, When::Now),
-    untested("rt_directional_shadows", "Ray-traced sun shadows", "Ray-traced shadows of the sun.", 0x588, Kind::I32, QUALITY, When::Now),
-    untested("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights.", 0x58c, Kind::I32, QUALITY, When::Start("the title makes the scene they are traced in once, at start")),
+    untested("rt_directional_shadows", "Ray-traced sun shadows", "Ray-traced shadows of the sun. Above \"low\", a car's own shadow can go missing.", 0x588, Kind::I32, QUALITY, When::Now),
+    untested("rt_local_shadows", "Ray-traced local shadows", "Ray-traced shadows of local lights. Above \"low\", shadows of street lamps can go missing at night.", 0x58c, Kind::I32, QUALITY, When::Start("the title makes the scene they are traced in once, at start")),
     untested("rt_lod_light_shadows", "Ray-traced distant lights", "Ray-traced shadows of distant lights.", 0x590, Kind::Bool, SWITCH, When::Now),
     untested("rt_dynamic_shadows", "Ray-traced moving shadows", "Ray-traced shadows of moving objects.", 0x591, Kind::Bool, SWITCH, When::Now),
     untested("shadow_alpha_shadow_quality", "See-through shadow quality", "Quality of shadows of see-through surfaces.", 0x59c, Kind::I32, QUALITY, When::Now),

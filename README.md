@@ -1,5 +1,7 @@
 # Darner
 
+**English** | [Türkçe](README.tr.md)
+
 Darner makes a Windows program from an Xbox Series title, on your PC, from files you supply: the title's own x86-64 code and shaders become PC ones, and what the console's system did is done by Windows and Darner.
 
 **This repository contains no game files, code or assets.** Darner is an independent compatibility tool. It is not affiliated with, endorsed by, or sponsored by any game publisher or developer. Game names and other marks, when used, identify compatibility targets or third-party projects; their owners retain all rights. You need your own lawfully obtained copy of any supported game. Darner does not provide or authorize access to game content.

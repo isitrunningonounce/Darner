@@ -33,6 +33,10 @@ Tested on v2026.12.14.08 with an NVIDIA RTX 5080 (driver 620.85), Arch Linux, Pr
   command). Environment variables go before `%command%`; arguments for darner do not work there.
 - **Saves and caches** are in the shortcut's Proton prefix:
   `~/.local/share/Steam/steamapps/compatdata/<id>/pfx/drive_c/users/steamuser/AppData/Local/darner/`.
+- **To update, keep the shortcut and replace `darner.exe` in the same place.** A second shortcut gets a new `<id>` and with it an empty
+  prefix: the game then asks for a new game, and the shaders are made again. The old saves are still in the first one's prefix, as long as
+  nobody deletes it. Start the old shortcut again, or copy `data/7952987A/` (its `saves` **and** `storage` folders) from the old prefix into the new
+  one with the game closed. "Logs for a bug report" below shows how to find the `<id>`s.
 - **DLSS and FSR files:** the first start that would use them asks in a Yes/No box whether to download them
   (NVIDIA's from github.com/NVIDIA-RTX/Streamline, AMD's from AMD's FidelityFX SDK; once). A "no" is kept; picking
   DLSS or FSR in F1 later asks again. Without the files the game runs with its own upscaler.

@@ -73,7 +73,7 @@ static WORKED: AtomicBool = AtomicBool::new(false);
 /// The card's device is gone. If the model had a part in this session, the next start is without it, unless the report names something else.
 pub(super) fn lost() {
     if ASKED.load(Relaxed) && WORKED.load(Relaxed) && !super::crash::blamed() {
-        crate::settings::off_after_loss(&["neural_rendering"]);
+        crate::settings::off_after_loss(&["neural_rendering"], false);
     }
 }
 
@@ -113,10 +113,10 @@ pub(crate) fn configure(options: Options) {
 /// What it does now, for the menu.
 pub(crate) fn status() -> String {
     if !ASKED.load(Relaxed) {
-        return "DLSS 5 is off".into();
+        return darner_core::i18n::text("look.basic.dlss5_off").into();
     }
     match held(&SESSION).told.last.as_str() {
-        "" => "DLSS 5: no frame yet".into(),
+        "" => darner_core::i18n::text("look.basic.dlss5_waits").into(),
         state => format!("DLSS 5: {state}"),
     }
 }
@@ -971,6 +971,7 @@ unsafe fn passes(features: &[Feature], list: &ID3D12GraphicsCommandList7, pictur
         let into = if gives_last(n, features.len()) { last } else { aside };
         // SAFETY: the caller's; each is turned before it is written and back before it is read.
         unsafe {
+            super::crash::step(list);
             turn(list, &[into], Lie::Home, Lie::Written);
             let done = feature.evaluate(list, from, into, size, inputs, reset);
             turn(list, &[into], Lie::Written, Lie::Home);
@@ -978,6 +979,7 @@ unsafe fn passes(features: &[Feature], list: &ID3D12GraphicsCommandList7, pictur
         }
         from = into;
     }
+    super::crash::step(list);
     Ok(())
 }
 

@@ -79,6 +79,11 @@ pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&P
     // (What goes on behind the last game would take the card and the processor from this one.)
     prepare::stop_later(&folder);
     let settings = crate::title::settings_file(game);
+    for (name, value) in written(settings.as_deref(), |name| std::env::var_os(name).is_some()) {
+        println!("settings       menu_style.ini: {name}={value}");
+        // SAFETY: Windows itself guards a process' environment, and lets any thread write it.
+        unsafe { std::env::set_var(name, value) };
+    }
     let kept = |key: &str| settings.as_deref().and_then(|s| darner_hle::settings::menu_value(s, key));
     // (What is shown before the game is there speaks the menu's language too.)
     darner_core::i18n::initialize(kept("language").as_deref());
@@ -95,6 +100,13 @@ pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&P
         }
         came => came,
     }
+}
+
+/// The `DARNER_*` lines a player wrote into the menu's file: as if given at the start, which goes first (`has`: what was).
+fn written(settings: Option<&Path>, has: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    let mut lines = settings.map(darner_hle::settings::menu_vars).unwrap_or_default();
+    lines.retain(|(name, value)| !has(name) && !value.contains('\0'));
+    lines
 }
 
 /// The preload's workers as they are kept: by the menu in the settings, and where it has nothing, by an earlier version's in the menu's file.
@@ -152,6 +164,8 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
     let config = darner_core::Config::load()?;
     let named = |what: &str| log.map(|log| log.with_file_name(format!("{}-{what}.log", log.file_stem().unwrap_or_default().to_string_lossy())));
     let job = prepare::Job { program: program.clone(), threads, log: named("native-pipelines"), card, cache: config.cache_dir.clone() };
+    // (One that a darner.exe in another folder left, as after this one was moved: it writes the same files.)
+    prepare::stop_later(&config.cache_dir);
     // (Closed a moment ago, it is still there for a little. All that is done before play would be left out.)
     let renew = gone(&program, CLOSING)
         || match still::ask(&program, parts::outdated(folder, parts::PARTS)) {
@@ -170,7 +184,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
             return Ok(());
         }
         println!("native         the card is all right; Darner's own files are looked at");
-        let written = parts::write(folder, parts::PARTS)?;
+        let written = parts::write(folder, parts::PARTS).map_err(stopped).map_err(not_allowed)?;
         if !written.is_empty() {
             println!("native         wrote {} to {}", written.join(", "), folder.display());
         }
@@ -209,6 +223,8 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         if !made.status.success() {
             bail!("the game's Windows program was not made: {}", String::from_utf8_lossy(&made.stderr).trim());
         }
+        // (All it goes by is made. What the versions before it left can go.)
+        crate::left_over::tidy_beside(&config.cache_dir);
     }
     // (A game that runs already has read its settings, and may write them.)
     if !runs(&program)
@@ -291,7 +307,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
     run.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // (What an earlier one left there is not this one's.)
     let _ = std::fs::remove_file(folder.join(LOG_BESIDE));
-    let running = run.spawn().with_context(|| format!("starting {}", program.display()))?;
+    let running = run.spawn().with_context(|| format!("starting {}", program.display())).map_err(stopped)?;
     println!("native         {}", program.display());
     watch(running, its.as_deref(), folder)?;
     if later == Some(true) {
@@ -469,6 +485,34 @@ fn unseen(what: &str, game: &Path, folder: &Path, build: &str) -> Result<()> {
     Ok(())
 }
 
+/// Says in plain words what happened when Windows refuses a file of ours because an antivirus program says so. Windows' own words name neither the
+/// file nor who stopped it, and players took them for a fault of the game's files.
+fn stopped(e: anyhow::Error) -> anyhow::Error {
+    // (It is infected; it was, and is deleted.)
+    const VIRUS: [i32; 2] = [225, 226];
+    let by_antivirus = e.chain().filter_map(|e| e.downcast_ref::<std::io::Error>()).any(|e| e.raw_os_error().is_some_and(|n| VIRUS.contains(&n)));
+    if !by_antivirus {
+        return e;
+    }
+    e.context(
+        "Windows Security or another antivirus program stopped a part of Darner that lies in the folder \"native\". The game's own files are all right. \
+         Compare this darner.exe's SHA-256 with the one on Darner's release page: if they are the same, it is Darner's own file and a false alarm. If not, \
+         delete it and take the one from there",
+    )
+}
+
+/// Says what to do where Windows lets nobody write without administrator rights, as below "Program Files".
+fn not_allowed(e: anyhow::Error) -> anyhow::Error {
+    let denied = e.chain().filter_map(|e| e.downcast_ref::<std::io::Error>()).any(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    if !denied {
+        return e;
+    }
+    e.context(
+        "Windows does not let Darner write to its folder \"native\" beside the game. This is usual when the game lies in \"Program Files\". Move the whole \
+         game folder somewhere else, for example to C:\\Games, and start darner.exe there. Your saves are kept elsewhere and stay",
+    )
+}
+
 /// Whether the program is running: Windows lets nobody write a file that is.
 fn runs(program: &Path) -> bool {
     const SHARING_VIOLATION: i32 = 32;
@@ -576,6 +620,25 @@ mod tests {
     }
 
     #[test]
+    fn a_part_an_antivirus_program_stopped_is_named_as_such() {
+        let of = |code| Err::<(), _>(std::io::Error::from_raw_os_error(code)).context("starting it").map_err(stopped).unwrap_err();
+        for code in [225, 226] {
+            let said = format!("{:#}", of(code));
+            assert!(said.contains("antivirus") && said.contains("SHA-256") && said.contains("starting it") && said.contains(&code.to_string()), "{said}");
+        }
+        assert!(!format!("{:#}", of(5)).contains("antivirus"));
+        assert!(!format!("{:#}", stopped(anyhow::anyhow!("there is no card"))).contains("antivirus"));
+    }
+
+    #[test]
+    fn a_folder_nobody_may_write_to_is_named_as_such() {
+        let of = |code| Err::<(), _>(std::io::Error::from_raw_os_error(code)).context("making it").map_err(not_allowed).unwrap_err();
+        let said = format!("{:#}", of(5));
+        assert!(said.contains("Program Files") && said.contains(r"C:\Games") && said.contains("making it"), "{said}");
+        assert!(!format!("{:#}", of(32)).contains("Program Files"));
+    }
+
+    #[test]
     fn a_game_that_is_closing_is_waited_for() {
         use std::os::windows::fs::OpenOptionsExt;
         let at = Scratch::new("gone");
@@ -632,6 +695,17 @@ mod tests {
         assert!(wants("rr_raw = on\n", &[("DARNER_RR", "1")]) && !wants("ray_reconstruction = on\nrr_raw = on\n", &[("DARNER_RR_RAW", "0")]));
         std::fs::write(settings.with_file_name("menu_style.ini"), "ray_reconstruction = 1\nrr_raw = 1\n").unwrap();
         assert!(!wants("", &[]) && !wants_raw(None, |_| None));
+    }
+
+    #[test]
+    fn lines_in_the_menus_file_count_where_the_start_says_nothing() {
+        let at = Scratch::new("written");
+        let settings = at.0.join("settings.ini");
+        std::fs::write(settings.with_file_name("menu_style.ini"), "language = en\nDARNER_SCREENSHOT_DIR = D:\\My folder\nDARNER_CVV = 1\ndarner_x = 2\n").unwrap();
+        let line = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(written(Some(&settings), |name| name == "DARNER_CVV"), [line("DARNER_SCREENSHOT_DIR", "D:\\My folder")]);
+        assert_eq!(written(Some(&settings), |_| false).len(), 2);
+        assert!(written(None, |_| false).is_empty());
     }
 
     #[test]

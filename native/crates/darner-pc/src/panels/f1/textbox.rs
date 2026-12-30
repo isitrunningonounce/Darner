@@ -9,7 +9,18 @@
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use super::online::Field;
+use super::online;
+
+/// What the words are for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Field {
+    /// A row of the Online tab.
+    Online(online::Field),
+    /// How screenshots are named.
+    ShotName,
+    /// The Darner folder, or (`true`) the shader cache's.
+    Folder(bool),
+}
 
 /// The keys drawn: five lines of ten, then a line of [`SPECIAL`].
 pub(super) const CHARS: [&str; 5] = ["1234567890", "qwertyuiop", "asdfghjkl:", "zxcvbnm.-_", "!?,'@#[]/+"];

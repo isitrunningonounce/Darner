@@ -177,6 +177,7 @@ impl Mapper {
         // SAFETY: our queue and fence.
         let done = unsafe { self.queue.Signal(&self.fence, value) }.map_err(err("the mapping's signal"));
         self.told.store(value, Release);
+        super::stood::sent(super::stood::MAPPING, &self.fence, value);
         done
     }
 
@@ -317,9 +318,11 @@ impl Mapper {
             return Ok(false);
         }
         self.waits.fetch_add(1, Relaxed);
+        super::stood::wanted(n);
         // SAFETY: a queue of the same device; the signal for the value is on ours already, or the thread that puts it there is on its way. (A device that
         // is gone lets nobody wait.)
         unsafe { queue.Wait(&self.fence, n) }.map_err(err("a wait for mappings"))?;
+        super::stood::WAITS.on(super::stood::MAPPED, &self.fence, n);
         Ok(true)
     }
 

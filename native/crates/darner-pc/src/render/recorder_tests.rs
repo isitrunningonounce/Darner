@@ -62,11 +62,13 @@ impl Lists for AtOnce {
     fn send(&self, open: Open, token: usize) {
         let allocator = self.open.lock().unwrap().remove(&open.number);
         listing::ran(open.name, 0);
+        super::super::handed::over(open.name);
         self.gpu.execute(&open.list);
         drop(allocator);
         self.ran.lock().unwrap().tokens.push(token);
     }
     fn waste(&self, open: Open) {
+        super::super::handed::lost(open.name);
         self.open.lock().unwrap().remove(&open.number);
         self.ran.lock().unwrap().wasted += 1;
     }
@@ -415,6 +417,35 @@ fn only_the_far_windows_wait_unasked() {
     assert!(waits_for_windows(Some(0xa09d_cf11_2c93_45a7), indirect));
     assert!(!waits_for_windows(Some(0xa09d_cf11_2c93_45a7), Work::Vertices { count: 3, instances: 1, first: 0 }));
     assert!(!waits_for_windows(Some(0xa09d_cf11_2c93_45a6), indirect) && !waits_for_windows(None, indirect));
+}
+
+#[test]
+fn whatever_makes_blocks_waits_unasked() {
+    let of = |compute, pixel| [compute, None, pixel];
+    assert!(waits_for_blocks(of(None, Some(0x7684_dd77_8f02_c82f)), false) && !waits_for_blocks(of(None, Some(0x52)), false));
+    assert!(waits_for_blocks(of(Some(0x542c_f11d_9113_c8ad), None), true) && !waits_for_blocks(of(Some(0x54), None), true));
+    assert!([0x6c41_60ea_b4a5_73bb, 0xdc33_a831_d92a_ddd1].into_iter().all(|skin| waits_for_blocks(of(Some(skin), None), true)));
+    // (A context keeps the names of the last program of the other kind.)
+    assert!(!waits_for_blocks(of(Some(0x542c_f11d_9113_c8ad), Some(0x52)), false) && !waits_for_blocks(of(None, None), true));
+}
+
+/// A copy out of a texture shaders write waits for them, also where the engine has no barrier in between; one out of any other does not.
+#[test]
+fn a_copy_waits_for_the_shaders_that_wrote_its_source() {
+    let Some(mut d) = Desk::new("copy_waits", &[], &[]) else { return };
+    let (to, ..) = d.texture(28, 0, 1, false, 0x9_0000_0000);
+    let (written, ..) = d.texture(28, UNORDERED, 1, false, 0);
+    let (plain, ..) = d.texture(28, 0, 1, false, 0x9_0010_0000);
+    for (from, waits) in [(written, 1), (plain, 0), (written, 1)] {
+        let (to, from) = (d.end(0, to, [0; 2], [0; 6], 0), d.end(0, from, [0; 2], [0; 6], 0));
+        // Once so that all three are known, and then with nothing left to wait for.
+        d.copy(to, from);
+        let list = d.rec.list();
+        d.rec.tracker.emit(&list);
+        let before = d.rec.tracker.counts.emitted;
+        d.copy(to, from);
+        assert_eq!(d.rec.tracker.counts.emitted - before, waits);
+    }
 }
 
 #[test]
@@ -1021,7 +1052,7 @@ fn draws_of_every_kind_make_the_picture_they_should() {
     // The list's end is written down too: what became of the draws, and what is in the textures behind them.
     let listing = listing::end().unwrap();
     // SAFETY: as above.
-    assert!(unsafe { d.rec.aside(&[], |list| listing.resolve(list, &d.gpu.device)) });
+    assert!(unsafe { d.rec.aside("test resolve", &[], |list| listing.resolve(list, &d.gpu.device)) });
     assert_eq!(d.results(1).len(), 1);
     let line = d.r.textures.of(0xb000, &[2, 0, 0, 0, 64, 0, 1, 1 | 1 << 16, 10, 1, 0, 0, UNORDERED, 0]).expect("a texture of one dimension");
     let views: ID3D12DescriptorHeap = unsafe {
@@ -1660,3 +1691,5 @@ mod structures;
 mod estimate;
 #[path = "smooth_hook_tests.rs"]
 mod smooth;
+#[path = "glass_tests.rs"]
+mod glass;

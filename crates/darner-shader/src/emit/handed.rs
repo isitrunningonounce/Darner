@@ -24,6 +24,36 @@ pub struct Value {
 
 thread_local! {
     static READ: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
+    static PACK_HALVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PACK_APPLIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with the half-pair packing rule enabled on this thread.
+pub fn with_packed_halves<T>(on: bool, f: impl FnOnce() -> T) -> T {
+    let before = PACK_HALVES.replace(on);
+    let out = f();
+    PACK_HALVES.set(before);
+    out
+}
+
+/// Runs `f` with half-pair packing enabled and reports whether the rule actually applied.
+pub fn with_packed_halves_checked<T>(f: impl FnOnce() -> T) -> (T, bool) {
+    let before_on = PACK_HALVES.replace(true);
+    let before_applied = PACK_APPLIED.replace(false);
+    let out = f();
+    let applied = PACK_APPLIED.replace(before_applied);
+    PACK_HALVES.set(before_on);
+    (out, applied)
+}
+
+/// Whether the half-pair packing rule is enabled on this thread.
+pub(super) fn pack_halves() -> bool {
+    PACK_HALVES.get()
+}
+
+/// Records that the half-pair packing rule applied to a shader on this thread.
+pub(super) fn mark_packed_applied() {
+    PACK_APPLIED.set(true);
 }
 
 /// The values of its own (not the hardware's) that a translated pixel program (its PC container) reads.

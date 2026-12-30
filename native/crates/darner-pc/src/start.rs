@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
 use crate::system::{self, Game};
-use crate::{achievements, advice, engine, impulse, mods, online, panels, player, render, rows, scale, scene, scripthook, session, settings, title, trainer, update_check};
+use crate::{achievements, advice, engine, idle_camera, impulse, mods, online, panels, player, render, rows, scale, scene, scripthook, session, settings, title, trainer, unread, update_check};
 
 /// Everything of ours is in place when this comes back: with where the thread goes on, at the engine's own entry point. If the game cannot start, the
 /// process ends here and says why.
@@ -158,6 +158,7 @@ fn set_up() -> Result<Option<usize>, String> {
     if !own.name.is_empty() {
         tracing::info!("this version: {}", own.name);
     }
+    unread::say();
     let mut at = Folders::find()?;
     tracing::info!("the game's files: {}; the player's: {}; what can be made again: {}", at.game.display(), at.data.display(), at.cache.cache_dir.display());
     let places = render::Places {
@@ -203,9 +204,10 @@ fn set_up() -> Result<Option<usize>, String> {
     let host = darner_input::Host { image: image.clone(), game: at.game.clone(), frame: render::frames::now, world_drawn: render::frames::world_drawn, held_out: panels::open, first_look: scene::menu::first_look, ask: panels::asked, tell: panels::brief, controls_ready: trainer::controls_ready, hold: trainer::hold_controls };
     // SAFETY: the program of this build, by the hash of the file it was made from; nothing of it has run, and this is its first thread.
     unsafe {
-        engine::threads::recording_threads(base);
         render::wine::tells_vkd3d();
         render::card()?;
+        // (Before any hook, and behind the card: whether the engine's compute queues stay goes by that, too.)
+        engine::threads::recording_threads(base);
         scale::install(base)?;
         let hooks = darner_game::hooks::hooks(title::BUILD).ok_or("the engine: there is no table for this build")?;
         render::upscaler::install(base, hooks, settings::upscaler_kept())?;
@@ -229,6 +231,7 @@ fn set_up() -> Result<Option<usize>, String> {
         achievements::tell_of_steps();
         scripthook::install(title::BUILD, base);
         trainer::install(base);
+        idle_camera::install();
         impulse::install();
         #[cfg(feature = "bench-remote")]
         crate::bench_remote::scripts_hooked();

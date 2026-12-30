@@ -607,6 +607,15 @@ fn volume_of(chosen: Option<f32>) -> u8 {
     chosen.map_or(SPEAKER_VOLUME, |v| (v.round() as u8).clamp(QUIETEST, SPEAKER_VOLUME))
 }
 
+/// The quietest and the loudest level the menu's 10 to 100 % are kept as (`dualsense::volume`).
+const CHOSEN: [f32; 2] = [64.0, 100.0];
+
+/// How much of the sound's own level is played. The controller's volume alone is not heard to change on every one of them over USB (issue 1371), so
+/// what it is given gets quieter as well: 50 % is half as high, 10 % a tenth. As the console has it unless something is chosen.
+fn share(chosen: Option<f32>) -> f32 {
+    chosen.filter(|v| v.is_finite()).map_or(1.0, |v| (v.clamp(CHOSEN[0], CHOSEN[1]) - 60.0) / 40.0)
+}
+
 /// The report's audio fields for `audio`, in `e`: the part of the output
 /// report both transports share. `volume` is the speaker's.
 pub(super) fn set_report(e: &mut [u8], audio: Audio, volume: u8) {
@@ -930,15 +939,23 @@ pub(super) unsafe fn take(group: usize) {
     push(&RING, samples, 1.0);
 }
 
-/// Fills `out` with the oldest samples of every stream, mixed, as far as
-/// there are: how many.
+/// Fills `out` with the oldest samples of every stream, mixed and as loud as
+/// the player chose, as far as there are: how many.
 pub(super) fn drain_into(out: &mut [f32]) -> usize {
     let mut held = rings().map(|ring| lock(ring));
     let (most, gaps) = mix(held.each_mut().map(|ring| &mut **ring), out);
     drop(held);
     GAPS.fetch_add(gaps, Ordering::Relaxed);
     OVER.fetch_add(lock(&LIMITER).hold(&mut out[..most]), Ordering::Relaxed);
+    // (Behind the limiter: quieter peaks would be turned down less, and a loud call stay nearly as loud.)
+    quieter(&mut out[..most], share(options::chosen(ControllerOption::SpeakerVolume)));
     most
+}
+
+fn quieter(samples: &mut [f32], share: f32) {
+    if share < 1.0 {
+        samples.iter_mut().for_each(|s| *s *= share);
+    }
 }
 
 /// The most that a stream gave, and how many gave some but less than that.
@@ -1453,6 +1470,38 @@ mod tests {
         for (out, kept) in [(-1.0, QUIETEST), (0.0, QUIETEST), (255.0, 0x64), (1e9, 0x64)] {
             assert_eq!(volume_of(Some(out)), kept);
         }
+    }
+
+    #[test]
+    fn the_sound_itself_gets_quieter_with_the_volume() {
+        // As the menu's steps are kept: 60 and four tenths of the per cent.
+        for percent in (10..=100u8).step_by(10) {
+            let share = share(Some(60.0 + f32::from(percent) * 0.4));
+            assert!((share - f32::from(percent) / 100.0).abs() < 1e-5, "{percent} %: {share}");
+        }
+        assert_eq!([None, Some(100.0), Some(f32::NAN), Some(1e9)].map(share), [1.0; 4], "never louder than the console's");
+        assert!((share(Some(0.0)) - 0.1).abs() < 1e-5, "never silent");
+        let mut samples = [0.8, -0.4, 0.0];
+        quieter(&mut samples, 1.0);
+        assert_eq!(samples, [0.8, -0.4, 0.0], "untouched unless chosen");
+        quieter(&mut samples, 0.5);
+        assert_eq!(samples, [0.4, -0.2, 0.0]);
+    }
+
+    #[test]
+    fn what_the_controller_is_given_is_as_loud_as_chosen() {
+        let _routing = ROUTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let played = |chosen: Option<f32>| {
+            options::set(ControllerOption::SpeakerVolume, chosen);
+            drop_oldest(queued());
+            push_for_test(&[0.5; 64]);
+            let mut out = [0.0; 64];
+            assert_eq!(drain_into(&mut out), 64);
+            options::set(ControllerOption::SpeakerVolume, None);
+            out[63]
+        };
+        assert!((played(None) - 0.5).abs() < 0.01);
+        assert!((played(Some(64.0)) - 0.05).abs() < 0.001, "10 %");
     }
 
     #[test]

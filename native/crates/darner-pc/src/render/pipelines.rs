@@ -272,6 +272,13 @@ impl Made {
         true
     }
 
+    /// The pipeline state if it has already been bound once (safe for off-thread `SetPipelineState`).
+    #[inline]
+    pub(super) fn ready_for_offload(&self) -> Option<&ID3D12PipelineState> {
+        let s = self.there()?;
+        s.used.get().is_some().then_some(&s.state)
+    }
+
     /// Does `f`, and meanwhile [`being_set`] knows that this thread sets this one.
     fn while_set(&self, f: impl FnOnce()) {
         BEING_SET.set(self);
@@ -1006,6 +1013,36 @@ impl std::fmt::Display for Programs {
     }
 }
 
+/// Whether the half-pair packed grass forms may be used (`DARNER_PACKED_GRASS=0` disables, `=1` enables, unset defaults to NVIDIA only).
+fn packed_grass_wanted_for(env: Option<&str>, nvidia: bool) -> bool {
+    match env.map(str::trim) {
+        Some("0") => false,
+        Some("1") => true,
+        _ => nvidia,
+    }
+}
+
+fn packed_grass_wanted() -> bool {
+    static ENV: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("DARNER_PACKED_GRASS").ok());
+    packed_grass_wanted_for(ENV.as_deref(), card::nvidia())
+}
+
+/// Both halves of a packed mesh/pixel pair, if enabled, supported by the card, both present in the pack, and matching.
+fn packed_pair(pack: &Pack, mesh_hash: u64, pixel_hash: u64, pixel_stage: Stage) -> Option<(Code, Code)> {
+    if pixel_stage != Stage::Pixel || !packed_grass_wanted() || !card::barycentrics() {
+        return None;
+    }
+    packed_halves(pack, mesh_hash, pixel_hash)
+}
+
+/// Both `PACKED` halves from `pack` when both are present and their signatures match.
+fn packed_halves(pack: &Pack, mesh_hash: u64, pixel_hash: u64) -> Option<(Code, Code)> {
+    let mesh = pack.packed(mesh_hash, Stage::Mesh)?;
+    let pixel = pack.packed(pixel_hash, Stage::Pixel)?;
+    let ok = values::misfit(&values::handed_on(&mesh).ok()?, &values::taken(&pixel).ok()?, true).is_none();
+    ok.then_some((mesh, pixel))
+}
+
 impl Programs {
     fn of(pack: &Pack, p: &Pipeline, quad: bool) -> Result<Self, String> {
         let (stage, hash) = match (p.compute, p.mesh, p.vertex) {
@@ -1028,10 +1065,12 @@ impl Programs {
         pack.look_at(&self.first.code);
         if self.first.stage == Stage::Mesh {
             joined::of(pack, self.first.hash).iter().for_each(|code| pack.look_at(code));
+            pack.packed(self.first.hash, Stage::Mesh).iter().for_each(|code| pack.look_at(code));
         }
         if let Pixel::Of(p) = &self.pixel {
             pack.look_at(&p.code);
             pack.joined(p.hash, p.stage).iter().for_each(|code| pack.look_at(code));
+            pack.packed(p.hash, p.stage).iter().for_each(|code| pack.look_at(code));
         }
     }
 
@@ -1084,6 +1123,25 @@ impl std::ops::Deref for Taken {
     }
 }
 
+/// Chooses the packed pair unless it is lasting and listed in `broken`, in which case both usual halves are used (`is_fallback = true`).
+#[allow(clippy::too_many_arguments)]
+fn choose_packed_or_usual(
+    usual_first: Code,
+    usual_pixel: Option<Taken>,
+    usual_name: Name,
+    packed_mesh: Code,
+    packed_pixel: Code,
+    packed_name: Name,
+    lasting: bool,
+    broken: Option<&Broken>,
+) -> (Code, Option<Taken>, Name, bool) {
+    if lasting && broken.is_some_and(|b| b.has(packed_name)) {
+        (usual_first, usual_pixel, usual_name, true)
+    } else {
+        (packed_mesh, Some(Taken::Of(packed_pixel)), packed_name, false)
+    }
+}
+
 /// What a pipeline state is made of.
 struct Recipe {
     signature: ID3D12RootSignature,
@@ -1127,21 +1185,27 @@ impl Recipe {
         make().or_else(|why| if !own.get() && self.is_own(pack, broken) { make() } else { Err(why) }).map_err(|why: String| self.wrong(pack, &why))
     }
 
-    /// The driver refused pipeline `name`. Where the pack has its program in a plain form too, that is taken from now on: with this card, driver and
-    /// build of Direct3D, for the list is of those.
+    /// The driver refused pipeline `name`. Where the pack has its program in a plain form too (or a packed pair has its usual form),
+    /// that is taken from now on: with this card, driver and build of Direct3D, for the list is of those.
     fn refused(&self, device: &ID3D12Device2, pack: &Pack, broken: Option<&Broken>, name: Name) {
         let of = &self.programs.first;
+        let packed = self.packed(pack).is_some();
         // SAFETY: a plain query. (A device that is gone refuses everything.)
-        if let Some(broken) = broken.filter(|_| pack.plain(of.hash, of.stage).is_some() && unsafe { device.GetDeviceRemovedReason() }.is_ok()) {
-            tracing::warn!("PC renderer: the driver refuses {}, so its plain form is made ({name:032x})", self.programs);
+        if let Some(broken) = broken.filter(|_| (packed || pack.plain(of.hash, of.stage).is_some()) && unsafe { device.GetDeviceRemovedReason() }.is_ok()) {
+            tracing::warn!("PC renderer: the driver refuses {}, so another form is made ({name:032x})", self.programs);
             broken.add(name, &self.programs.to_string());
         }
     }
 
     /// What it is made of, and the name it is kept under. In the place of one this driver cannot compile it is another form of the program (then
-    /// `true`): of one of ours ([`super::renewed`]) the pack's own, else the plain one, if the pack has it.
+    /// `true`): for a refused packed pair both usual halves, else of one of ours ([`super::renewed`]) the pack's own, else the plain one.
     fn code(&self, pack: &Pack, broken: Option<&Broken>) -> Result<(Code, Option<Taken>, Name, bool), String> {
         let (first, pixel) = self.programs.code(pack)?;
+        if let Some((mesh, ours)) = self.packed(pack) {
+            let packed_name = self.name_with(&mesh, Some(&ours));
+            let usual_name = self.name_with(&first, pixel.as_deref());
+            return Ok(choose_packed_or_usual(first, pixel, usual_name, mesh, ours, packed_name, self.lasting, broken));
+        }
         let name = self.name_with(&first, pixel.as_deref());
         if self.lasting && broken.is_some_and(|b| b.has(name)) {
             let of = &self.programs.first;
@@ -1151,6 +1215,13 @@ impl Recipe {
             }
         }
         Ok((first, pixel, name, false))
+    }
+
+    /// Both halves of a packed pair when this pipeline is lasting, is a mesh/pixel pair, and packed grass is enabled and supported.
+    fn packed(&self, pack: &Pack) -> Option<(Code, Code)> {
+        let Pixel::Of(p) = &self.programs.pixel else { return None };
+        (self.lasting && self.programs.first.stage == Stage::Mesh)
+            .then(|| packed_pair(pack, self.programs.first.hash, p.hash, p.stage))?
     }
 
     /// See [`left_out`].
@@ -2839,5 +2910,93 @@ pub(crate) mod tests {
             make(&device, &pack, some, &mut went);
         }
         went.print(began);
+    }
+
+    #[test]
+    fn packed_grass_defaults_to_nvidia_and_obeys_env() {
+        assert!(packed_grass_wanted_for(None, true));
+        assert!(!packed_grass_wanted_for(None, false));
+        assert!(!packed_grass_wanted_for(Some("0"), true));
+        assert!(packed_grass_wanted_for(Some("1"), false));
+        assert!(packed_grass_wanted_for(Some(" 1 "), false));
+        assert!(!packed_grass_wanted_for(Some(" 0 "), true));
+    }
+
+    #[test]
+    fn packed_halves_requires_both_halves() {
+        fn dxbc_empty(fourcc: &[u8; 4]) -> Vec<u8> {
+            let mut part = Vec::new();
+            part.extend_from_slice(fourcc);
+            part.extend_from_slice(&8u32.to_le_bytes());
+            part.extend_from_slice(&0u32.to_le_bytes());
+            part.extend_from_slice(&8u32.to_le_bytes());
+            let mut out = vec![0u8; 36];
+            out[0..4].copy_from_slice(b"DXBC");
+            out[28..32].copy_from_slice(&1u32.to_le_bytes());
+            out[32..36].copy_from_slice(&36u32.to_le_bytes());
+            out.extend_from_slice(&part);
+            let len = out.len() as u32;
+            out[24..28].copy_from_slice(&len.to_le_bytes());
+            out
+        }
+        let dir = std::env::temp_dir().join(format!("darner_packed_pair_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = |name: &str, entries: Vec<(u64, u8, u8, Vec<u8>, Vec<u8>)>| {
+            let p = dir.join(name);
+            std::fs::write(&p, super::super::pack::tests::written(&entries)).unwrap();
+            Pack::open(&p).unwrap()
+        };
+        let osg = dxbc_empty(b"OSG1");
+        let isg = dxbc_empty(b"ISG1");
+        let mesh_only = open("mesh.pack", vec![(1, 4, 4, vec![], osg.clone())]);
+        assert!(packed_halves(&mesh_only, 1, 2).is_none());
+        let pixel_only = open("pixel.pack", vec![(2, 2, 4, vec![], isg.clone())]);
+        assert!(packed_halves(&pixel_only, 1, 2).is_none());
+        let both = open("both.pack", vec![(1, 4, 4, vec![], osg), (2, 2, 4, vec![], isg)]);
+        assert!(packed_halves(&both, 1, 2).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refused_packed_pair_falls_back_to_both_usual() {
+        fn dxbc_empty(fourcc: &[u8; 4]) -> Vec<u8> {
+            let mut part = Vec::new();
+            part.extend_from_slice(fourcc);
+            part.extend_from_slice(&8u32.to_le_bytes());
+            part.extend_from_slice(&0u32.to_le_bytes());
+            part.extend_from_slice(&8u32.to_le_bytes());
+            let mut out = vec![0u8; 36];
+            out[0..4].copy_from_slice(b"DXBC");
+            out[28..32].copy_from_slice(&1u32.to_le_bytes());
+            out[32..36].copy_from_slice(&36u32.to_le_bytes());
+            out.extend_from_slice(&part);
+            let len = out.len() as u32;
+            out[24..28].copy_from_slice(&len.to_le_bytes());
+            out
+        }
+        let dir = std::env::temp_dir().join(format!("darner_packed_refused_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("p.pack");
+        let (osg, isg) = (dxbc_empty(b"OSG1"), dxbc_empty(b"ISG1"));
+        let entries = vec![
+            (1, 4, 4, vec![], osg.clone()),
+            (2, 2, 4, vec![], isg.clone()),
+            (3, 4, 4, vec![], b"usual-m".to_vec()),
+            (4, 2, 4, vec![], b"usual-p".to_vec()),
+        ];
+        std::fs::write(&p, super::super::pack::tests::written(&entries)).unwrap();
+        let pack = Pack::open(&p).unwrap();
+        let (um, up) = (pack.packed(3, Stage::Mesh).unwrap(), pack.packed(4, Stage::Pixel).unwrap());
+        let (pm, pp) = (pack.packed(1, Stage::Mesh).unwrap(), pack.packed(2, Stage::Pixel).unwrap());
+        let broken = Broken::open(&dir, &[0u8; 64]);
+        let (usual_name, packed_name) = (11u128, 22u128);
+        let (first, pixel, name, is_fallback) = choose_packed_or_usual(um.clone(), Some(Taken::Of(up.clone())), usual_name, pm.clone(), pp.clone(), packed_name, true, Some(&broken));
+        assert_eq!((&first[..], pixel.as_deref(), name, is_fallback), (&osg[..], Some(&isg[..]), packed_name, false));
+        broken.add(packed_name, "grass");
+        let (first, pixel, name, is_fallback) = choose_packed_or_usual(um, Some(Taken::Of(up)), usual_name, pm, pp, packed_name, true, Some(&broken));
+        assert_eq!((&first[..], pixel.as_deref(), name, is_fallback), (&b"usual-m"[..], Some(&b"usual-p"[..]), usual_name, true));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -24,6 +24,15 @@ pub(super) mod place {
     pub(crate) const MATERIALS_FIT: usize = 0x4EE_01C7;
     pub(crate) const MATERIALS_FIT_SMALL: [u8; 5] = [0xB8, 0x00, 0x20, 0x00, 0x00];
     pub(crate) const MATERIALS_FIT_LARGE: [u8; 5] = [0xB8, 0x00, 0x40, 0x00, 0x00];
+    /// How much memory structures may take, the files' counted as large as they are there: 250 MiB with the least of ray tracing and for the smaller
+    /// console, 500 for the larger one. The engine takes a stretch of that size and leaves out of a frame what goes past it. (The first is
+    /// `mov qword ptr [..], imm32`, the other `mov eax, imm32`.)
+    pub(crate) const ROOM_LEAST: usize = 0x325_E763;
+    pub(crate) const ROOM_LEAST_SMALL: [u8; 11] = [0x48, 0xC7, 0x05, 0x72, 0x20, 0x1C, 0x05, 0x00, 0x00, 0xA0, 0x0F];
+    pub(crate) const ROOM_LEAST_LARGE: [u8; 11] = [0x48, 0xC7, 0x05, 0x72, 0x20, 0x1C, 0x05, 0x00, 0x00, 0x40, 0x1F];
+    pub(crate) const ROOM: usize = 0x325_E7E1;
+    pub(crate) const ROOM_SMALL: [u8; 5] = [0xB8, 0x00, 0x00, 0xA0, 0x0F];
+    pub(crate) const ROOM_LARGE: [u8; 5] = [0xB8, 0x00, 0x00, 0x40, 0x1F];
     /// Of this frame: how many there are (16 bits), how many structures of files are new and how many may be, and the bytes of the engine's own.
     pub(crate) const MATERIALS_USED: usize = 0x840_D918;
     pub(crate) const FILES_NEW: usize = 0x840_D8E8;
@@ -173,7 +182,7 @@ impl State {
             if record == 0 {
                 self.r.why("a structure of a file without its geometry");
             }
-            let at = if record == 0 || !rays.on() { None } else { rays.take(rays.sizes_of(record + 0x28)[0]) };
+            let at = if record == 0 || !rays.on() { None } else { rays.take_of_file(record + 0x28) };
             put(entry + 0x20, at.unwrap_or(0));
             if at.is_none() {
                 put(entry + 0x18, 0u64);
@@ -289,6 +298,9 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
             .map_err(|e| format!("the memory the engine insists on: {e}"))?;
         darner_loader::patch(base + place::MATERIALS_FIT, &place::MATERIALS_FIT_SMALL, &place::MATERIALS_FIT_LARGE)
             .map_err(|e| format!("how many materials rays may hit: {e}"))?;
+        darner_loader::patch(base + place::ROOM_LEAST, &place::ROOM_LEAST_SMALL, &place::ROOM_LEAST_LARGE)
+            .and_then(|()| darner_loader::patch(base + place::ROOM, &place::ROOM_SMALL, &place::ROOM_LARGE))
+            .map_err(|e| format!("how much memory structures may take: {e}"))?;
         darner_loader::call_site(base + place::BYTES_COPIED, &place::BYTES_COPIED_CALL, bytes_copied as *const () as usize)
             .map_err(|e| format!("the copy of a file's structure: {e}"))
     }

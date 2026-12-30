@@ -6,7 +6,7 @@
 //! dots where the fog is only a few texels wide. A second round, over the result of the first, smooths those blocks as well.
 //!
 //! On cards of the RX 9000 series one point of each block of 8 by 4 that the engine traces comes out far too bright and blue, always the same one: dots
-//! in a grid all over the fog. Why is not known. There ([`lone`]) no point is brighter or darker than all those three points around it.
+//! in a grid all over the fog. Why is not known. There ([`lone`]) no point is brighter or darker than all those around it that lie past such a dot (`AROUND` in the program).
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -32,10 +32,6 @@ const LIGHT: u32 = 21;
 const CLEAR: u32 = 24;
 
 const PROGRAM: &[u8] = include_bytes!("../../../shaders/fog_even.dxil");
-/// How far around a point the others are that it is held to where the card makes such dots: they are two or three points wide, and never less than four
-/// from the next.
-const AROUND: u32 = 3;
-
 /// Whether this card makes them. `DARNER_PC_RENDER_FOG_DOTS=1` looks for them on every card, `0` on none.
 fn lone() -> bool {
     static LONE: OnceLock<bool> = OnceLock::new();
@@ -118,7 +114,7 @@ pub(super) fn record(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, l
         let strict = TOLERANCE[round.min(TOLERANCE.len() - 1)].to_bits();
         ours.iter().for_each(|t| turn(list, t, Is::Home, Is::Written));
         let [a, b] = with(theirs);
-        pass.run(device, list, &[1, 0, strict, if lone && round == 0 { AROUND } else { 0 }], &[Some(a), Some(b), far], &with(ours), groups);
+        pass.run(device, list, &[1, 0, strict, u32::from(lone && round == 0)], &[Some(a), Some(b), far], &with(ours), groups);
         ours.iter().for_each(|t| turn(list, t, Is::Written, Is::Read));
         theirs.iter().for_each(|t| turn(list, t, Is::Home, Is::Written));
         let [a, b] = with(ours);
@@ -150,7 +146,7 @@ impl Recorder {
         let mut done = Err("there is no list".to_owned());
         // SAFETY: the caller's.
         unsafe {
-            self.aside(&[light.clone(), clear.clone(), depth.clone()], |list| {
+            self.aside("smooth fog", &[light.clone(), clear.clone(), depth.clone()], |list| {
                 rays::barrier(list);
                 done = record(&r.device, list, &light, &clear, &depth, lone());
             })

@@ -325,6 +325,30 @@ fn the_mouse_reaches_the_lines_of_a_list(output: [u32; 2]) {
     assert_eq!(picked(), None);
 }
 
+fn the_mouse_finds_the_way_back_from_a_trainer_page(output: [u32; 2]) {
+    use overlay::dmenu::{Hit, hit_at};
+    let rows = || look::page_rows(state().as_ref().unwrap());
+    let click = |hit| look::click(state().as_mut().unwrap(), hit);
+    let before = look::page_now(state().as_ref().unwrap());
+    let tab = look::tab_of(state().as_ref().unwrap(), "look.tab.trainer").expect("the trainer's tab");
+    click(Hit::Tab(tab));
+    let cards = rows().0;
+    let back = i18n::text("look.list.back");
+    assert!(!cards.iter().any(|name| name == back), "the cards are the first page");
+    // A section opens on its first option; the way back is over it.
+    look::act_on(state().as_mut().unwrap(), CONFIRM);
+    assert_eq!(trainer::page(), Some(0));
+    let (names, picked) = rows();
+    assert_eq!((names[0].as_str(), picked), (back, 1));
+    // The row is in the picture, under the section's heading, and a click on it leaves the page.
+    let pane = overlay::painted((output[0], output[1])).unwrap();
+    let points = (0..pane.size[1]).step_by(6).flat_map(|y| (0..pane.size[0]).step_by(40).map(move |x| (x, y)));
+    let mut hits = points.map(|(x, y)| (pane.at[0] + x, pane.at[1] + y)).filter_map(hit_at);
+    click(hits.find(|hit| matches!(hit, Hit::Row { row: 1, .. })).expect("the way back is in the picture"));
+    assert_eq!((trainer::page(), rows()), (None, (cards, 0)));
+    click(Hit::Tab(before));
+}
+
 /// (The menu and its settings are there once in a program, so all of it is one test.)
 #[test]
 fn the_menu_opens_changes_what_it_shows_and_closes() {
@@ -361,6 +385,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     words_of_an_input_method_reach_the_search(&mut panels);
     the_search_leads_to_the_benchmark(&mut panels);
     the_mouse_reaches_the_lines_of_a_list(output);
+    the_mouse_finds_the_way_back_from_a_trainer_page(output);
     let mut key = |vk, down| panels.turn(Some(crate::panels::Event::Key { vk, down }), std::time::Instant::now());
     let page = || look::page_now(state().as_ref().unwrap());
     let before = page();
@@ -498,6 +523,12 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     extra::set(state().as_mut().unwrap(), quiet, 1);
     assert!(menus().contains("quiet_behind = 1"), "{}", menus());
     extra::set(state().as_mut().unwrap(), quiet, 0);
+    // And how many frames it makes there.
+    let few = extra::start("fps_behind").unwrap();
+    assert!(base::ready::not_ready(state().as_ref().unwrap(), look::Item::Start(few)).is_none());
+    extra::set(state().as_mut().unwrap(), few, 2);
+    assert!(menus().contains("fps_behind = 30"), "{}", menus());
+    extra::set(state().as_mut().unwrap(), few, 0);
     // And F10 alone.
     let switch = extra::start("f10_key").unwrap();
     let opens = || crate::panels::F10_OPENS.load(std::sync::atomic::Ordering::Relaxed);
@@ -573,6 +604,45 @@ fn the_memory_limit_has_a_step_just_below_every_card() {
     for (card, below) in [(6, 1), (8, 1), (10, 1), (12, 1), (16, 2), (20, 2), (24, 2)] {
         assert!(steps.contains(&((card - below) * 1024)), "{card} GB");
     }
+}
+
+/// "Draw distance" says which of its rows it does not reach, and only while both are picked.
+#[test]
+fn draw_distance_names_the_rows_set_by_hand() {
+    let said = |picked: &[(&str, &str)], key: &str| {
+        let opts = SETTINGS.iter().map(|def| {
+            let text = picked.iter().find(|p| p.0 == def.key).map(|p| p.1);
+            let wanted = text.map(|text| def.choices.iter().position(|c| c.text == text).expect("a value of the row"));
+            Opt { def, wanted, running: wanted, title: None, env: None, ready: true }
+        });
+        let s = State { file: file::File::parse(""), path: PathBuf::new(), opts: opts.collect(), menu: menu::Menu::default(), live: true };
+        look::kept_from_draw_distance(&s, key)
+    };
+    let near = ("object_detail_distance", "1");
+    let label = |key: &str| menu::setting_label(SETTINGS.iter().find(|d| d.key == key).unwrap()).to_owned();
+    assert_eq!(said(&[("draw_distance", "150%"), near], "draw_distance"), Some(label("object_detail_distance")));
+    assert_eq!(said(&[("draw_distance", "150%")], "draw_distance"), None);
+    assert_eq!(said(&[near], "draw_distance"), None);
+    assert_eq!(said(&[("draw_distance", "150%"), near], "object_detail_distance"), None);
+}
+
+/// The rows a mod with its own keyboard and mouse takes the sense from say so, and no others.
+#[test]
+fn the_rows_of_the_controls_say_when_a_mod_has_them() {
+    let held: Vec<&str> = extra::STARTS.iter().map(|o| o.key).filter(|key| look::held_by_a_mod(key, true)).collect();
+    assert_eq!(held, ["controls", "prompts", "pc_controls"]);
+    assert!(!extra::STARTS.iter().any(|o| look::held_by_a_mod(o.key, false)));
+}
+
+/// More than 2x picked while Streamline holds an RTX 40 at that: said beside the row where it is picked.
+#[test]
+fn a_pick_streamline_does_not_reach_is_told() {
+    let def = |key: &str| crate::panels::f1::base::settings::SETTINGS.iter().find(|d| d.key == key).unwrap();
+    let row = def("frame_generation");
+    let told: Vec<&str> = row.choices.iter().enumerate().filter(|(i, _)| look::picked_beyond_two(row, Some(*i), true)).map(|(_, c)| c.text).collect();
+    assert_eq!(told, ["3x", "4x", "5x", "6x"]);
+    assert!(!look::picked_beyond_two(row, None, true) && !look::picked_beyond_two(row, Some(3), false));
+    assert!(!look::picked_beyond_two(def("frame_generator"), Some(1), true));
 }
 
 /// Nothing here reads `DARNER_CONTROLS`: a launcher from before that still sets it must not lock the rows.

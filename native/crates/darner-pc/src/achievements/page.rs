@@ -57,8 +57,10 @@ fn hub() -> MutexGuard<'static, Hub> {
     HUB.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+const PINS: &str = "pinned-achievements.txt";
+
 fn pins_file() -> Option<std::path::PathBuf> {
-    super::file().map(|f| f.with_file_name("pinned-achievements.txt"))
+    super::file().map(|f| f.with_file_name(PINS))
 }
 
 /// The ids (1-based) in the pins file, one a line.
@@ -114,7 +116,7 @@ pub(super) fn open() {
     });
     {
         let mut h = hub();
-        h.pins.get_or_insert_with(|| pins_file().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(Vec::new, |t| read_pins(&t)));
+        h.pins.get_or_insert_with(|| super::beside(PINS).and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(Vec::new, |t| read_pins(&t)));
         h.pad = darner_input::last_pad_used().is_some();
         h.opened = Some(Instant::now());
     }

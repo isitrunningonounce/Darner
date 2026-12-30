@@ -998,6 +998,80 @@ impl Shader {
         }
     }
 
+    /// Packs two adjacent 4-column `f32` linear attributes whose mesh stores are
+    /// unpacked `f16` halves into one `i32` constant attribute, recovering them
+    /// in the pixel shader with `attributeAtVertex` + `SV_Barycentrics`
+    /// (`bitcode::opt::lean::pack`).
+    fn pack_half_pair(&mut self) -> bool {
+        let els = if self.pixel { &self.inputs } else { &self.outputs };
+        let pair = (0..els.len().saturating_sub(1)).find(|&i| {
+            let (a, b) = (&els[i], &els[i + 1]);
+            a.kind == 0
+                && b.kind == 0
+                && a.comp == 9
+                && b.comp == 9
+                && a.interp == 2
+                && b.interp == 2
+                && a.cols == 4
+                && b.cols == 4
+                && a.col == 0
+                && b.col == 0
+                && matches!((a.row, b.row), (Some(r), Some(r2)) if r2 == r + 1)
+        });
+        let Some(a) = pair else { return false };
+        let b = a + 1;
+        if self.pixel {
+            let existing = self.inputs.iter().position(|e| e.kind == 28 && e.interp == 2);
+            let added = existing.is_none();
+            let bary_id = match existing {
+                Some(id) => id,
+                None => {
+                    let id = self.inputs.len();
+                    self.inputs.push(SigElement {
+                        name: "SV_Barycentrics".into(),
+                        index: 0,
+                        kind: 28,
+                        comp: 9,
+                        interp: 2,
+                        row: None,
+                        col: 0,
+                        cols: 3,
+                        usage: 7,
+                        half: false,
+                    });
+                    id
+                }
+            };
+            let i8t = self.m.int(8);
+            if !self.m.lean_unpack_half_pair_inputs(a as u32, b as u32, bary_id as u32, self.t.i32, i8t, self.t.f32) {
+                if added {
+                    self.inputs.pop();
+                }
+                return false;
+            }
+            self.inputs[bary_id].usage |= 7;
+            self.flags |= flags::BARYCENTRICS;
+            self.inputs[a].comp = 5;
+            self.inputs[a].interp = 1;
+            self.inputs[a].usage = 15;
+            self.inputs.remove(b);
+            super::handed::closed_up(&mut self.inputs);
+            true
+        } else if self.mesh.is_some() {
+            if !self.m.lean_pack_half_pair_outputs(a as u32, b as u32, self.t.i32, self.t.void) {
+                return false;
+            }
+            self.outputs[a].comp = 5;
+            self.outputs[a].interp = 1;
+            self.outputs[a].usage = 15;
+            self.outputs.remove(b);
+            super::handed::closed_up(&mut self.outputs);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Barycentrics nobody reads any more are not asked for: a card without them (Intel's Arc A series) refuses every program that names them.
     /// (NVIDIA's and AMD's take such a program, and keep what their driver made of it: [`super::set_host_sparing_barycentrics`].)
     fn forget_barycentrics(&mut self) {
@@ -1046,7 +1120,7 @@ impl Shader {
                 .filter(|(_, o)| super::bitcode::strict_kind(u32::from(o.kind)))
                 .map(|(id, _)| id as u32);
             self.m.set_strict_outputs(strict.collect());
-            if !super::lean() && super::class_cone() {
+            if !super::tidy() && super::class_cone() {
                 self.m.relax_products();
             }
         }
@@ -1059,17 +1133,15 @@ impl Shader {
             let wave32 = self.threads.is_some() && self.mesh.is_none() && self.wave_size == Some(32);
             self.m.set_no_helper_lanes(!self.pixel);
             self.m.optimise_for(passes, wave32, super::host_amd());
-            if super::lean() {
-                self.m.optimise_lean(u32::MAX, self.threads.is_some() && self.mesh.is_none());
-                self.m.lean_divide();
-            }
-            if super::lean() && passes & super::bitcode::opt::NARROW != 0 {
-                self.m.drop_idle_wraps();
-                self.m.share_address_bounds();
-                self.m.lean_wraps_as_max();
+            if super::tidy() {
+                let narrow = passes & super::bitcode::opt::NARROW != 0;
+                self.m.clean_up_for(self.threads.is_some() && self.mesh.is_none(), narrow, super::host_amd());
             }
             if super::lean() {
                 self.fold_mesh();
+            }
+            if super::handed::pack_halves() && (self.pixel || self.mesh.is_some()) && self.pack_half_pair() {
+                super::handed::mark_packed_applied();
             }
             // Nothing but its colours comes of the program, so the tests before it leave what tests after it would: said to the host for
             // every such program of the pack, as the ready pack does. (Coverage, depth, the two bounded depths, stencil.) A lane stopped at the
@@ -1084,6 +1156,10 @@ impl Shader {
             // (Last: the clean-up knows such a read for one of a value all lanes have, and takes it out.)
             if self.pixel && super::radeon().is_some() {
                 self.m.views_of_the_first_lane(VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed));
+            }
+            // (After every pass that moves or merges a value, so that the gradients stay where they are made.)
+            if self.pixel && super::by_hash::current_hash() == super::bitcode::opt::more::road::ROAD {
+                self.m.road_normal_gradients();
             }
             #[cfg(test)]
             TEST_FLAGS.set(self.flags);

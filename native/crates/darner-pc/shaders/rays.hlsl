@@ -21,7 +21,8 @@
 //
 // `instances`: for a structure of structures, where in the pool each instance's are: found by the address of its structure, in the list of
 // places with an entry for every 256 bytes of the structures' memory. All ones: nowhere. The builder gets a copy of the descriptions in which
-// an instance of a structure nobody built has none: it is left out, where with the address the card may never come back.
+// an instance of a structure nobody built has none: it is left out, where with the address the card may never come back. The first addresses
+// are names, of two entries each: the second says where the structure lies, and the copy has that address.
 #define ROOT "RootConstants(num32BitConstants = 24, b0), SRV(t0), SRV(t1), UAV(u0), UAV(u1)"
 
 ByteAddressBuffer from : register(t0);
@@ -157,8 +158,8 @@ static const uint NOBODY = 0xffffffff, UNKEPT = 0xfffffffe;
 cbuffer Finding : register(b0) {
     // How many instances, where their descriptions begin in `from`, where in the pool the answers go (all ones: nobody asks).
     uint many, descriptions, answers;
-    // Where the structures' memory begins, and how many entries `others` has.
-    uint low, high, entries;
+    // Where the structures' memory begins, how many entries `others` has, and how many of them, the first, belong to names.
+    uint low, high, entries, names;
 };
 
 [RootSignature(ROOT)]
@@ -177,6 +178,10 @@ void instances(uint3 id : SV_DispatchThreadID) {
     bool ours = a.y - high == (a.x < low ? 1 : 0) && n < entries && (a.x & 255) == 0;
     uint place = ours ? others.Load(4 * n) : NOBODY;
     if (place == NOBODY || !finite) d[3].zw = 0;
+    else if (n < names) {
+        uint there = low + 256 * others.Load(4 * n + 4);
+        d[3].zw = uint2(there, high + (there < low ? 1 : 0));
+    }
     for (uint j = 0; j < 4; ++j) beside.Store4(64 * id.x + 16 * j, d[j]);
     if (answers != NOBODY) to.Store(answers + 4 * id.x, place == UNKEPT ? NOBODY : place);
 }

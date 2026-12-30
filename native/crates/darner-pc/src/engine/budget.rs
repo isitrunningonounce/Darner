@@ -2,7 +2,7 @@
 //!
 //! It asks for one block, as large as a number it has for each kind of console says, cuts every back buffer out of it, and stops the program unless
 //! less than 2 MiB are left. So the number must fit the output of this run: two pictures of that size, and two for the interface, which has a plane
-//! of its own except at 3840x2160 (there only for Frame Warp: `layered`). Wide output keeps a separate plane even when both sizes match.
+//! of its own except at 3840x2160 (there only for Frame Warp and frame generation: `layered`). Wide output keeps a separate plane even when both sizes match.
 
 /// The default interface size.
 const INTERFACE: (u32, u32) = (3840, 2160);

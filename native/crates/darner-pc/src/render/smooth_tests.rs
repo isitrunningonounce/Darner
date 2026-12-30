@@ -92,7 +92,8 @@ fn a_pattern_of_four_points_in_fog_is_evened_out_and_edges_stay() {
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
-/// One point of each block of 8 by 4 that the engine traces comes out wrong on some cards: two by two points here, sixteen and eight apart.
+/// One point of each block of 8 by 4 that the engine traces comes out wrong on some cards: a dot every sixteen points across and eight down, two or three
+/// wide, and up to seven while the camera turns.
 #[test]
 fn lone_dots_in_fog_go_and_a_beam_stays() {
     let _one = held(&ONE);
@@ -100,25 +101,37 @@ fn lone_dots_in_fog_go_and_a_beam_stays() {
     let all = Textures::new(&gpu.device).unwrap();
     const SIZE: [u32; 2] = [96, 48];
     let [lit, clear, depth] = [(0xb00, 42), (0xc00, 24), (0xd00, 41)].map(|(o, f)| made(&all, o, SIZE, f));
-    let dot = |x: u32, y: u32| (4..6).contains(&(x % 16)) && (6..8).contains(&(y % 8));
     let beam = |x: u32| (60..63).contains(&x);
-    let mut brightest = |dots: bool, lone: bool| {
-        fill(&gpu, &lit, |x, y| light(if beam(x) { 3.0 } else if dots && dot(x, y) { 8.0 } else { 1.0 }));
-        fill(&gpu, &clear, |x, y| if dots && dot(x, y) { 100 } else { 800 });
+    let mut brightest = |[wide, high]: [u32; 2], lone: bool| {
+        let dot = |x: u32, y: u32| (4..4 + wide).contains(&(x % 16)) && (3..3 + high).contains(&(y % 8));
+        fill(&gpu, &lit, |x, y| light(if beam(x) { 3.0 } else if dot(x, y) { 8.0 } else { 1.0 }));
+        fill(&gpu, &clear, |x, y| if dot(x, y) { 100 } else { 800 });
         fill(&gpu, &depth, |_, _| 50f32.to_bits());
         gpu.run(|list| fog::record(&gpu.device, list, &lit, &clear, &depth, lone).unwrap());
         (texels(&gpu, &lit), texels(&gpu, &clear))
     };
-    let (as_it_is, _) = brightest(true, false);
+    let (as_it_is, _) = brightest([2, 2], false);
     assert!(as_it_is.iter().flat_map(|row| &row[..50]).any(|w| red(*w) > 1.5), "the dots show without it");
-    let ((clean, through), (wanted, _)) = (brightest(true, true), brightest(false, false));
-    for (x, y) in (3..45).flat_map(|y| (3..93).map(move |x| (x, y))) {
-        let (v, of) = (red(clean[y][x]), red(wanted[y][x]));
-        // (Two of the dots' columns lie in reach of the beam, and may be as bright as that.)
-        assert!((v - of).abs() < 0.02 || (52..72).contains(&x) && v < 3.01, "{x} {y}: {v}, not {of}");
-        assert!((through[y][x] & 1023) as i32 - 800 == 0, "{x} {y}: {}", through[y][x] & 1023);
+    let (wanted, _) = brightest([0, 0], false);
+    for dots in [[0, 0], [2, 2], [3, 3], [5, 3], [7, 3], [8, 4]] {
+        let (clean, through) = brightest(dots, true);
+        for (x, y) in (3..45).flat_map(|y| (3..93).map(move |x| (x, y))) {
+            let (v, of) = (red(clean[y][x]), red(wanted[y][x]));
+            // (Two of the dots' columns lie in reach of the beam, and may be as bright as that.)
+            assert!((v - of).abs() < 0.02 || (48..76).contains(&x) && v < 3.01, "{dots:?}, {x} {y}: {v}, not {of}");
+            assert!((through[y][x] & 1023) as i32 - 800 == 0, "{dots:?}, {x} {y}: {}", through[y][x] & 1023);
+        }
+        assert!((20..28).all(|y| red(clean[y][61]) > 0.95 * red(wanted[y][61])), "{dots:?}: the beam is as bright as before");
     }
-    assert!((20..28).all(|y| red(clean[y][61]) > 0.95 * red(wanted[y][61])), "the beam is as bright as before");
+    // A beam that slants, three points wide, stays as well.
+    let slanting = |lone: bool| {
+        fill(&gpu, &lit, |x, y| light(if (20..23).contains(&(x as i32 - y as i32)) { 3.0 } else { 1.0 }));
+        fill(&gpu, &clear, |_, _| 800);
+        gpu.run(|list| fog::record(&gpu.device, list, &lit, &clear, &depth, lone).unwrap());
+        texels(&gpu, &lit)
+    };
+    let (before, after) = (slanting(false), slanting(true));
+    assert!((12..36).all(|y| red(after[y][y + 21]) > 0.95 * red(before[y][y + 21])), "the slanting beam is as bright as before");
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 

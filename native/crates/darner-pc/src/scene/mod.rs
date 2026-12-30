@@ -722,6 +722,13 @@ impl Scene {
 static SCENE: Mutex<Option<Scene>> = Mutex::new(None);
 /// `DARNER_SCENE_END=quit`: the title ends after the scene does.
 static QUIT: AtomicBool = AtomicBool::new(false);
+/// A scene is installed and running; the idle camera keeper steps only when there is none.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a scene is running.
+pub(crate) fn running() -> bool {
+    RUNNING.load(Ordering::Relaxed)
+}
 
 /// One tick on the title's script thread (`natives.rs`).
 fn tick(frame: u32, ped_exists: bool, world: &dyn World) {
@@ -729,9 +736,13 @@ fn tick(frame: u32, ped_exists: bool, world: &dyn World) {
         let Ok(mut scene) = SCENE.try_lock() else { return };
         let Some(scene) = scene.as_mut() else { return };
         match scene.tick(frame, ped_exists, world) {
-            Some(End::Done) => tracing::info!("scene: finished"),
+            Some(End::Done) => {
+                tracing::info!("scene: finished");
+                RUNNING.store(false, Ordering::Release);
+            }
             Some(End::Lost(why)) => {
                 tracing::error!("scene: lost: {why}");
+                RUNNING.store(false, Ordering::Release);
                 if bench::runs() {
                     return bench::stopped(&why);
                 }
@@ -859,6 +870,7 @@ fn begin(base: usize, info: &darner_pe::ImageInfo, fallback: &Path) -> Result<()
     let mut scene = Scene::new(steps, &shots, Box::new(Screen), process_ms, hand(bench::runs(), darner_input::untouched_for));
     scene.bench = bench;
     *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = Some(scene);
+    RUNNING.store(true, Ordering::Release);
     Ok(())
 }
 

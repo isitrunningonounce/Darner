@@ -14,7 +14,12 @@ const TRUEKEYS: &str = "This is for Darner's own controls. TrueKeys has the keyb
 /// Such a row. (Not the buttons' pictures: TrueKeys draws a controller's as that row says.)
 fn of_darners_controls(item: Item) -> bool {
     match item {
-        Item::Bind(_) | Item::KeybindPresets | Item::KeyboardDriving | Item::Profile => true,
+        // (TrueKeys' own keys are in the list, and those the window hears itself whoever has the keyboard.)
+        Item::Bind(control) => {
+            let key = super::mouse::CONTROLS[control].key;
+            !darner_input::truekeys::there_is(key) && !super::mouse::is_own_hotkey(key)
+        }
+        Item::KeybindPresets | Item::KeyboardDriving | Item::Profile => true,
         Item::Start(i) => matches!(
             extra::STARTS[i].key,
             "mouse_capture" | "native_mouse" | "lmb_melee" | "menu_mouse" | "wheel_invert" | "mouse_linear_look" | "wheel_sensitivity"
@@ -31,7 +36,7 @@ pub(in crate::panels::f1) fn left_out(item: Item) -> bool {
 
 /// Rows of the menu's own file that do what they say here: the menu's own, the figures of F9, and the mouse's.
 const WORKS: &[&str] =
-    &["perf_overlay", "panel_shown", "menu_layout", "menu_graphs", "picture_preset", "sensitivity", "invert_y", "vehicle_auto_center", "gas_rise", "cutscene_gate", "cutscene_bars", "view_notice", "view_key", "mod_keys", "f10_key", "quiet_behind", "building_notice", "lt_strength", "rt_strength",
+    &["perf_overlay", "panel_shown", "menu_layout", "menu_graphs", "picture_preset", "sensitivity", "invert_y", "vehicle_auto_center", "gas_rise", "cutscene_gate", "cutscene_bars", "view_notice", "view_key", "mod_keys", "f10_key", "quiet_behind", "fps_behind", "building_notice", "lt_strength", "rt_strength",
       "strength_step", "trigger_vibration_strength", "preload_workers", "ultrawide", "ultrawide_scale"];
 
 /// Rows whose question this program does not have: what it always does.
@@ -77,16 +82,17 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
         Item::Start(_) | Item::Neural(_) => true,
         // (What it needs that is not there is said by the row when it is chosen.)
         Item::Online(_) => true,
-        Item::Bind(control) => super::mouse::there_is(super::mouse::CONTROLS[control].key),
+        // (With TrueKeys only its own rows come this far: `left_out`.)
+        Item::Bind(control) => darner_input::truekeys::on() || super::mouse::there_is(super::mouse::CONTROLS[control].key),
         Item::KeybindPresets | Item::Folder(_) | Item::Mnk | Item::PadMap | Item::PadFind | Item::PadBind(_) => true,
         Item::Export | Item::Import | Item::ExportControls | Item::ImportControls => true,
-        Item::Restart(_) | Item::ExportSave | Item::ImportSave | Item::AddPlayer | Item::SwitchPlayer | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark => true,
+        Item::Restart(_) | Item::ExportSave | Item::ImportSave | Item::AddPlayer | Item::SwitchPlayer | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::ShotName | Item::Benchmark => true,
         Item::See | Item::Text | Item::Console | Item::KeyboardDriving | Item::Profile | Item::ResetControls | Item::ResetAll => true,
         Item::Heap if extra::heap().is_none() => return Some("Only the driver of NVIDIA's cards has this."),
         Item::Heap | Item::AutoDetect => true,
         Item::Close | Item::SaveQuit | Item::SaveNow | Item::TrainerFold(_) | Item::TrainerTempt => true,
         // (Why it cannot act on this program, if it cannot, is the trainer's own note.)
-        Item::Trainer(_) | Item::TrainerVehicle(_) => true,
+        Item::Up | Item::Trainer(_) | Item::TrainerVehicle(_) => true,
     };
     (!ready).then_some(LATER)
 }
@@ -103,6 +109,22 @@ mod tests {
     #[test]
     fn the_buttons_pictures_can_be_chosen_with_truekeys_too() {
         let of = |key: &str| of_darners_controls(Item::Start(extra::STARTS.iter().position(|s| s.key == key).expect("a row")));
+        // Its own keys are in the list; what only Darner's controls have is not.
+        let bind = |key: &str| of_darners_controls(Item::Bind(super::super::mouse::CONTROLS.iter().position(|c| c.key == key).expect("a row")));
+        assert!(!bind("reload") && !bind("interact") && bind("walk") && bind("sprint"));
         assert!(!of("prompts") && of("mouse_capture") && of("map_key_speed"));
+    }
+
+    #[test]
+    fn darners_own_hotkeys_stay_when_truekeys_has_the_keyboard() {
+        let left_out = |key: &str| {
+            let i = super::super::mouse::CONTROLS.iter().position(|m| m.key == key).expect("a row");
+            of_darners_controls(Item::Bind(i))
+        };
+        assert!(left_out("sprint"), "TrueKeys has the game's bindings");
+        assert!(
+            !["screenshot", "show_menu", "show_limits", "show_stats", "show_fps", "show_panels"].iter().any(|row| left_out(row)),
+            "Darner's own hotkeys are read in the window and keep their rows"
+        );
     }
 }

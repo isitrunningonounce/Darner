@@ -36,6 +36,18 @@ pub struct KnownBuild {
     pub raw_reflections: &'static [CodePatch],
     /// And a ray for each pixel: numbers of its presets, for the whole run.
     pub full_reflections: &'static [CodePatch],
+    /// What the title leaves rays of glass out by: numbers its frames read.
+    pub glass_rays: &'static [ReadValue],
+}
+
+/// A number of the title's, with every place that reads it: those read one of ours in its place, and the title goes on writing its own.
+#[derive(Debug, Clone, Copy)]
+pub struct ReadValue {
+    pub name: &'static str,
+    pub rva: usize,
+    /// What is read there while no ray is to be left out.
+    pub raw: f32,
+    pub places: &'static [Place],
 }
 
 /// A value of the title's that we decide, with all its places that write it, and those that read it for that. Its frames only read it.
@@ -136,6 +148,38 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
         CodePatch { name: "reflections: a ray for each pixel (second)", rva: 0x6b4_d880, expect: HALF_GRID, write: FULL_GRID },
         CodePatch { name: "reflections: a ray for each pixel (third)", rva: 0x6b4_d980, expect: HALF_GRID, write: FULL_GRID },
     ],
+    // The title keeps between one and four of four rays of glass, by the angle it is seen at: `saturate((angle - none) / (all - none))`, the angle from 0
+    // (straight on) to 1 (along it). And no more than a share of the points, which it lowers when the card is slow. Both are read once a frame.
+    glass_rays: &[
+        ReadValue {
+            name: "rays of glass: the angle with the fewest",
+            rva: 0x876_e170,
+            raw: -2.0,
+            // vmovss xmm2, [it]
+            places: &[Place { rva: 0x358_ebfa, expect: &[0xc5, 0xfa, 0x10, 0x15, 0x6e, 0xf5, 0x1d, 0x05], address: 4 }],
+        },
+        ReadValue {
+            name: "rays of glass: the angle with all",
+            rva: 0x876_e174,
+            raw: -1.0,
+            // vmovss xmm3, [it]
+            places: &[Place { rva: 0x358_ec06, expect: &[0xc5, 0xfa, 0x10, 0x1d, 0x66, 0xf5, 0x1d, 0x05], address: 4 }],
+        },
+        ReadValue {
+            name: "rays of glass: their share",
+            rva: 0x6b4_dffc,
+            raw: 1024.0,
+            // vmovss xmm0, [it]
+            places: &[Place { rva: 0x358_ee32, expect: &[0xc5, 0xfa, 0x10, 0x05, 0xc2, 0xf1, 0x5b, 0x03], address: 4 }],
+        },
+        ReadValue {
+            name: "rays of glass: their share on a slow card",
+            rva: 0xab4_a584,
+            raw: 1024.0,
+            // vminss xmm0, xmm0, [it]
+            places: &[Place { rva: 0x358_ee59, expect: &[0xc5, 0xfa, 0x5d, 0x05, 0x23, 0xb7, 0x5b, 0x07], address: 4 }],
+        },
+    ],
 }];
 
 /// Looks up a build by the BLAKE3 hash of its executable.
@@ -159,6 +203,22 @@ mod tests {
         }
     }
 
+    /// As the title counts, with ours: four of four rays, at each angle and however many there are.
+    #[test]
+    fn no_ray_of_glass_is_left_out() {
+        for build in KNOWN_BUILDS {
+            let [none, all, share, slow] = [0, 1, 2, 3].map(|i| build.glass_rays[i].raw);
+            for angle in [0.0f32, 0.25, 0.5, 1.0] {
+                let (scale, bias) = (1.0 / (all - none), -none / (all - none));
+                assert_eq!((3.0 * (scale * angle + bias).clamp(0.0, 1.0)) as u32, 3);
+            }
+            let (points, share) = (3840.0f32 * 2160.0, share.min(slow));
+            // (A tile is 128 points wide.)
+            let of_a_tile = share * 16384.0 * (share * points / (4.0 * points)).min(1.0) / (4.0 * 16384.0);
+            assert_eq!((4.0 * of_a_tile.min(1.0)) as u32, 4);
+        }
+    }
+
     #[test]
     fn what_changes_during_play_can() {
         for build in KNOWN_BUILDS {
@@ -170,6 +230,11 @@ mod tests {
                 let way = i32::from_le_bytes(p.expect[p.address..p.address + 4].try_into().unwrap());
                 assert_eq!((p.rva + p.expect.len()).wrapping_add_signed(way as isize), value.rva, "{} at {:#x}", value.name, p.rva);
                 assert!(value.rva.is_multiple_of(value.bytes), "{}", value.name);
+            }
+            for (value, p) in build.glass_rays.iter().flat_map(|v| v.places.iter().map(move |p| (v, p))) {
+                let way = i32::from_le_bytes(p.expect[p.address..p.address + 4].try_into().unwrap());
+                assert_eq!((p.rva + p.expect.len()).wrapping_add_signed(way as isize), value.rva, "{} at {:#x}", value.name, p.rva);
+                assert!(value.rva.is_multiple_of(4), "{}", value.name);
             }
         }
     }

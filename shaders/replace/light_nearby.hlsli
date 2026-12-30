@@ -26,7 +26,11 @@ static const int LEAVES_KEEP = 8;
 static const int NEARBY_KEEPS = 8;
 static const int NEARBY_KEEPS_MIRRORED = 4;
 /// So many frames a light that is not on leaves is evened out with those round it, the last two of them less and less.
-static const int EARLY = 6;
+// (1, a test: the first frame alone, by nine points, as it was in v2026.12.27.01.)
+#ifndef DARNER_LIGHT_EARLY
+#define DARNER_LIGHT_EARLY 6
+#endif
+static const int EARLY = DARNER_LIGHT_EARLY;
 
 /// Light as the title mixes it: what is brighter than one counts for less.
 float3 light_pressed(float3 c) { return select(c > 1.0f, sqrt(c), c); }
@@ -97,8 +101,8 @@ float3 light_round(int2 pix, int2 last, uint kind, float3 N, float3 pos, float z
     int frames)
 {
     const bool leaves = kind == LEAVES;
-    const int side = leaves || frames > 2 ? 3 : 5;
-    const int apart = leaves || frames > 2 ? 2 : 3;
+    const int side = leaves || frames > 2 || EARLY == 1 ? 3 : 5;
+    const int apart = leaves || frames > 2 || EARLY == 1 ? 2 : 3;
     const float invZ = 1.0f / max(9.99999975e-06f, z);
     float4 sum = float4(own, 1.0f);
     for (int i = 0; i < side * side; ++i)
@@ -137,7 +141,7 @@ float3 light_round(int2 pix, int2 last, uint kind, float3 N, float3 pos, float z
             sum += w * float4(light_pressed(max(curDiffTex.Load(int3(at, 0)).xyz * exposure, 0.0f)), 1.0f);
         }
     }
-    return lerp(own, sum.xyz / sum.w, leaves ? 1.0f : saturate((float)(EARLY + 1 - frames) / 3.0f));
+    return lerp(own, sum.xyz / sum.w, leaves || EARLY == 1 ? 1.0f : saturate((float)(EARLY + 1 - frames) / 3.0f));
 }
 
 #endif

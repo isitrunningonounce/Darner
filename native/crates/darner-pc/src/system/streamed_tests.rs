@@ -233,6 +233,41 @@ fn memory_waits_a_while_for_the_next() {
 }
 
 #[test]
+fn what_came_back_last_goes_last() {
+    let mut kept = Kept::new(8, 2);
+    let mut gone = Vec::new();
+    kept.give(0, 1, |page, pages| gone.push((page, pages)));
+    kept.give(1, 1, |page, pages| gone.push((page, pages)));
+    // The first one is used again and comes back: now the other has waited longer.
+    assert!(kept.take(0, 1));
+    kept.give(0, 1, |page, pages| gone.push((page, pages)));
+    assert!(gone.is_empty());
+    kept.give(2, 1, |page, pages| gone.push((page, pages)));
+    assert_eq!(gone, [(1, 1)]);
+    // Of a block only what has not been used since goes with its turn.
+    let mut kept = Kept::new(8, 4);
+    let mut gone = Vec::new();
+    kept.give(0, 4, |page, pages| gone.push((page, pages)));
+    assert!(kept.take(1, 1));
+    kept.give(1, 1, |page, pages| gone.push((page, pages)));
+    kept.give(4, 3, |page, pages| gone.push((page, pages)));
+    assert_eq!(gone, [(0, 1), (2, 2)]);
+    assert_eq!((kept.pages, kept.has(1)), (4, true));
+}
+
+#[test]
+fn what_is_used_again_and_again_does_not_pile_up() {
+    let mut kept = Kept::new(64, 32);
+    kept.give(40, 1, |_, _| panic!("there is room"));
+    for i in 0..100_000 {
+        kept.give(i % 8, 1, |_, _| panic!("there is room"));
+        assert!(kept.take(i % 8, 1));
+    }
+    assert!(kept.order.len() <= 2 * OVER as usize, "{}", kept.order.len());
+    assert!(kept.pages == 1 && kept.has(40) && kept.order.iter().any(|&(page, ..)| page == 40));
+}
+
+#[test]
 fn runs_of_slots() {
     assert_eq!([0, 0xFFFF, 0b1111_0000_0011_1111, 0x7FFF, 0x5555].map(longest_run), [16, 0, 6, 1, 1]);
     assert_eq!((first_run(0b1011, 1), first_run(0b1011, 2), first_run(0, 16), first_run(1, 16)), (Some(2), Some(4), Some(0), None));
@@ -316,4 +351,25 @@ fn textures_are_made_smaller_from_a_full_card_until_there_is_room() {
     assert!(shrinks(true, mib(9147, 9147)) && shrinks(true, mib(8700, 9147)), "it does not come and go at the limit");
     assert!(!shrinks(false, mib(8800, 9147)), "close to it is not over it");
     assert!(!shrinks(true, mib(8600, 9147)) && !shrinks(true, None));
+}
+
+#[test]
+fn impossible_request_with_free_room_is_counted() {
+    let mut p = pool(64 * MB, 64 * MB);
+    let mut small = Asks::new(&[16 * MB], &[]);
+    assert!(p.hand_out(small.list()));
+    // Larger than the 48 MiB that are free.
+    let mut huge = Asks::new(&[52 * MB], &[]);
+    assert!(!p.hand_out(huge.list()));
+    assert!(!p.hand_out(huge.list()));
+    assert_eq!(p.counts.over_budget, 2);
+    assert_eq!(p.counts.impossible_repeats, 2);
+    // A pool that is nearly full refuses as it always did: that is no such request.
+    let mut more = Asks::new(&[32 * MB], &[]);
+    assert!(p.hand_out(more.list()));
+    let mut usual = Asks::new(&[20 * MB], &[]);
+    assert!(!p.hand_out(usual.list()));
+    assert_eq!(p.counts.impossible_repeats, 2);
+    p.give_back(more.list());
+    p.give_back(small.list());
 }

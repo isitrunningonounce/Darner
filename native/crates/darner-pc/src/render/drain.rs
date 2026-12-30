@@ -52,6 +52,12 @@ fn step(under_way: u32, most: u32) -> (bool, u32) {
     if under_way >= most { (true, 1) } else { (false, under_way + 1) }
 }
 
+/// Whether `DARNER_PC_RENDER_DRAIN` is active.
+#[inline]
+pub(super) fn on() -> bool {
+    ASKED.is_some()
+}
+
 /// Right before a mesh draw of the programs `hashes`. `under_way`: how many of such draws the list has begun since the last wait ([`UNKNOWN`] at its
 /// beginning).
 pub(super) fn before(list: &ID3D12GraphicsCommandList7, under_way: &mut u32, hashes: [Option<u64>; 3]) {

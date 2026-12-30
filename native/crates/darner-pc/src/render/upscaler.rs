@@ -19,6 +19,7 @@ pub(crate) enum Who {
     Own,
     Dlss,
     Fsr,
+    Xess,
 }
 
 impl Who {
@@ -28,6 +29,7 @@ impl Who {
             Who::Own => true,
             Who::Dlss => super::dlss::there(),
             Who::Fsr => super::fsr::there(),
+            Who::Xess => super::xess_scaled::there(),
         }
     }
 
@@ -36,16 +38,17 @@ impl Who {
             Who::Own => "the engine's own",
             Who::Dlss => "DLSS",
             Who::Fsr => "FSR",
+            Who::Xess => "XeSS",
         }
     }
 }
 
-/// Those of ours, the best first.
+/// Those of ours that are taken unasked, the best first. (XeSS is for whoever chooses it.)
 const OURS: [Who; 2] = [Who::Dlss, Who::Fsr];
 
 /// Whether there is one of ours at all.
 pub(super) fn any() -> bool {
-    OURS.into_iter().any(Who::there)
+    OURS.into_iter().chain([Who::Xess]).any(Who::there)
 }
 
 /// An upscaler and how much of the output's width and height is drawn for it (bits of a float).
@@ -55,7 +58,7 @@ struct Choice {
     part: u32,
 }
 
-/// How much `who` draws if nothing is said: DLSS all of it (DLAA), FSR two thirds each way.
+/// How much `who` draws if nothing is said: DLSS all of it (DLAA), the others two thirds each way.
 fn usual_part(who: Who) -> f32 {
     if who == Who::Dlss { 1.0 } else { 2.0 / 3.0 }
 }
@@ -84,7 +87,7 @@ pub(crate) fn ask_part(part: Option<f64>) {
 
 /// Whether the player wants one of ours, as far as is known before there is a card: whether it is to be had shows later.
 pub(super) fn may_be_ours() -> bool {
-    matches!(ASKED.load(Relaxed), NOTHING | 1 | 2)
+    matches!(ASKED.load(Relaxed), NOTHING | 1 | 2 | 4)
 }
 
 /// Who that number means: one that is not to be had leaves the engine's own.
@@ -93,6 +96,7 @@ fn meant(which: u32, there: impl Fn(Who) -> bool) -> Who {
         NOTHING => OURS.into_iter().find(|&w| there(w)),
         1 => Some(Who::Dlss),
         2 => Some(Who::Fsr),
+        4 => Some(Who::Xess),
         _ => None,
     };
     one.filter(|&w| there(w)).unwrap_or(Who::Own)
@@ -116,7 +120,8 @@ pub(crate) fn status() -> String {
     if !LOOKED.load(Relaxed) {
         return String::new();
     }
-    not_there(ASKED.load(Relaxed), Who::there, super::dlss::is_file_missing())
+    let which = ASKED.load(Relaxed);
+    not_there(which, Who::there, if which == 4 { super::xess_scaled::is_file_missing() } else { super::dlss::is_file_missing() })
 }
 
 fn not_there(which: u32, there: impl Fn(Who) -> bool, file: bool) -> String {
@@ -125,6 +130,9 @@ fn not_there(which: u32, there: impl Fn(Who) -> bool, file: bool) -> String {
         1 if file => "DLSS is not in use: its file is missing (`darner get-dlss` fetches it). The game's own upscaler works instead.",
         1 if there(Who::Fsr) => "DLSS is not in use: it does not start on this card. The game's own upscaler works instead. FSR works here.",
         1 => "DLSS is not in use: it does not start on this card. The game's own upscaler works instead.",
+        4 if there(Who::Xess) => "",
+        4 if file => "XeSS is not in use: its file is missing (`darner get-xess` fetches it). The game's own upscaler works instead.",
+        4 => "XeSS is not in use: it does not start on this card. The game's own upscaler works instead.",
         2 if !there(Who::Fsr) => "FSR is not in use: its library was not loaded. The game's own upscaler works instead.",
         _ => "",
     };
@@ -185,7 +193,7 @@ pub(super) fn is_own() -> bool {
 /// Which one in the place of the engine's own it has, and the size it draws in for a picture so large (none: its own, or nobody has asked yet).
 pub(super) fn draws_for([width, height]: [u32; 2]) -> Option<(&'static str, [u32; 2])> {
     let Choice { who, part } = (*held(&TAKEN)).filter(|taken| taken.who != Who::Own)?;
-    Some((who.name(), [width, height].map(|n| drawn(n as i32, f32::from_bits(part)) as u32)))
+    Some((who.name(), [width, height].map(|n| drawn_for(who, n as i32, f32::from_bits(part)) as u32)))
 }
 
 /// How long a wish stands before a reset is asked for: the card holds all the old targets until it is through with them, and somebody who goes
@@ -250,11 +258,26 @@ extern "system" fn pick() -> u32 {
     told(picked, able, who() != Who::Own)
 }
 
-/// The engine draws in multiples of 8 this way.
-const GRID: i32 = 8;
+/// The engine sorts its picture into tiles of 16 pixels and keeps some of them in textures of half and a quarter of the size. With half a tile at the
+/// edge (1112 lines, Ultra Quality for a screen of 1440) the two did not agree any more: small blocks on skin beside cloth, lines in reflections. So a
+/// part of the output is always whole tiles. (Found by Vodka for reflections.)
+const GRID: i32 = 16;
 
+/// All of the output is all of it, 1080 lines as well.
 fn drawn(output: i32, part: f32) -> i32 {
+    if part >= 1.0 {
+        return output;
+    }
     let steps = (f64::from(output) * f64::from(part) / f64::from(GRID) + 0.5).floor() as i32;
+    steps.min(output / GRID).max(1) * GRID
+}
+
+/// The same for `who`: XeSS takes nothing under a third of the output, so for it a size is never rounded down.
+pub(super) fn drawn_for(who: Who, output: i32, part: f32) -> i32 {
+    if who != Who::Xess || part >= 1.0 {
+        return drawn(output, part);
+    }
+    let steps = (f64::from(output) * f64::from(part) / f64::from(GRID) - 0.01).ceil() as i32;
     steps.min(output / GRID).max(1) * GRID
 }
 
@@ -267,7 +290,7 @@ extern "system" fn size(fsr: usize, width: *mut i32, height: *mut i32, of_width:
         return said;
     }
     let part = f32::from_bits(part);
-    let (w, h) = (drawn(of_width, part), drawn(of_height, part));
+    let (w, h) = (drawn_for(who, of_width, part), drawn_for(who, of_height, part));
     // SAFETY: the two answers the engine's function has just written.
     unsafe {
         width.write(w);
@@ -330,10 +353,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes_are_in_steps_of_eight_and_never_more_than_the_output() {
+    fn sizes_are_whole_tiles_and_never_more_than_the_output() {
         assert_eq!((drawn(2560, 1.0), drawn(1440, 1.0)), (2560, 1440));
-        assert_eq!((drawn(2560, 2.0 / 3.0), drawn(1440, 2.0 / 3.0)), (1704, 960));
-        assert_eq!((drawn(1080, 1.0), drawn(4, 0.5)), (1080, 8));
+        assert_eq!((drawn(2560, 2.0 / 3.0), drawn(1440, 2.0 / 3.0)), (1712, 960));
+        assert_eq!((drawn(1920, 2.0 / 3.0), drawn(1080, 2.0 / 3.0)), (1280, 720));
+        assert_eq!([2560, 3440, 1440].map(|n| drawn(n, 0.77)), [1968, 2656, 1104]);
+        assert_eq!((drawn(1080, 1.0), drawn(4, 0.5)), (1080, 16));
+        for output in [720, 1080, 1440, 1600, 2160, 1280, 1920, 2560, 3440, 3840, 5120] {
+            for part in [0.77, 2.0 / 3.0, 0.58, 0.5, 1.0 / 3.0, 0.99] {
+                for who in [Who::Dlss, Who::Fsr, Who::Xess] {
+                    let n = drawn_for(who, output, part);
+                    assert!(n % 16 == 0 && n <= output, "{output} {part}: {n}");
+                }
+            }
+            assert_eq!([Who::Dlss, Who::Xess].map(|who| drawn_for(who, output, 1.0)), [output; 2]);
+        }
+        // A third of 1080 is 360, and XeSS takes no less.
+        assert_eq!([Who::Fsr, Who::Xess].map(|who| drawn_for(who, 1080, 1.0 / 3.0)), [368, 368]);
+        assert_eq!([Who::Fsr, Who::Xess].map(|who| drawn_for(who, 1600, 1.0 / 3.0)), [528, 544]);
+        assert_eq!([1.0, 0.5].map(|part| drawn_for(Who::Xess, 2560, part)), [2560, 1280]);
     }
 
     #[test]
@@ -348,14 +386,15 @@ mod tests {
     #[test]
     fn the_menu_says_when_the_one_chosen_is_not_to_be_had() {
         let says = |which, has: &[Who], file| not_there(which, |who| has.contains(&who), file);
-        let both = [Who::Dlss, Who::Fsr];
-        for which in [NOTHING, 0, 1, 2, 3] {
+        let both = [Who::Dlss, Who::Fsr, Who::Xess];
+        for which in [NOTHING, 0, 1, 2, 3, 4] {
             assert_eq!(says(which, &both, false), "", "{which}");
         }
         assert!(says(1, &[Who::Fsr], false).contains("FSR works here"));
         assert!(!says(1, &[], false).contains("FSR"));
         assert!(says(1, &[Who::Fsr], true).contains("get-dlss"));
         assert!(says(2, &[Who::Dlss], false).starts_with("FSR is not in use"));
+        assert!(says(4, &[Who::Dlss], true).contains("get-xess") && says(4, &[Who::Dlss], false).contains("this card"));
         // Nothing chosen, or off, asks for none of them.
         assert_eq!((says(NOTHING, &[], false), says(0, &[], false)), (String::new(), String::new()));
     }
@@ -373,6 +412,8 @@ mod tests {
         assert_eq!(all.map(|n| meant(n, |_| true)), [Who::Dlss, Who::Own, Who::Dlss, Who::Fsr, Who::Own]);
         assert_eq!(all.map(|n| meant(n, |w| w == Who::Fsr)), [Who::Fsr, Who::Own, Who::Own, Who::Fsr, Who::Own]);
         assert_eq!(all.map(|n| meant(n, |_| false)), [Who::Own; 5]);
+        // XeSS is there only for who chooses it.
+        assert_eq!([NOTHING, 4].map(|n| meant(n, |w| w == Who::Xess)), [Who::Own, Who::Xess]);
     }
 
     #[test]

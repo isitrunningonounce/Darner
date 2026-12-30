@@ -211,6 +211,17 @@ fn said(mib: Option<&str>) -> u64 {
     }
 }
 
+/// Whether heaps of textures stay once they are there: under Wine, where a card was lost seconds after some had been emptied, unless
+/// `DARNER_PC_RENDER_KEEP_HEAPS` says otherwise (`0`: they go as in Windows). What stays is lost to the rest of a full card: 1 GiB of 2.2 in the log of a
+/// PC with 8 GB, for twenty minutes.
+fn keeps(said: Option<&str>, wine: bool) -> bool {
+    match said.map(str::trim) {
+        Some("0") => false,
+        Some("1") => true,
+        _ => wine,
+    }
+}
+
 /// How far the textures are with new heaps for those Windows moved out ([`Card::fetch_back`]).
 #[derive(Clone, Copy, Default)]
 enum Back {
@@ -551,6 +562,8 @@ struct PoolState {
     bytes: u64,
     reserved: u64,
     limit: u64,
+    /// There has been more than the limit since then.
+    over: Option<Instant>,
 }
 
 /// Persistent system-memory buffers the card can read directly, where texture snapshots live.
@@ -638,6 +651,13 @@ impl HostSnapshot {
     pub(super) fn new(layout: &Layout, first: u32, pieces: Vec<HostPiece>) -> Option<HostSnapshot> {
         let bytes = Self::check(layout, first, &pieces)?;
         Some(HostSnapshot { pieces, bytes })
+    }
+
+    /// The chunk its rows lie in, how many bytes they take there, and whether anybody but the snapshot has them: the card reads them just now. (All of
+    /// a snapshot's rows lie in one block.)
+    pub(super) fn place(&self) -> Option<(u64, u64, bool)> {
+        let block = &self.pieces.first()?.block;
+        Some((block.chunk_id, block.bytes, Arc::strong_count(block) > self.pieces.len()))
     }
 
     pub(super) fn fits(&self, layout: &Layout, first: u32) -> bool {
@@ -843,7 +863,7 @@ impl Card {
                 graves: Mutex::default(),
                 moves: Mutex::default(),
                 short: AtomicBool::new(false),
-                keep_heaps: AtomicBool::new(crate::panels::on_wine()),
+                keep_heaps: AtomicBool::new(keeps(std::env::var("DARNER_PC_RENDER_KEEP_HEAPS").ok().as_deref(), crate::panels::on_wine())),
                 back: Mutex::default(),
                 left: AtomicI64::new(i64::MAX),
                 given: AtomicU64::new(0),
@@ -978,6 +998,7 @@ impl Card {
             }
         };
         let took = born.elapsed().as_micros() as u64;
+        super::stood::asked(super::stood::What::Made, size);
         self.counts.heaps.fetch_add(1, Relaxed);
         self.counts.heaps_took.fetch_add(took, Relaxed);
         self.counts.heaps_most.fetch_max(took, Relaxed);
@@ -992,6 +1013,9 @@ impl Card {
         // SAFETY: a live heap and our fence.
         unsafe { self.device.EnqueueMakeResident(D3D12_RESIDENCY_FLAG_NONE, &its, &self.resident, *asked + 1) }.ok()?;
         *asked += 1;
+        super::stood::sent(super::stood::HEAPS, &self.resident, *asked);
+        // SAFETY: a plain query of a live heap.
+        super::stood::asked(super::stood::What::Comes, unsafe { heap.GetDesc() }.SizeInBytes);
         Some(*asked)
     }
 
@@ -1295,8 +1319,8 @@ impl Card {
     }
 
     /// Makes a snapshot of a texture that has left the card, to be filled by the copy queue. `make_room` drops old snapshots
-    /// when the snapshot budget is full.
-    pub(super) fn capture_snapshot(&self, tex: &Arc<Tex>, layout: &Arc<Layout>, make_room: &mut dyn FnMut() -> bool) -> Result<HostSnapshot, String> {
+    /// when the snapshot budget is full: it is told how many bytes a new chunk takes.
+    pub(super) fn capture_snapshot(&self, tex: &Arc<Tex>, layout: &Arc<Layout>, make_room: &mut dyn FnMut(u64) -> bool) -> Result<HostSnapshot, String> {
         if tex.there().is_none() {
             return Err("not on the card".into());
         }
@@ -1324,7 +1348,7 @@ impl Card {
         }
         let mut made = self.snapshot_alloc(bytes);
         while let Err(why) = &made {
-            if why != SNAPSHOT_FULL || bytes > self.snapshot_limit() || !make_room() {
+            if why != SNAPSHOT_FULL || bytes > self.snapshot_limit() || !make_room(Self::snapshot_chunk_for(bytes).0) {
                 break;
             }
             made = self.snapshot_alloc(bytes);
@@ -1348,17 +1372,35 @@ impl Card {
     }
 
     pub(super) fn snapshot_set_limit(&self, bytes: u64) {
-        lock(&self.snapshots.state).limit = bytes;
+        let mut state = lock(&self.snapshots.state);
+        state.limit = bytes;
+        state.over = if state.bytes > bytes { state.over.or_else(|| Some(Instant::now())) } else { None };
+    }
+
+    /// Since when there has been more than the limit, asked for once.
+    pub(super) fn snapshot_over(&self) -> Option<Instant> {
+        lock(&self.snapshots.state).over.take()
     }
 
     pub(super) fn snapshot_limit(&self) -> u64 {
         lock(&self.snapshots.state).limit
     }
 
-    /// A range of a persistent snapshot chunk, made on demand.
-    fn snapshot_alloc(&self, bytes: u64) -> Result<Arc<SnapshotBlock>, String> {
-        let bytes = bytes.max(1);
+    /// How large the chunk is that is made for so many bytes when no other has room for them, and whether it is theirs alone.
+    fn snapshot_chunk_for(bytes: u64) -> (u64, bool) {
         let large = bytes > SNAPSHOT_CHUNK / 2;
+        (if large { bytes.next_multiple_of(PLACEMENT).max(PLACEMENT) } else { SNAPSHOT_CHUNK }, large)
+    }
+
+    /// Whether many snapshots share a chunk of so many bytes.
+    pub(super) fn snapshot_is_ordinary(&self, chunk: u64) -> bool {
+        chunk == SNAPSHOT_CHUNK
+    }
+
+    /// A range of a persistent snapshot chunk, made on demand.
+    pub(super) fn snapshot_alloc(&self, bytes: u64) -> Result<Arc<SnapshotBlock>, String> {
+        let bytes = bytes.max(1);
+        let (chunk_bytes, large) = Self::snapshot_chunk_for(bytes);
         let mut state = lock(&self.snapshots.state);
         let mut found = None;
         for (&id, c) in state.chunks.iter_mut() {
@@ -1373,7 +1415,6 @@ impl Card {
         if let Some((chunk_id, offset, chunk)) = found {
             return Ok(Arc::new(SnapshotBlock { pool: self.snapshots.clone(), chunk_id, chunk, offset, bytes }));
         }
-        let chunk_bytes = if large { bytes.next_multiple_of(PLACEMENT).max(PLACEMENT) } else { SNAPSHOT_CHUNK };
         if state.bytes.saturating_add(state.reserved).saturating_add(chunk_bytes) > state.limit {
             return Err(SNAPSHOT_FULL.into());
         }
@@ -1418,6 +1459,11 @@ impl Card {
             gone
         };
         drop(gone);
+    }
+
+    /// Every snapshot chunk there is: its number, its bytes, and those dealt out of it.
+    pub(super) fn snapshot_chunks(&self) -> Vec<(u64, u64, u64)> {
+        lock(&self.snapshots.state).chunks.iter().map(|(&id, c)| (id, c.chunk.bytes, c.used)).collect()
     }
 
     /// Bytes of snapshot chunks and bytes dealt out of them.
@@ -1577,6 +1623,11 @@ impl Card {
         jobs.drain(..n).collect()
     }
 
+    /// What the copies' queue says when it is done with something.
+    pub(super) fn fence(&self) -> &ID3D12Fence {
+        &self.fence
+    }
+
     /// Sends a closed list, and says which value the fence has when it is done. `ready`: what it names has its memory when [`Card::resident`] has come so
     /// far, and the queue waits for that.
     fn execute(&self, list: &ID3D12GraphicsCommandList7, ready: u64) -> Result<u64, SubmitError> {
@@ -1585,6 +1636,7 @@ impl Card {
         if ready > self.came() {
             // SAFETY: our queue and fence, whose value Windows signals.
             unsafe { self.queue.Wait(&self.resident, ready) }.map_err(|e| SubmitError::Before(err("the wait for a heap's memory")(e)))?;
+            super::stood::WAITS.on(super::stood::RESIDENT, &self.resident, ready);
         }
         // SAFETY: a closed list of our own; whoever sends it keeps what it names until the fence has come so far.
         unsafe {
@@ -1592,6 +1644,7 @@ impl Card {
             self.queue.Signal(&self.fence, *sent + 1).map_err(|e| SubmitError::Submitted(err("the files' signal")(e)))?;
         }
         *sent += 1;
+        super::stood::sent(super::stood::FILES, &self.fence, *sent);
         self.counts.lists.fetch_add(1, Relaxed);
         Ok(*sent)
     }
@@ -2143,6 +2196,7 @@ impl Worker {
             }
         };
         // (Outside the locks: it takes a while.)
+        gone.iter().for_each(|h| super::stood::asked(super::stood::What::Back, h.bytes));
         drop((gone, chunks));
     }
 
@@ -2211,7 +2265,7 @@ mod tests {
         card.send(Job { handle: 1, into: t.clone(), uploads: vec![upload], kept: None, since: Instant::now() });
         assert_eq!(settle(&card, &mut worker), [1]);
         // Capture its detiled rows from VRAM by the copy queue while the queue is blocked.
-        let snap = card.capture_snapshot(&t, &l, &mut || false).expect("a snapshot");
+        let snap = card.capture_snapshot(&t, &l, &mut |_| false).expect("a snapshot");
         let snap_bytes = snap.bytes;
         let t_bytes = t.bytes();
         let name = Name { path: 1, index: 2, first: 0 };
@@ -2584,6 +2638,12 @@ mod tests {
             assert_eq!(card.read(t, &l, 0).expect("read"), painted[&(0, 0)]);
         }
         assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0), "{:?}", lock(&card.failures));
+    }
+
+    #[test]
+    fn heaps_stay_under_wine_unless_somebody_says_otherwise() {
+        assert_eq!([None, Some("0"), Some("1"), Some("x")].map(|s| keeps(s, true)), [true, false, true, true]);
+        assert_eq!([None, Some("0"), Some(" 1 "), Some("")].map(|s| keeps(s, false)), [false, false, true, false]);
     }
 
     #[test]

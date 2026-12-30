@@ -110,7 +110,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Particle quality | `particle_quality` | works |
 | Subsurface scattering | `subsurface_scatter_quality` | works |
 | Tessellation | `tessellation` | works |
-| Asynchronous compute | `async_compute_enabled` | does nothing with more than the engine's own recording threads, as it is by default: its switch is held off then (`engine/threads.rs`) |
+| Asynchronous compute | `async_compute_enabled` | does nothing with more than the engine's own recording threads, as it is by default: its switch is held off then (`engine/threads.rs`), unless `DARNER_PARALLEL_COMPUTE=1` on an NVIDIA card with ray tracing on. With the engine's own five, `off` holds the same switch off from the next start (the engine's setting of that name stops nothing) |
 | Light through thin surfaces | `alpha_transmission` | works |
 | Ray-tracing structure quality | `bvh_quality` | works |
 | Damage models | `damage_models_enabled` | works |
@@ -165,6 +165,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Depth of field | menu `depth_of_field` | works |
 | Heat haze | menu `heat_haze` | works |
 | Fog and smoke filter | menu `fog_filter` | works (`rows::set`, at once): `DARNER_FOG_FILTER`, `render/smooth/fog.rs`, on by default |
+| Hair | menu `hair` | works (`rows::set`, at once): `DARNER_PC_RENDER_HAIR`, `render/hair.rs`, `fine` by default; only with DLSS |
 | Weather | menu `weather` | works |
 
 ### Motion blur
@@ -183,6 +184,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | --- | --- | --- |
 | Light estimate | menu `light_estimate` | works |
 | Steady indirect light | menu `steady_light` | works on NVIDIA's cards under Windows, from the next start; off by default (it costs several ms). Off, and elsewhere, the pack's own temporal resolve runs (`PC_RENDER.md`, "Programs newer than the player's pack") |
+| Brown beer bottles | menu `glass_color` | works (`rows::set`, at once): `DARNER_GLASS_COLOR`, `render/glass.rs`; off by default until players have compared both |
 | Gray shadow lift | menu `shadow_lift` | works |
 | Exposure | `exposure` | works |
 | Color temperature | `color_temperature` | works; not in Classic |
@@ -326,7 +328,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Stay under the screen's rate | `stay_under_screen` | works; not in Classic |
 | Frame generation pacing | menu `fg_backend` | works from the next start on (`begin::rows`): `DARNER_FG_BACKEND`, `render/streamline.rs`; with `fsr` always our own. Where Windows' GPU scheduling is off, which Streamline needs, this row says so, and the one above if there is no frame generation then |
 | FSR 4 INT8 MODEL | menu `fsr4_int8` | works |
-| Frame gen paused in cutscenes | menu `cutscene_gate` | works |
+| Frame gen paused in cutscenes | menu `cutscene_gate` | works; with the cinematic camera as well (`engine/cutscene_bars.rs`) |
 | FRAME GEN PAUSED IN MOVIES | menu `movie_gate` | nothing to do: always so |
 
 ### Compatibility mods
@@ -356,7 +358,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| WHAT LIMITS FPS (F2) | menu `what_limits_fps` | works (`rows::set`, at once): `DARNER_WHAT_LIMITS_FPS`, F2, `panels/limits.rs` |
+| WHAT LIMITS FPS (F2) | menu `what_limits_fps` | works (`rows::set`, at once): `DARNER_WHAT_LIMITS_FPS`, F2, `panels/limits.rs`; the box is at the top in the middle, or in a corner where the figures would lie under it |
 | FPS AT THE TOP (F4) | menu `fps_line` | works |
 | FPS AND STATS POSITION | menu `panel_corner` | works for the F9 panel (`panel_side`, two corners); nat-f3 for F3 |
 | Start-up advice | menu `advisor` | works (`rows::set`, next start): `DARNER_ADVISOR=0` for none. Memory below its rated speed, and the driver's small room for shaders |
@@ -422,6 +424,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | MUTE IN THE BACKGROUND | menu `quiet_behind` | works (at once): `darner-sound/src/quiet.rs`, by Windows' volume mixer; the outputs that are quiet stand in `quiet-outputs.txt` in Darner's folder until they are heard again, also over a crash |
+| FRAME LIMIT IN THE BACKGROUND | menu `fps_behind` | works (at once): `render/behind.rs`, one more limit in `render/frames.rs`; not while the benchmark runs |
 | WORLD SPEAKER VOLUME | menu `dsp_gain` | works |
 
 ## Stats panel (F3)
@@ -446,6 +449,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | Panels size | menu `panel_scale` | works for the F9 panel; nat-f3 for F3 |
 | Panel background | menu `panel_opacity` | nat-f3 draws it; the row is nat-menu's |
 | Panel colour | menu `panel_color` | nat-f3 draws it; the row is nat-menu's |
+| Panel font | menu `panel_font` | Bahnschrift or Consolas, for the F3 panel and the small one, at once |
 
 ### Small panel
 
@@ -461,7 +465,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | --- | --- | --- |
 | Input mode | menu `controls` | nat-menu (the native program reads `DARNER_MNK` at its start; the row has to hand it over) |
 | Mouse and keyboard | controls.ini `enabled` | nat-keys |
-| Keyboard and mouse controls | menu `pc_controls` | works, from the next start: TrueKeys (`native/truekeys`), Darner's own, or neither (Another program: `DARNER_PC_CONTROLS=external`). With TrueKeys the rows of Darner's own controls (key bindings, map, wheel, trigger strength of keys, prompts) are left out of the page, and a search finds them dim; sensitivity, up and down swapped, and the camera in vehicles change `truekeys.ini`. A mod in the `mods` folder that brings its own keyboard and mouse has them whatever the row says |
+| Keyboard and mouse controls | menu `pc_controls` | works, from the next start: TrueKeys (`native/truekeys`), Darner's own, or neither (Another program: `DARNER_PC_CONTROLS=external`). With TrueKeys the rows of Darner's own controls (the keys only they have, map, wheel, trigger strength of keys, prompts) are left out of the page, and a search finds them dim; sensitivity, up and down swapped, and the camera in vehicles change `truekeys.ini`. The key list has TrueKeys' own keys then (`darner-input/src/truekeys/rows.rs`): a new key and the row's old one trade places in the whole file, which says so at its top, and what a later version adds to an older file is put in under the changed names. A mod in the `mods` folder that brings its own keyboard and mouse has them whatever the row says |
 | Keyboard in the game | menu `game_keyboard` | nat-keys (to be asked) |
 | Mouse capture | menu `mouse_capture` | nat-keys (to be asked) |
 | English keyboard | menu `english_keyboard` | nat-keys (to be asked) |
@@ -491,7 +495,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | VIEW CHANGE NOTICE | menu `view_notice` | works |
 | SHADER MESSAGE WHILE PLAYING | menu `building_notice` | works (at once; the one before the start stays) |
 | F7 CHANGES THE VIEW | menu `view_key` | works (at once; the controller's buttons and the row above go on) |
-| F1 TO F4 FOR DARNER | menu `mod_keys` | works (at once; F10 opens the menu either way, and in it every key is the menu's) |
+| F1 TO F4 FOR DARNER | menu `mod_keys` | works (at once; while these four keys are left to mods F10 opens the menu too; in the menu every key is the menu's) |
 | F10 OPENS THIS MENU | menu `f10_key` | works (at once; with F1 left to mods F10 opens it whatever this says) |
 | First-person FOV on foot | `first_person_fov` | works |
 | First-person FOV in vehicles | `first_person_vehicle_fov` | to be tested |
@@ -596,8 +600,8 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
-| Darner folder | `DARNER_HOME` | nat-menu (the native program reads `DARNER_DATA_DIR` at its start; the row has to hand it over) |
-| Shader cache folder | `DARNER_CACHE_DIR` | nat-menu (the native program reads `DARNER_CACHE_DIR` at its start; the row has to hand it over) |
+| Darner folder | `DARNER_HOME` | the list's last line takes a typed folder (`tools.rs`, `typed_folder`); nat-menu (the native program reads `DARNER_DATA_DIR` at its start; the row has to hand it over) |
+| Shader cache folder | `DARNER_CACHE_DIR` | the list's last line takes a typed folder (`tools.rs`, `typed_folder`); nat-menu (the native program reads `DARNER_CACHE_DIR` at its start; the row has to hand it over) |
 
 ### Shaders
 
@@ -690,6 +694,7 @@ Needs `darner-coop`, `darner-mp` in the native program. Settings: `online\menyoo
 | Shaders: clear and restart | `look.clear_shaders` | works: compiled pipelines only |
 | Zip logs for a bug report | `darner zip-logs` | works; on the bar, in the simple view's footer ("Zip logs"), and a row under Folders in both views |
 | Photos from the phone | F1 only | added here (issue 1274): the JPEGs out of the game's own files into `phone` beside the screenshots (`src/player/photos.rs`); not used in the game yet |
+| Screenshot names | menu `screenshot_name` | added here: a typed pattern with `[date]`, `[time]` and `[number]` (`src/screenshot.rs`); no picture is written over; not used in the game yet |
 | Bug bundle for a picture defect | Ctrl+F12 | added here; a row under Folders in both views, which was used in the game, the keys not yet (`src/bug_bundle.rs`) |
 | Close |  | nat-menu |
 | Save changes |  | nat-menu |

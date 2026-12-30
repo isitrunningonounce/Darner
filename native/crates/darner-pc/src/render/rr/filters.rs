@@ -5,11 +5,13 @@
 //!   ([`KeptValue`]), so that what it wants is known, and the value its frames read is ours to set.
 //! * What it keeps of **earlier frames**, and rays of **screen space**: one instruction each, which lies in eight bytes that are written at once.
 //! * **A ray for each pixel**: numbers of its presets, which it reads when it likes. They stay until the game ends.
+//! * **All rays of glass**: the engine traces as few as one of four where glass is seen straight on, others in each frame, and its own filters fill in
+//!   the rest. Without those a pane that moves in the picture falls into points. The numbers it goes by are read from memory of ours ([`Read`]).
 //!
 //! The change is made where the engine ended a frame ([`frame`]). (Classic never puts any of it back.)
 use std::sync::OnceLock;
 
-use darner_game::{CodePatch, KeptValue, KnownBuild};
+use darner_game::{CodePatch, KeptValue, KnownBuild, Place, ReadValue};
 
 use super::*;
 
@@ -32,8 +34,18 @@ struct Value {
     aimed: Vec<(usize, Vec<u8>, &'static [u8])>,
 }
 
+/// A number the engine writes, and ours that its frames read.
+struct Read {
+    engine: usize,
+    ours: usize,
+    raw: f32,
+    aimed: Vec<(usize, Vec<u8>, &'static [u8])>,
+}
+
 struct Placed {
     values: Vec<Value>,
+    /// What glass's rays are left out by; none if that could not be prepared.
+    glass: Vec<Read>,
     /// Instructions as the engine has them and as they are for the raw rays: where, and both.
     swaps: Vec<(usize, &'static [u8], &'static [u8])>,
     /// Everything there is to it could be done.
@@ -43,18 +55,20 @@ struct Placed {
 static PLACED: OnceLock<Placed> = OnceLock::new();
 
 /// What the engine keeps of its own though the reflections are raw, to find which of them a fault in the picture comes from
-/// (`DARNER_PC_RENDER_RAW_KEEPS=screen,earlier,bright`): rays of screen space, earlier frames, and samples as they are, without [`energy`]'s work.
+/// (`DARNER_PC_RENDER_RAW_KEEPS=screen,earlier,bright,glass`): rays of screen space, earlier frames, samples as they are, without [`energy`]'s work, and
+/// how many rays glass gets.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Keeps {
     screen: bool,
     earlier: bool,
     pub(super) bright: bool,
+    glass: bool,
 }
 
 impl Keeps {
     fn read(said: &str) -> Keeps {
         let has = |name: &str| said.split(',').any(|word| word.trim().eq_ignore_ascii_case(name));
-        Keeps { screen: has("screen"), earlier: has("earlier"), bright: has("bright") }
+        Keeps { screen: has("screen"), earlier: has("earlier"), bright: has("bright"), glass: has("glass") }
     }
 
     /// Whether an instruction of the engine's stays as it is.
@@ -97,22 +111,87 @@ unsafe fn keep(base: usize, v: &KeptValue) -> Result<Value, String> {
     let ours = darner_loader::near_data(at, 8).map_err(|e| e.to_string())?;
     // SAFETY: the value lies in the program's own data, and there is room for it at `ours`.
     unsafe { std::ptr::copy_nonoverlapping(at as *const u8, ours as *mut u8, v.bytes) };
-    let mut value = Value { value: at, ours, bytes: v.bytes, aimed: Vec::new() };
-    for p in v.places {
+    // SAFETY: by contract.
+    Ok(Value { value: at, ours, bytes: v.bytes, aimed: unsafe { aim(base, v.places, ours) }? })
+}
+
+/// Has the engine's frames read a number of ours.
+///
+/// # Safety
+/// As [`keep`].
+unsafe fn read(base: usize, v: &ReadValue) -> Result<Read, String> {
+    let engine = base + v.rva;
+    let ours = darner_loader::near_data(engine, 8).map_err(|e| e.to_string())?;
+    // SAFETY: by contract.
+    let read = Read { engine, ours, raw: v.raw, aimed: unsafe { aim(base, v.places, ours) }? };
+    read.set(true);
+    Ok(read)
+}
+
+/// Aims all of `places` at `ours`, or none.
+///
+/// # Safety
+/// As [`keep`].
+unsafe fn aim(base: usize, places: &[Place], ours: usize) -> Result<Vec<(usize, Vec<u8>, &'static [u8])>, String> {
+    let mut all = Vec::new();
+    for p in places {
         let at = base + p.rva;
         let placed = aimed(p.expect, p.address, at, ours).ok_or_else(|| "out of reach".to_owned()).and_then(|new| {
             // SAFETY: by contract; the bytes are compared.
             unsafe { darner_loader::patch(at, p.expect, &new) }.map_err(|e| e.to_string())?;
-            value.aimed.push((at, new, p.expect));
+            all.push((at, new, p.expect));
             Ok(())
         });
         if let Err(e) = placed {
             // SAFETY: by contract.
-            unsafe { value.as_it_was() };
+            unsafe { as_they_were(all) };
             return Err(format!("+{:#x}: {e}", p.rva));
         }
     }
-    Ok(value)
+    Ok(all)
+}
+
+/// The instructions name the engine's own memory again.
+///
+/// # Safety
+/// As [`keep`].
+unsafe fn as_they_were(aimed: Vec<(usize, Vec<u8>, &'static [u8])>) {
+    for (at, new, old) in aimed {
+        // SAFETY: by contract; the bytes are compared.
+        let _ = unsafe { darner_loader::patch(at, &new, old) };
+    }
+}
+
+impl Read {
+    /// The engine's frames read what leaves no ray out, or what the engine wrote last.
+    fn set(&self, off: bool) {
+        // SAFETY: both stay for as long as the program does; each is one number on its own size, written and read whole.
+        unsafe {
+            let engine = (*(self.engine as *const AtomicU32)).load(Relaxed);
+            (*(self.ours as *const AtomicU32)).store(if off { self.raw.to_bits() } else { engine }, Relaxed);
+        }
+    }
+}
+
+/// All of glass's numbers, or none.
+///
+/// # Safety
+/// As [`keep`].
+unsafe fn glass_rays(base: usize, build: &KnownBuild) -> Vec<Read> {
+    let mut all = Vec::new();
+    for v in build.glass_rays {
+        // SAFETY: the caller's.
+        match unsafe { read(base, v) } {
+            Ok(one) => all.push(one),
+            Err(e) => {
+                tracing::warn!("Ray Reconstruction: the engine leaves rays of glass out ({}): {e}", v.name);
+                // SAFETY: the caller's.
+                all.drain(..).for_each(|r: Read| unsafe { as_they_were(r.aimed) });
+                break;
+            }
+        }
+    }
+    all
 }
 
 /// An instruction at `at` that names its memory by the way from its own end, four bytes from `address` on, for memory at `to`.
@@ -129,10 +208,8 @@ impl Value {
     /// # Safety
     /// As [`keep`].
     unsafe fn as_it_was(self) {
-        for (at, new, old) in self.aimed {
-            // SAFETY: by contract; the bytes are compared.
-            let _ = unsafe { darner_loader::patch(at, &new, old) };
-        }
+        // SAFETY: by contract.
+        unsafe { as_they_were(self.aimed) };
     }
 
     /// The engine's frames find nothing there, or what the engine wrote last.
@@ -161,12 +238,15 @@ pub(in crate::render) unsafe fn off(base: usize) {
         if placed.all {
             tracing::info!("Ray Reconstruction: the engine's reflections: no filters, a ray for each pixel as far as its budget goes, none of screen space, nothing of earlier frames");
         }
+        if !placed.glass.is_empty() {
+            tracing::info!("Ray Reconstruction: no ray of glass is left out");
+        }
         _ = PLACED.set(placed);
     }
 }
 
 unsafe fn place(base: usize, build: &KnownBuild, keeps: Keeps) -> Option<Placed> {
-    let mut placed = Placed { values: Vec::new(), swaps: Vec::new(), all: true };
+    let mut placed = Placed { values: Vec::new(), glass: Vec::new(), swaps: Vec::new(), all: true };
     for v in build.denoiser_filters {
         // SAFETY: the caller's.
         match unsafe { keep(base, v) } {
@@ -191,6 +271,10 @@ unsafe fn place(base: usize, build: &KnownBuild, keeps: Keeps) -> Option<Placed>
     let swaps: Vec<_> = build.raw_reflections.iter().filter(|p| !keeps.has(p) && one(p)).map(|p| (base + p.rva, p.expect, p.write)).collect();
     build.full_reflections.iter().for_each(|p| _ = one(p));
     placed.swaps = swaps;
+    if !keeps.glass {
+        // SAFETY: the caller's.
+        placed.glass = unsafe { glass_rays(base, build) };
+    }
     Some(placed)
 }
 
@@ -200,6 +284,7 @@ pub(in crate::render) fn frame() {
     let was = now();
     let off = on() && super::super::upscaler::is_dlss() && UNUSED.fetch_add(1, Relaxed) < PATIENCE;
     placed.values.iter().for_each(|v| v.set(off));
+    placed.glass.iter().for_each(|v| v.set(off));
     if off == (was == OFF) {
         return;
     }
@@ -265,7 +350,7 @@ mod tests {
         use windows::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, VirtualAlloc};
         let build = darner_game::identify(crate::title::BUILD).unwrap();
         // SAFETY: a range of our own, which stays.
-        let base = unsafe { VirtualAlloc(None, 0x700_0000, MEM_RESERVE, PAGE_NOACCESS) } as usize;
+        let base = unsafe { VirtualAlloc(None, 0xB00_0000, MEM_RESERVE, PAGE_NOACCESS) } as usize;
         assert_ne!(base, 0);
         let write = |rva: usize, bytes: &[u8]| {
             let at = (base + rva) as *mut u8;
@@ -282,6 +367,9 @@ mod tests {
             write(v.rva, &[1, 0, 0, 0][..v.bytes]);
         }
         places().for_each(|p| write(p.rva, p.expect));
+        let glass = || build.glass_rays.iter().flat_map(|v| v.places);
+        build.glass_rays.iter().for_each(|v| write(v.rva, &0.5f32.to_le_bytes()));
+        glass().for_each(|p| write(p.rva, p.expect));
         build.raw_reflections.iter().chain(build.full_reflections).for_each(|p| write(p.rva, p.expect));
 
         // The last place is not as it should be: those before it are the engine's again.
@@ -303,11 +391,45 @@ mod tests {
             v.set(false);
             assert_eq!(read(at.rva, 1), [1], "{}", at.name);
         }
+        // What an instruction of glass's reads now.
+        let reads = |p: &Place| {
+            let way = i32::from_le_bytes(read(p.rva + p.address, 4).try_into().unwrap());
+            read((p.rva + p.expect.len()).wrapping_add_signed(way as isize), 4)
+        };
+        assert_eq!(placed.glass.len(), build.glass_rays.len());
+        for (v, of) in placed.glass.iter().zip(build.glass_rays) {
+            let all = |want: f32| assert!(of.places.iter().all(|p| reads(p) == want.to_le_bytes()), "{}", of.name);
+            all(of.raw);
+            v.set(false);
+            all(0.5);
+            // (The engine goes on writing its own.)
+            write(of.rva, &0.75f32.to_le_bytes());
+            v.set(false);
+            all(0.75);
+            v.set(true);
+            all(of.raw);
+            assert_eq!(read(of.rva, 4), 0.75f32.to_le_bytes());
+        }
         for (at, engine, raw) in &placed.swaps {
             // SAFETY: as above.
             unsafe { darner_loader::swap(*at, raw, engine) }.unwrap();
         }
         assert!(build.raw_reflections.iter().all(|p| read(p.rva, p.expect.len()) == p.expect));
+
+        // One of glass's places is not as it should be: all of them are the engine's, and the rest goes on.
+        placed_of(build).into_iter().for_each(|v| write(v.0, v.1));
+        let last = glass().last().unwrap();
+        glass().for_each(|p| write(p.rva, p.expect));
+        write(last.rva, &vec![0xCC; last.expect.len()]);
+        // SAFETY: as above.
+        let placed = unsafe { place(base, build, Keeps::default()) }.unwrap();
+        assert!(placed.all && placed.glass.is_empty());
+        write(last.rva, last.expect);
+        assert!(glass().all(|p| read(p.rva, p.expect.len()) == p.expect));
+        placed_of(build).into_iter().for_each(|v| write(v.0, v.1));
+        // SAFETY: as above.
+        assert!(unsafe { place(base, build, Keeps::read("glass")) }.unwrap().glass.is_empty());
+        assert!(glass().all(|p| read(p.rva, p.expect.len()) == p.expect));
 
         // For a test one of them stays the engine's, and the rest is as raw as before.
         for (said, name) in [("screen", "reflections: none of screen space"), ("earlier", "reflections: nothing of earlier frames")] {
@@ -333,7 +455,7 @@ mod tests {
     fn what_the_engine_keeps_for_a_test_is_read() {
         assert_eq!(Keeps::read(""), Keeps::default());
         assert_eq!(Keeps::read("all"), Keeps::default());
-        assert_eq!(Keeps::read(" Screen , bright"), Keeps { screen: true, earlier: false, bright: true });
+        assert_eq!(Keeps::read(" Screen , bright"), Keeps { screen: true, bright: true, ..Keeps::default() });
         assert_eq!(Keeps::read("earlier"), Keeps { earlier: true, ..Keeps::default() });
     }
 

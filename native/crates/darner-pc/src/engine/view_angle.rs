@@ -252,9 +252,30 @@ unsafe extern "C" fn before_publish(regs: *mut Regs) {
     }
 }
 
+/// The program's file is the right one ([`super::install`]), so other code in one of these places is a mod's, mostly one for the field of view, which
+/// gets into the program before this. The game starts all the same then: the angle is the mod's, and F1's rows for it do nothing.
+///
 /// # Safety
 /// See [`super::install`].
-pub(super) unsafe fn install(base: usize) -> Result<(), String> {
+pub(super) unsafe fn install(base: usize) {
+    // SAFETY: the caller's.
+    if let Err(e) = unsafe { hook(base) } {
+        tracing::warn!("{e}: a mod changed it. The field of view is left to that mod, and F1's rows for it do nothing");
+    }
+}
+
+/// The first place that has not the bytes it should.
+///
+/// # Safety
+/// All of them can be read.
+unsafe fn changed(base: usize, checks: &[(usize, &[u8])]) -> Option<usize> {
+    // SAFETY: the caller's.
+    checks.iter().find(|(rva, expected)| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) } != *expected).map(|c| c.0)
+}
+
+/// # Safety
+/// See [`super::install`].
+unsafe fn hook(base: usize) -> Result<(), String> {
     // lea rcx,[rsp+1d0h] immediately before the sole call to the publisher.
     // Check the stack argument, the publisher's copy and the FOV store.
     const CHECKS: &[(usize, &[u8])] = &[
@@ -263,13 +284,9 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
         (0x053a_fac5, &[0xc5, 0xfa, 0x11, 0x41, 0x50]),
         (VIEW_STATE, &[0x48, 0x83, 0xec, 0x28, 0xe8, 0xa7, 0, 0, 0]),
     ];
-    for &(rva, expected) in CHECKS {
-        // SAFETY: the hash pins all four ranges to mapped title code.
-        if unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) }
-            != expected
-        {
-            return Err(format!("the engine: the view's angle: other code at +{rva:#x}"));
-        }
+    // SAFETY: the hash pins all four ranges to mapped title code.
+    if let Some(rva) = unsafe { changed(base, CHECKS) } {
+        return Err(format!("the engine: the view's angle: other code at +{rva:#x}"));
     }
 
     // SAFETY: verified idle image. redirect_call also checks the original
@@ -292,6 +309,17 @@ mod tests {
         cameras: 1,
         class: 0x1f13_c983,
     };
+
+    #[test]
+    fn a_place_a_mod_changed_is_named_and_the_rest_is_not() {
+        let mut code = *b"abcdefgh";
+        let checks: &[(usize, &[u8])] = &[(0, b"ab"), (3, b"def")];
+        // SAFETY: both places are inside the text.
+        assert_eq!(unsafe { changed(code.as_ptr() as usize, checks) }, None);
+        code[4] = 0xe9;
+        // SAFETY: as above.
+        assert_eq!(unsafe { changed(code.as_ptr() as usize, checks) }, Some(3));
+    }
 
     #[test]
     fn only_the_single_gameplay_camera_qualifies() {

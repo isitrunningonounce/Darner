@@ -16,6 +16,9 @@ use darner_core::text::read as text_of;
 
 use crate::keys::{Keys, MOUSE};
 
+mod rows;
+pub use rows::there_is;
+
 const FILE: &str = "truekeys.ini";
 /// The file as it is made for a player who has none.
 const USUAL: &str = include_str!("../../../truekeys/config/truekeys.ini");
@@ -60,7 +63,12 @@ fn first(beside: Option<String>, before: Option<(f32, bool)>) -> String {
 fn begin(game: &Path) -> std::io::Result<()> {
     let Some(file) = file() else { return Ok(()) };
     if file.exists() {
-        let theirs = text_of(&file)?;
+        let own = text_of(&file)?;
+        // (What is missing is looked for by the usual names of the keys.)
+        let (theirs, traded) = rows::usual_names(own);
+        if !traded.is_empty() {
+            tracing::info!(file = %file.display(), "keyboard and mouse: keys changed in F1: {}", rows::said(&traded));
+        }
         let boosts = boosting(&theirs);
         if boosts.is_some() {
             tracing::info!(file = %file.display(), "keyboard and mouse: the key for nitro has the horn's action with it now, without which it did nothing");
@@ -103,13 +111,23 @@ fn begin(game: &Path) -> std::io::Result<()> {
             tracing::info!(file = %file.display(), "keyboard and mouse: R held chokes whoever is held again (F24)");
         }
         let now = chokes.or(now);
+        let ammo = changing_ammo(now.as_ref().unwrap_or(&theirs));
+        if ammo.is_some() {
+            tracing::info!(file = %file.display(), "keyboard and mouse: the left mouse button changes the ammunition in the weapon wheel now");
+        }
+        let now = ammo.or(now);
+        let sticks = sticking(now.as_ref().unwrap_or(&theirs));
+        if sticks.is_some() {
+            tracing::info!(file = %file.display(), "keyboard and mouse: I J K L are the right stick everywhere now");
+        }
+        let now = sticks.or(now);
         let back = pressed(now.as_ref().unwrap_or(&theirs)).map(|(text, keys)| {
             let keys = keys.join(", ");
             tracing::info!(file = %file.display(), "keyboard and mouse: other lines press {keys}, which [native] did not have: put back");
             text
         });
         if let Some(text) = back.or(now) {
-            crate::mnk::save_atomic(&file, &text)?;
+            crate::mnk::save_atomic(&file, &rows::own_names(text, &traded))?;
         }
         return Ok(());
     }
@@ -199,6 +217,14 @@ fn boosting(text: &str) -> Option<String> {
     Some(lines.join(end) + end)
 }
 
+/// The lines that made I J K L the right stick on foot alone, as the usual file had them before its groups `@RS_…`.
+const STICK_ON_FOOT: [&str; 4] = [
+    "J = SCRIPT_RIGHT_AXIS_X*-1 FRONTEND_RIGHT_AXIS_X*-1 GAME_MENU_RIGHT_AXIS_X*-1 GAME_MENU_RIGHT_STICK_LEFT MINIGAME_ROTATE_RIGHT_STICK_X*-1 MINIGAME_TOPDOWN_AIM_LR*-1 MINIGAME_ARCADE_HUNTER_CROSSHAIR_X*-1",
+    "L = SCRIPT_RIGHT_AXIS_X FRONTEND_RIGHT_AXIS_X GAME_MENU_RIGHT_AXIS_X GAME_MENU_RIGHT_STICK_RIGHT MINIGAME_ROTATE_RIGHT_STICK_X MINIGAME_TOPDOWN_AIM_LR MINIGAME_ARCADE_HUNTER_CROSSHAIR_X",
+    "I = SCRIPT_RIGHT_AXIS_Y*-1 FRONTEND_RIGHT_AXIS_Y*-1 GAME_MENU_RIGHT_AXIS_Y*-1 GAME_MENU_RIGHT_STICK_UP MINIGAME_ROTATE_RIGHT_STICK_Y*-1 MINIGAME_TOPDOWN_AIM_UD*-1 MINIGAME_ARCADE_HUNTER_CROSSHAIR_Y*-1",
+    "K = SCRIPT_RIGHT_AXIS_Y FRONTEND_RIGHT_AXIS_Y GAME_MENU_RIGHT_AXIS_Y GAME_MENU_RIGHT_STICK_DOWN MINIGAME_ROTATE_RIGHT_STICK_Y MINIGAME_TOPDOWN_AIM_UD MINIGAME_ARCADE_HUNTER_CROSSHAIR_Y",
+];
+
 /// A file made before the usual one had them, with its keys for the right stick on foot. `None`: one of the four is the player's for something else, or
 /// the file has a key for that stick already.
 fn turning(text: &str) -> Option<String> {
@@ -223,7 +249,7 @@ fn turning(text: &str) -> Option<String> {
     let at = foot? + 1;
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let mut new = vec!["# The right stick in stores and on screens, put in by Darner. (To have none: J = with nothing behind it.)".to_owned()];
-    new.extend(USUAL.lines().filter(|line| line.contains(STICK[0])).map(str::to_owned));
+    new.extend(STICK_ON_FOOT.map(str::to_owned));
     lines.splice(at..at, new);
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
     Some(lines.join(end) + end)
@@ -281,7 +307,7 @@ fn answering(text: &str) -> Option<String> {
 /// of them is as the usual one was then.
 fn playing(text: &str) -> Option<String> {
     const NEW: &str = " MINIGAME_ROTATE_RIGHT_STICK_";
-    let usual: Vec<(&str, &str)> = USUAL.lines().filter_map(|line| Some((line.split_once(NEW)?.0, line))).filter(|(was, _)| was.contains("SCRIPT_RIGHT_AXIS_")).collect();
+    let usual: Vec<(&str, &str)> = STICK_ON_FOOT.into_iter().filter_map(|line| Some((line.split_once(NEW)?.0, line))).filter(|(was, _)| was.contains("SCRIPT_RIGHT_AXIS_")).collect();
     let mut changed = false;
     let lines: Vec<&str> = text
         .lines()
@@ -293,6 +319,34 @@ fn playing(text: &str) -> Option<String> {
         .collect();
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
     changed.then(|| lines.join(end) + end)
+}
+
+/// A file made before the usual one had them, with I J K L as the whole right stick wherever something asks for it, not on foot alone. `None`: they are
+/// not as the usual one had them then, or one of them is the player's for something else as well, or it has groups of these names.
+fn sticking(text: &str) -> Option<String> {
+    const KEYS: [&str; 4] = ["I", "J", "K", "L"];
+    let bare = |line: &str| line.split('#').next().unwrap_or("").trim().to_owned();
+    let its = |line: &str| STICK_ON_FOOT.contains(&bare(line).as_str());
+    let named = |line: &str| {
+        let line = bare(line);
+        let Some((its, what)) = line.split_once('=') else { return false };
+        // (`key:J` as well, and a setting that is a key.)
+        let mut words = its.split(|c: char| !c.is_ascii_alphanumeric()).chain(what.split_whitespace().map(|w| w.rsplit(':').next().unwrap_or(w)));
+        its.trim().starts_with("@RS_") || words.any(|w| KEYS.iter().any(|k| w.eq_ignore_ascii_case(k)))
+    };
+    if text.lines().filter(|line| its(line)).count() != KEYS.len() || text.lines().any(|line| named(line) && !its(line)) {
+        return None;
+    }
+    let of = |line: &str, name: &str| bare(line).strip_prefix('[').is_some_and(|l| l.split([']', ':']).next().unwrap_or("").trim().eq_ignore_ascii_case(name));
+    let mut lines: Vec<String> = text.lines().filter(|line| !its(line)).map(str::to_owned).collect();
+    let groups: Vec<String> = USUAL.lines().filter(|line| line.starts_with("@RS_")).map(str::to_owned).collect();
+    let keys: Vec<String> = USUAL.lines().skip_while(|line| *line != "[common]").filter(|line| line.contains("= @RS_")).take(KEYS.len()).map(str::to_owned).collect();
+    for (name, new) in [("groups", &groups), ("common", &keys), ("menu", &keys)] {
+        let at = lines.iter().position(|line| of(line, name))? + 1;
+        lines.splice(at..at, std::iter::once("# The pad's right stick, put in by Darner.".to_owned()).chain(new.iter().cloned()));
+    }
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    Some(lines.join(end) + end)
 }
 
 /// A file made before the usual one had it, with a key of its own for the menu of a car's trunk: on R the punches' key kicked the car along with it.
@@ -412,6 +466,34 @@ fn choking(text: &str) -> Option<String> {
     done.iter().all(|d| *d).then(|| lines.join(end) + end)
 }
 
+/// What the left mouse button does in the weapon wheel, before and now. (On the pad it is all one button, and the game knows which of them it takes.)
+const IN_THE_WHEEL: [&str; 2] = [
+    "tap:HUD_QUICK_SELECT_QUICK_USE_RDOWN HUD_QUICK_SELECT_ENTER_MODIFY_MODE",
+    "tap:HUD_QUICK_SELECT_QUICK_USE_RDOWN HUD_QUICK_SELECT_ENTER_MODIFY_MODE tap:HUD_QUICK_SELECT_CHANGE_AMMO",
+];
+
+/// A file made before the usual one changed the ammunition with the left mouse button while a weapon is customised in the wheel: the wheel's own line for
+/// it takes the place of the one in `[native]`, and did not have it. `None`: that line is another, or there already.
+fn changing_ammo(text: &str) -> Option<String> {
+    let (mut section, mut done) = (String::new(), false);
+    let mut lines: Vec<String> = Vec::new();
+    for whole in text.lines() {
+        let line = whole.split('#').next().unwrap_or("").trim();
+        if let Some(name) = line.strip_prefix('[') {
+            section = name.split([']', ':']).next().unwrap_or("").trim().to_ascii_lowercase();
+        }
+        let its = named(line, "Mouse1").is_some_and(|what| what.split_whitespace().eq(IN_THE_WHEEL[0].split_whitespace()));
+        if its && section == "wheel" && !done {
+            done = true;
+            lines.push(format!("Mouse1 = {}", IN_THE_WHEEL[1]));
+        } else {
+            lines.push(whole.to_owned());
+        }
+    }
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    done.then(|| lines.join(end) + end)
+}
+
 /// A file in which a line presses one of the keys no keyboard has (F13 to F24), which are there for the game's own actions, while `[native]` does not say
 /// what that key is: with the usual one's lines for it, and which keys these were. `None`: there is none such, or the player has it another way.
 fn pressed(text: &str) -> Option<(String, Vec<&'static str>)> {
@@ -457,8 +539,8 @@ fn native_has(text: &str, key: &str, action: &str) -> bool {
 
 static BEGAN: AtomicBool = AtomicBool::new(false);
 
-/// The keys that confirm in the game's menus, by its file as it was at the start.
-static CONFIRMS: OnceLock<Keys> = OnceLock::new();
+/// The keys that confirm in the game's menus, by its file as it was at the start or after the last change in the menu.
+static CONFIRMS: Mutex<Keys> = Mutex::new(Keys::NONE);
 
 /// Those of a file: the game's own key for it, and what stands for that key in menus.
 fn confirming(text: &str) -> Keys {
@@ -482,7 +564,7 @@ fn confirming(text: &str) -> Keys {
 
 /// Whether one of these keys confirms in the game's menus: TrueKeys presses it there itself, and no pad shows it.
 pub(crate) fn confirms(held: Keys) -> bool {
-    let of = CONFIRMS.get().map_or(Keys::default(), |keys| keys.and(held));
+    let of = CONFIRMS.lock().unwrap_or_else(PoisonError::into_inner).and(held);
     takes_pads() && (!of.without(MOUSE).is_empty() || !of.is_empty() && pad::click_confirms())
 }
 
@@ -526,7 +608,7 @@ pub(crate) unsafe fn install(base: usize, game: &Path) {
         tracing::warn!("keyboard and mouse: truekeys.ini could not be made ({e}); TrueKeys plays with its usual keys");
     }
     let theirs = file().and_then(|file| text_of(&file).ok());
-    let _ = CONFIRMS.set(confirming(theirs.as_deref().unwrap_or(USUAL)));
+    *CONFIRMS.lock().unwrap_or_else(PoisonError::into_inner) = confirming(theirs.as_deref().unwrap_or(USUAL));
     let Some(folder) = folder() else { return };
     crate::mouselook::watched_elsewhere(base);
     truekeys_controls::darner_camera::tell_of_camera(&CAMERA);
@@ -580,24 +662,60 @@ fn value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 
 static READ: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
 
-/// What `ask` finds in the player's file, or else in the usual one.
-fn read<T>(ask: impl FnOnce(&str) -> T) -> T {
+/// A line of the file's section about the mouse, as the menu shows it.
+pub fn mouse(name: &str) -> Option<String> {
+    seen(|text| value(text.unwrap_or(USUAL), name).or_else(|| value(USUAL, name)).map(str::to_owned))
+}
+
+/// What the file says, read twice a second at the most.
+fn seen<T>(what: impl FnOnce(Option<&str>) -> T) -> T {
     // (The menu asks in every frame while it is open.)
     let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
     if read.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_millis(500)) {
         *read = Some((Instant::now(), file().and_then(|file| text_of(&file).ok())));
     }
-    ask(read.as_ref().and_then(|(_, text)| text.as_deref()).unwrap_or(USUAL))
+    what(read.as_ref().and_then(|(_, text)| text.as_deref()))
 }
 
-/// A line of the file's section about the mouse, as the menu shows it.
-pub fn mouse(name: &str) -> Option<String> {
-    read(|text| value(text, name).or_else(|| value(USUAL, name)).map(str::to_owned))
+/// The key of a row of the menu's list, as the file names it.
+pub fn key_of(row: &str) -> Option<String> {
+    seen(|text| rows::key_in(text.unwrap_or(USUAL), row)).map(pad::key_name)
+}
+
+/// The key Windows tells of (`vk`) for that row; what it did until now goes to the row's old key. The game has it within a second. Says the key's name.
+pub fn set_key(row: &str, vk: u8) -> Result<(String, PathBuf), String> {
+    put(row, rows::taken(vk)?)
+}
+
+fn put(row: &str, key: u16) -> Result<(String, PathBuf), String> {
+    let file = file().ok_or("there is no folder for truekeys.ini")?;
+    if let Some(text) = rows::changed(&now_in(&file)?, row, key)? {
+        crate::mnk::save_atomic(&file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
+        *CONFIRMS.lock().unwrap_or_else(PoisonError::into_inner) = confirming(&text);
+        *READ.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+    Ok((pad::key_name(key), file))
+}
+
+/// The row's usual key again; what that key does now goes to the row's present one. Says the key's name.
+pub fn reset_key(row: &str) -> Result<(String, PathBuf), String> {
+    let key = rows::key_in(USUAL, row).ok_or("TrueKeys has no key for that.")?;
+    put(row, key)
+}
+
+/// The file's text, or the usual one's where there is none.
+fn now_in(file: &Path) -> Result<String, String> {
+    match text_of(file) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(USUAL.to_owned()),
+        // (It is not written over.)
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
 }
 
 /// Whether TrueKeys plays, and its file has that key anywhere.
 pub(crate) fn uses(key: u8) -> bool {
-    on() && read(|text| names(text, key))
+    on() && seen(|text| names(text.unwrap_or(USUAL), key))
 }
 
 fn names(text: &str, key: u8) -> bool {
@@ -611,12 +729,7 @@ fn names(text: &str, key: u8) -> bool {
 /// Changes such a line; the game has it within a second.
 pub fn set_mouse(name: &str, value: &str) -> Result<PathBuf, String> {
     let file = file().ok_or("there is no folder for truekeys.ini")?;
-    let text = match text_of(&file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => USUAL.to_owned(),
-        // (It is not written over.)
-        Err(e) => return Err(format!("{}: {e}", file.display())),
-    };
+    let text = now_in(&file)?;
     *READ.lock().unwrap_or_else(PoisonError::into_inner) = None;
     crate::mnk::save_atomic(&file, &with(&text, name, value)).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(file)
@@ -710,9 +823,33 @@ mod tests {
         assert!(own.starts_with("[native]\nN = PHONE VEH_CAR_BOOST\n[vehicle]\n# Nitro") && own.ends_with("\nN = VEH_CAR_BOOST VEH_HORN\nA = @STEER_LEFT\n"), "{own}");
     }
 
+    /// The usual file as it was with the right stick on foot alone.
+    fn on_foot_alone() -> String {
+        let without = USUAL.lines().filter(|l| !l.contains("@RS_"));
+        without.flat_map(|l| std::iter::once(l).chain(STICK_ON_FOOT.into_iter().filter(move |_| l == "[foot]"))).map(|l| format!("{l}\r\n")).collect()
+    }
+
+    #[test]
+    fn a_file_from_before_has_the_right_stick_everywhere() {
+        let before = with(&on_foot_alone(), "sensitivity", "2.50").replace("\r\n", "\n").replace('\n', "\r\n");
+        let after = sticking(&before).expect("it is put in");
+        assert_eq!(value(&after, "sensitivity"), Some("2.50"));
+        assert!(lines_of(&after) == lines_of(USUAL) && !after.replace("\r\n", "").contains('\n'));
+        // Once, and not in the usual one.
+        assert_eq!((sticking(&after), sticking(USUAL)), (None, None));
+        // Who has changed one of the keys, or uses one for something else as well, or has such groups, is left alone.
+        assert_eq!(sticking(&before.replace(STICK_ON_FOOT[0], "J = PHONE")), None);
+        for own in ["[car]\nl = PHONE\n", "[foot]\nX = tap:key:L\n", "[options]\npressure_key = K\n", "[groups]\n@RS_UP = LOOK_UD*-1\n"] {
+            assert_eq!(sticking(&format!("{before}{own}")), None, "{own}");
+        }
+        // One from before all of them gets there in the same start.
+        let first: String = before.lines().filter(|l| !l.contains("SCRIPT_RIGHT_AXIS_")).map(|l| format!("{l}\n")).collect();
+        assert!(sticking(&turning(&first).unwrap()).is_some_and(|text| lines_of(&text) == lines_of(USUAL)));
+    }
+
     #[test]
     fn a_file_from_before_gets_keys_for_the_right_stick() {
-        let before: String = with(USUAL, "sensitivity", "2.50").lines().filter(|l| !l.contains("SCRIPT_RIGHT_AXIS_")).map(|l| format!("{l}\r\n")).collect();
+        let before: String = with(&on_foot_alone(), "sensitivity", "2.50").lines().filter(|l| !l.contains("SCRIPT_RIGHT_AXIS_")).map(|l| format!("{l}\r\n")).collect();
         let after = turning(&before).expect("they are put in");
         let new: Vec<_> = after.lines().filter(|l| !before.lines().any(|b| b == *l)).collect();
         assert_eq!(new.iter().skip(1).map(|l| &l[..4]).collect::<Vec<_>>(), ["J = ", "L = ", "I = ", "K = "], "{new:?}");
@@ -733,10 +870,11 @@ mod tests {
     fn a_file_from_before_plays_the_arcades_games() {
         let was = |line: &str| line.split(" MINIGAME_ROTATE_RIGHT_STICK_").next().unwrap().to_owned();
         let old = |line: &str| if line.contains("SCRIPT_RIGHT_AXIS_") { was(line) } else { line.to_owned() };
-        let before: String = USUAL.lines().map(|l| old(l) + "\r\n").collect();
-        assert_eq!(before.lines().zip(USUAL.lines()).filter(|(a, b)| a != b).count(), 4);
+        let usual = on_foot_alone();
+        let before: String = usual.lines().map(|l| old(l) + "\r\n").collect();
+        assert_eq!(before.lines().zip(usual.lines()).filter(|(a, b)| a != b).count(), 4);
         let after = playing(&before).expect("they are put in");
-        assert!(after.lines().eq(USUAL.lines()) && !after.replace("\r\n", "").contains('\n'));
+        assert!(after.lines().eq(usual.lines()) && !after.replace("\r\n", "").contains('\n'));
         // Once, and not where the player has something of their own on the key.
         assert_eq!((playing(&after), playing("[foot]\nJ = PHONE\nL = SCRIPT_RIGHT_AXIS_X\n")), (None, None));
         // All six axes both ways.
@@ -765,6 +903,26 @@ mod tests {
         let held = " MELEE_GRAPPLE_ATTACK MELEE_GRAPPLE_ATTACK_HOLD_ON MELEE_GRAPPLE_ATTACK_LIGHT MELEE_GRAPPLE_ATTACK_HEAVY";
         let was = text.replace(&format!("F24 = PARACHUTE_SMOKE{held}"), "F24 = PARACHUTE_SMOKE").replace("MELEE_ATTACK_LIGHT MELEE_ATTACK_HEAVY MELEE_ATTACK_COMBO", &format!("MELEE_ATTACK_LIGHT MELEE_ATTACK_HEAVY MELEE_ATTACK_COMBO{held}"));
         was.replace("R = short:key:F23 short:key:F24 hold:key:F24", "R = short:key:F23").replace("key:F23 key:F24", "key:F23")
+    }
+
+    #[test]
+    fn a_file_from_before_changes_the_ammunition_in_the_wheel() {
+        let bare = |text: &str| text.lines().map(|l| l.split('#').next().unwrap_or("").trim().to_owned()).filter(|l| !l.is_empty()).collect::<Vec<_>>();
+        assert!(USUAL.contains(IN_THE_WHEEL[1]));
+        assert_eq!(changing_ammo(USUAL), None);
+        let before = USUAL.replace(IN_THE_WHEEL[1], IN_THE_WHEEL[0]);
+        assert_eq!(bare(&changing_ammo(&before).expect("the wheel's line")), bare(USUAL));
+        // Not where the player has another line there.
+        assert_eq!(changing_ammo(&before.replace(IN_THE_WHEEL[0], "PHONE")), None);
+    }
+
+    #[test]
+    fn a_row_has_its_usual_key_again() {
+        let usual = rows::key_in(USUAL, "jump_on_foot").expect("a key");
+        let changed = rows::changed(USUAL, "jump_on_foot", 0x74).unwrap().expect("another key");
+        assert_eq!(rows::key_in(&changed, "jump_on_foot"), Some(0x74));
+        let back = rows::changed(&changed, "jump_on_foot", usual).unwrap().expect("the usual one");
+        assert_eq!(rows::key_in(&back, "jump_on_foot"), Some(usual));
     }
 
     #[test]

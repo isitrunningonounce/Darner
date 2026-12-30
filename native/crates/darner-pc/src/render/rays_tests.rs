@@ -81,16 +81,16 @@ fn what_is_kept_beside_a_structure_follows_it() {
     // SAFETY: the mapping of the test's own.
     let place = |at: u64| unsafe { ((r.places.cpu + ((at - r.structures.va) / ALIGN * 4) as usize) as *const u32).read() };
     assert_eq!((place(a), r.beside(a)), (NOWHERE, None));
-    let first = r.built(a, is, 5000, false);
+    let first = r.built(a, is, 5000, None);
     assert!(first != 0 && first != NOWHERE);
     assert_eq!((place(a), r.beside(a)), (first, Some(first.into())));
-    assert_eq!(r.built(a, is, 4900, false), first, "the same place as long as it serves");
-    let more = r.built(a, is, 6000, false);
+    assert_eq!(r.built(a, is, 4900, None), first, "the same place as long as it serves");
+    let more = r.built(a, is, 6000, None);
     assert_ne!(more, first);
     r.made_small(a, b);
     assert_eq!((place(b), r.beside(b), r.beside(a), r.at(b)), (more, Some(more.into()), None, Some((4096, Some(Built { small: true, ..is })))));
     // Built, with nothing kept: the list says so, for those who only ask whether there is a structure. Given back, it says there is none.
-    assert_eq!((r.built(b, is, 0, false), place(b)), (NOWHERE, UNKEPT));
+    assert_eq!((r.built(b, is, 0, None), place(b)), (NOWHERE, UNKEPT));
     // (Not before the card is through with the frames that name it.)
     r.given_back(b, "");
     for _ in 1..super::super::field::FRAMES {
@@ -103,21 +103,21 @@ fn what_is_kept_beside_a_structure_follows_it() {
     // ends it at once.
     let stretch = r.take_stretch(1 << 20).unwrap();
     assert!(r.piece(stretch, 1024));
-    r.built(stretch, is, 0, false);
+    r.built(stretch, is, 0, None);
     r.given_back(stretch, "");
     assert!(r.piece(stretch, 1024));
     assert_eq!(place(stretch), UNKEPT);
-    r.built(stretch, is, 0, false);
+    r.built(stretch, is, 0, None);
     (0..=super::super::field::FRAMES).for_each(|_| r.frame());
     assert_eq!(place(stretch), UNKEPT, "the new one's");
     r.piece(stretch + 1024, 1024);
-    r.built(stretch + 1024, is, 0, false);
+    r.built(stretch + 1024, is, 0, None);
     r.given_back(stretch + 1024, "");
     assert!(r.piece(stretch + 1536, 1024));
     assert_eq!((place(stretch), place(stretch + 1024)), (UNKEPT, NOWHERE));
-    assert_eq!(r.built(0x1230_0000, is, 100, false), NOWHERE, "memory of somebody else");
+    assert_eq!(r.built(0x1230_0000, is, 100, None), NOWHERE, "memory of somebody else");
     // One of instances has something beside it as well, but no instance finds it.
-    let beside = r.built(a, is, 100, true);
+    let beside = r.built(a, is, 100, Some((u64::MAX - 2, None)));
     assert_eq!((place(a), r.beside(a)), (NOWHERE, Some(beside.into())));
 }
 
@@ -301,4 +301,47 @@ fn a_card_without_rays_has_room_for_what_nobody_builds() {
     }
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+#[test]
+fn a_trial_builds_anew_what_has_room_for_it() {
+    // (Whether it is on, one of instances, made smaller.)
+    let anew = [(true, false, false), (false, false, false), (true, true, false), (true, false, true)].map(|(on, top, small)| instead_of_update(on, top, small));
+    assert_eq!(anew, [true, false, false, false]);
+}
+
+#[test]
+fn structures_of_files_get_small_on_the_cards_it_was_tried_with() {
+    let all = |amd| [None, Some("1"), Some(" 0"), Some("what")].map(|said| files_go_small(said, amd));
+    assert_eq!((all(true), all(false)), ([true, true, false, true], [false, true, false, false]));
+}
+
+/// All recorders for the graphics queue get the same buffer, until one needs more: then the next ones get that.
+#[test]
+fn builds_work_in_one_buffer_that_grows() {
+    let Some((_gpu, r)) = rays() else { return };
+    // (Numbers no list has: other tests run beside this one.)
+    let [early, late] = [u64::MAX - 10, u64::MAX - 11];
+    let (a, b) = (r.bench(1, early).unwrap(), r.bench(BENCH, late).unwrap());
+    assert_eq!((a.va, a.bytes, b.va), (b.va, BENCH, a.va));
+    let more = r.bench(BENCH + 1, late).unwrap();
+    assert!(more.va != a.va && more.bytes == 2 * BENCH);
+    assert_eq!(r.bench(1, late).unwrap().va, more.va);
+    assert_eq!((r.counts.benches.load(Relaxed), r.counts.bench_bytes.load(Relaxed)), (1, 2 * BENCH));
+    // One of a compute queue is its own.
+    let own = r.larger_bench(None, 1, vec![]).unwrap();
+    assert!(own.va != more.va && r.bench(1, late).unwrap().va == more.va);
+    assert_eq!((r.counts.benches.load(Relaxed), r.counts.bench_bytes.load(Relaxed)), (2, 3 * BENCH));
+
+    // The smaller one stays until every list that was given it was sent or thrown away, however long that takes, and some frames more.
+    let old = || r.old.lock().unwrap().len();
+    let frames = |n: u64| (0..n).for_each(|_| r.frame());
+    handed::lost(late);
+    frames(3 * super::super::field::FRAMES);
+    assert_eq!(old(), 1, "a list that was given it may still be sent");
+    handed::over(early);
+    frames(super::super::field::FRAMES - 1);
+    assert_eq!(old(), 1, "the card may still be at that list");
+    frames(2);
+    assert_eq!(old(), 0);
 }

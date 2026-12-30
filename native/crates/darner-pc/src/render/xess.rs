@@ -173,7 +173,9 @@ pub(crate) fn to_fetch() -> bool {
 /// Has them fetched, which takes as long as the download does. The game knows of them from its next start on.
 pub(crate) fn fetch() -> Result<(), String> {
     fetched_by(&fetcher().ok_or("darner.exe was not found")?, "get-xess", PATIENCE)?;
-    files::first(&files::places_of_intels(files::home().as_deref())).map(|_| ()).map_err(|looked| format!("they are not there: {looked}"))
+    let home = files::home();
+    let all = [files::places_of_intels(home.as_deref()), files::places_of_intels_upscaler(home.as_deref())];
+    all.iter().try_for_each(|places| files::first(places).map(|_| ())).map_err(|looked| format!("they are not there: {looked}"))
 }
 
 /// How long a download may take.

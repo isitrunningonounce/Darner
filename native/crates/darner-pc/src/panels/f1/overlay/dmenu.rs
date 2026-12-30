@@ -586,6 +586,13 @@ fn tone_colour(tone: Tone) -> Rgb {
     }
 }
 
+/// How many of a description's `lines` are drawn, each `line` high, where notes of the height `notes` come `gap` below it and there is `room` for both:
+/// what the notes leave, but its first three always.
+fn described(lines: usize, line: i32, notes: i32, gap: i32, room: i32) -> usize {
+    let left = (room - notes - gap).max(0) / line.max(1);
+    lines.min((left as usize).max(3))
+}
+
 /// `text` broken into lines at most `room` pixels wide in `face`: its words, and each Chinese
 /// character on its own (Chinese has no spaces between words).
 fn wrapped(c: &mut Canvas, text: &str, face: Face, room: i32) -> Vec<String> {
@@ -1651,8 +1658,8 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     let mut top = stack.map_or(px(g.about_top), |t| t + px(10.0));
     if v.preview && !g.dock && v.question.is_none() && v.bar.as_ref().is_none_or(|b|b.open.is_none()) && floor>px(440.) {
         hits.window=Some(rect(g.about_left,140.,w-36.,242.));
-        let hold = if v.tools_key == "T" { "Hold V for fullscreen" } else { "Hold L3 for fullscreen" };
-        c.text_mid(left,px(256.),&format!("Live scene    •    {hold}"),font(14.,true),theme::CYAN,false);
+        let hold = crate::panels::f1::base::core::i18n::format("look.basic.fullscreen", &[&if v.tools_key == "T" { "V" } else { "L3" }]);
+        c.text_mid(left,px(256.),&format!("{}    •    {hold}", crate::panels::f1::base::core::i18n::text("look.basic.live_scene")),font(14.,true),theme::CYAN,false);
         top=px(274.);
     }
     for line in wrapped(&mut c, &v.about_title, head, right - left) {
@@ -1706,10 +1713,22 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         .unwrap_or_else(|| font(13.0, false));
     // Every line with its colour and the gap after it (the last line of a part has its gap).
     let mut lines: Vec<(String, Rgb, i32)> = Vec::new();
-    for &(text, colour, gap) in &parts {
-        let wrapped = wrapped(&mut c, text, text_face, right - left);
-        let last = wrapped.len().saturating_sub(1);
-        lines.extend(wrapped.into_iter().enumerate().map(|(n, line)| (line, colour, if n == last { gap } else { 0 })));
+    let line = c.text_size("0", text_face).1 + px(2.0);
+    for (part, &(text, colour, gap)) in parts.iter().enumerate() {
+        let mut shown = wrapped(&mut c, text, text_face, right - left);
+        if part == 0 && parts.len() > 1 {
+            // What the row does now is said below its description, and is what the player looks for: a long description gives way to it.
+            let notes = parts[1..].iter().map(|&(text, _, gap)| wrapped(&mut c, text, text_face, right - left).len() as i32 * line + gap).sum();
+            let kept = described(shown.len(), line, notes, gap, text_floor - top);
+            if kept < shown.len() {
+                shown.truncate(kept);
+                if let Some(end) = shown.last_mut() {
+                    *end = cut(&mut c, &format!("{end} \u{2026}"), text_face, right - left);
+                }
+            }
+        }
+        let last = shown.len().saturating_sub(1);
+        lines.extend(shown.into_iter().enumerate().map(|(n, line)| (line, colour, if n == last { gap } else { 0 })));
     }
     for (n, (line, colour, gap)) in lines.iter().enumerate() {
         let lh = c.text_size(line, text_face).1;
@@ -1837,13 +1856,13 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         }
         // The logs' zip too: players asked for it by a helper didn't find it at the end of Advanced.
         let (x0, x1) = at(406., 512., 128., 232.);
-        buttons.push((Hit::Bar(BarSpot::Zip), x0, x1, "Zip logs".to_owned(), if g.dock { t2 } else { t1 }));
+        buttons.push((Hit::Bar(BarSpot::Zip), x0, x1, crate::panels::f1::base::core::i18n::text("look.basic.zip").to_owned(), if g.dock { t2 } else { t1 }));
         let (x0, x1) = at(520., 680., 380., w - 24.);
-        buttons.push((Hit::More, x0, x1, "More actions".to_owned(), t1));
+        buttons.push((Hit::More, x0, x1, crate::panels::f1::base::core::i18n::text("look.basic.more").to_owned(), t1));
         let (x0, x1) = at(700., 830., 24., 120.);
-        buttons.push((Hit::Bar(BarSpot::Close), x0, x1, "Close".to_owned(), t2));
+        buttons.push((Hit::Bar(BarSpot::Close), x0, x1, crate::panels::f1::base::core::i18n::text("look.close.label").to_owned(), t2));
         let (x0, x1) = at(840., 1098., 240., w - 78.);
-        buttons.push((Hit::Bar(BarSpot::Save), x0, x1, "Save changes".to_owned(), t2));
+        buttons.push((Hit::Bar(BarSpot::Save), x0, x1, crate::panels::f1::base::core::i18n::text("look.basic.save").to_owned(), t2));
         let (x0, x1) = at(1102., 1152., w - 74., w - 24.);
         buttons.push((Hit::Bar(BarSpot::SaveMore), x0, x1, String::new(), t2));
         let open_from = bar.open.as_ref().map(|m| m.from);
@@ -2098,4 +2117,18 @@ fn paint_scaled(
     hits.output = (width, height);
     hits.at = super::middle_at((c.width, c.height), (width, height));
     Some(((c.width, c.height, px), hits))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::described;
+
+    #[test]
+    fn a_long_description_gives_way_to_the_notes_below_it() {
+        // All fits: all of it. Else what four lines of notes leave, and never less than three.
+        assert_eq!(described(9, 18, 72, 10, 300), 9);
+        assert_eq!(described(12, 18, 72, 10, 226), 8);
+        assert_eq!(described(12, 18, 72, 10, 60), 3);
+        assert_eq!(described(2, 18, 72, 10, 0), 2);
+    }
 }

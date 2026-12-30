@@ -32,7 +32,7 @@ use foretell::{CameraTuning, now_ns, orbit_view, pose};
 
 /// NGX's number for it.
 const FEATURE: i32 = 15;
-const LIBRARY: &str = "nvngx_latewarp.dll";
+const LIBRARY: &str = super::nvidia_files::WARP;
 /// The library's version whose names for things are known.
 const KNOWN: u16 = 310;
 /// As far as it turns a picture if nothing is said, in degrees. From 2 on the library works another way, which leaves holes.
@@ -152,7 +152,7 @@ fn library() -> Result<(), String> {
         .get_or_init(|| {
             let folders = super::nvidia_files::folders();
             let file = folders.iter().map(|f| f.join(LIBRARY)).find(|f| f.is_file());
-            let file = file.ok_or_else(|| format!("{LIBRARY} is not in the folder dlss beside the program"))?;
+            let file = file.ok_or_else(|| format!("{LIBRARY} is neither beside darner.exe nor in the folder dlss there"))?;
             let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             known(version(&bytes))?;
             tracing::info!("Frame Warp: {} is version {:?}", file.display(), version(&bytes).unwrap_or_default());

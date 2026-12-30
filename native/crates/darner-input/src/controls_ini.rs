@@ -141,6 +141,71 @@ fn screenshot_in(darner: &str) -> Vec<u8> {
     known.map_or_else(|| vec![F12], |names| names.into_iter().filter_map(key).collect())
 }
 
+/// One of Darner's own keys, read from `controls.ini` (besides the screenshot above).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnKey {
+    /// Opens and closes the menu (`show_menu`, F1 and F10 by default).
+    Menu,
+    /// The box that says what limits the frame rate (`show_limits`, F2).
+    Limits,
+    /// The stats panel (`show_stats`, F3).
+    Stats,
+    /// The FPS line at the top (`show_fps`, F4).
+    Fps,
+    /// The performance panel: small, medium, large, off (`show_panels`, F9).
+    Panels,
+}
+
+impl OwnKey {
+    pub const ALL: [OwnKey; 5] = [OwnKey::Menu, OwnKey::Limits, OwnKey::Stats, OwnKey::Fps, OwnKey::Panels];
+
+    /// Its line in `controls.ini`.
+    pub const fn line(self) -> &'static str {
+        match self {
+            OwnKey::Menu => "show_menu",
+            OwnKey::Limits => "show_limits",
+            OwnKey::Stats => "show_stats",
+            OwnKey::Fps => "show_fps",
+            OwnKey::Panels => "show_panels",
+        }
+    }
+
+    /// Its keys without a line in `controls.ini`: the ones Darner has always used.
+    pub const fn usual(self) -> &'static [u8] {
+        match self {
+            OwnKey::Menu => &[0x70, 0x79],
+            OwnKey::Limits => &[0x71],
+            OwnKey::Stats => &[0x72],
+            OwnKey::Fps => &[0x73],
+            OwnKey::Panels => &[0x78],
+        }
+    }
+}
+
+static OWN_KEYS: std::sync::Mutex<Option<[Vec<u8>; 5]>> = std::sync::Mutex::new(None);
+
+/// The keys of one of Darner's own keys: its line in `controls.ini`, or its usual keys without one.
+/// (Read once, and after [`own_keys_changed`].)
+pub fn own_keys(which: OwnKey) -> Vec<u8> {
+    let mut keys = OWN_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let all = keys.get_or_insert_with(|| own_keys_in(&file().map(|(_, text)| text).unwrap_or_default()));
+    all[which as usize].clone()
+}
+
+/// The lines for them changed: read them again.
+pub fn own_keys_changed() {
+    *OWN_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+fn own_keys_in(darner: &str) -> [Vec<u8>; 5] {
+    let said = lines(darner);
+    OwnKey::ALL.map(|which| {
+        said.get(which.line())
+            .and_then(|value| keys(value))
+            .map_or_else(|| which.usual().to_vec(), |names| names.into_iter().filter_map(key).collect())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +252,20 @@ mod tests {
         assert_eq!(screenshot_in(""), [0x7b]);
         assert_eq!(screenshot_in("screenshot = F9, Num5"), [0x78, 0x65]);
         assert!(screenshot_in("screenshot = none").is_empty());
+    }
+
+    #[test]
+    fn darners_own_keys_are_read_and_keep_their_old_defaults() {
+        assert_eq!(
+            own_keys_in(""),
+            [vec![0x70, 0x79], vec![0x71], vec![0x72], vec![0x73], vec![0x78]],
+            "F1 and F10, F2, F3, F4 and F9 without lines"
+        );
+        let said = own_keys_in("show_menu = F9\nshow_limits = none\nshow_stats = F6, Num5\nshow_fps = P\nshow_panels = nonsense\n");
+        assert_eq!(
+            said,
+            [vec![0x78], vec![], vec![0x75, 0x65], vec![b'P'], vec![0x78]],
+            "chosen keys, an unbound box and an unknown name left at its default"
+        );
     }
 }

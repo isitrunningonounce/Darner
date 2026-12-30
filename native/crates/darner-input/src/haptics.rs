@@ -1055,6 +1055,9 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize, exact: bool) {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect,
     };
+    if super::pad_mod::haptics() {
+        return;
+    }
     let setting = parse_haptics_setting(std::env::var("DARNER_DS_HAPTICS").ok().as_deref());
     match hook_disabled_by(setting, super::playstation::mode) {
         Some(HookDisabledBy::Haptics) => {
@@ -1163,6 +1166,9 @@ unsafe fn install_parts(base: usize, size: usize) {
             Ok(()) => tracing::info!("haptics: {what}: as on the PS5"),
             Err(why) => tracing::warn!("haptics: {what}: not placed: {why}"),
         }
+    }
+    if super::pad_mod::speaker() {
+        return;
     }
     // SAFETY: as this function's contract.
     match unsafe { super::speaker::install(base, size) } {

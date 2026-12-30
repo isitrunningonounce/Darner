@@ -29,7 +29,7 @@ use super::sampler_places;
 use super::screen::{Asked, Screen};
 use super::space::Space;
 use super::submit::Submission;
-use super::textures::Textures;
+use super::textures::{Rest, Textures};
 use super::views::{Views, Writer};
 use crate::panels::building;
 use crate::system::window;
@@ -101,13 +101,16 @@ pub(super) fn broken(device: &ID3D12Device, folder: Option<&Path>) -> Option<Bro
 
 /// Whether targets and depth rest in the graphics queue's own layout ([`Textures::on_one_queue`]): with AMD's cards, which gain by it (no other maker's
 /// is known to), or as `DARNER_PC_RENDER_NEAR` has it; never with a second queue.
-fn rest_near(one_queue: bool, amds: bool, asked: Option<&str>) -> bool {
-    one_queue
-        && match asked.map(str::trim) {
-            Some("0") => false,
-            Some("1") => true,
-            _ => amds,
-        }
+///
+/// Where there is a second queue, `2` lets depth rest where both may read it ([`Rest::Both`]). In `COMMON` the graphics queue takes it away and back whenever it
+/// tests against it, which the engine says nothing of, as it only reads: a program on the other queue may be reading it just then.
+fn rest_near(one_queue: bool, amds: bool, asked: Option<&str>) -> Rest {
+    match (one_queue, asked.map(str::trim)) {
+        (false, Some("2")) => Rest::Both,
+        (false, _) | (_, Some("0")) => Rest::All,
+        (true, Some("1" | "2")) => Rest::Graphics,
+        _ => if amds { Rest::Graphics } else { Rest::All },
+    }
 }
 
 /// The driver would fill the PC over one pipeline: the game begins again without it. (If it could not be put on the list, that would happen again and
@@ -133,8 +136,18 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).without(broken(&device, folder.as_deref())).guarded(without_it);
     let space = Arc::new(Space::new(&device)?);
     let near = rest_near(crate::engine::threads::one_queue(), card::radeon().is_some(), std::env::var("DARNER_PC_RENDER_NEAR").ok().as_deref());
-    tracing::info!("PC renderer: targets and depth rest in {}", if near { "the graphics queue's own layout" } else { "COMMON" });
-    let textures = Arc::new(Textures::new(&device)?.on_one_queue(near));
+    let near = if near == Rest::Both && !super::layouts::read_by_both(&device) {
+        tracing::warn!("PC renderer: DARNER_PC_RENDER_NEAR=2 is left out: this Direct3D does not know the layout for depth that both queues read");
+        Rest::All
+    } else {
+        near
+    };
+    tracing::info!("PC renderer: targets and depth rest in {}", match near {
+        Rest::All => "COMMON",
+        Rest::Graphics => "the graphics queue's own layout",
+        Rest::Both => "COMMON, and depth where both queues read it",
+    });
+    let textures = Arc::new(Textures::new(&device)?.resting(near));
     let tables = Arc::new(space.near(TABLES)?);
     let files = Files::new(&device)?;
     let views = Views::new(&device, space.clone(), textures.clone(), tables, files.clone())?;
@@ -148,7 +161,12 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         let (space, views, all) = (space.clone(), views.clone(), space.clone());
         super::crash::ask(Box::new(move |va| space.what_is(va).or_else(|| views.beside(va))), Box::new(move || all.whereabouts()));
     }
-    let lists = Arc::new(Submission::new(&device, graphics.clone(), space.mapper().clone())?);
+    let mut lists = Submission::new(&device, graphics.clone(), space.mapper().clone())?;
+    if super::wine::queues_in_step() {
+        tracing::info!("PC renderer: the card's queues wait for each other's memory and textures (DARNER_PC_RENDER_WINE_SYNC=0: they do not)");
+        lists = lists.behind(views.files.fence().clone()).showing(views.clone());
+    }
+    let lists = Arc::new(lists);
     let screen = Arc::new(Screen::new(&device, lists.queue(0).clone(), textures.clone(), Box::new(Asked), |_| window::handle(), crate::panels::over)?);
     // SAFETY: the caller's.
     let engine = unsafe { Engine::at(base) };
@@ -211,10 +229,17 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         let mut tell = std::env::var("DARNER_PC_RENDER_LEARN").is_ok_and(|v| v.trim() == "0").then(|| device.clone());
         let turns = move || {
             let (mut driver_last, mut told) = (None, false);
+            let (mut kept_last, behind) = (None, driver::Behind::wanted());
             for turn in 0u64.. {
-                std::thread::sleep(TURN);
+                super::stood::rest(TURN);
                 if turn.is_multiple_of(5) {
                     driver::look(&mut driver_last);
+                    // (Before play they may have all there is.)
+                    if super::frames::world_drawn()
+                        && let Some(kept) = driver::give_way(behind, &mut kept_last)
+                    {
+                        tracing::info!("PC renderer: {kept}");
+                    }
                 }
                 match tell.as_ref().map(driver::learnt_nothing) {
                     Some(Ok(())) if !told => {
@@ -294,9 +319,11 @@ mod tests {
 
     #[test]
     fn targets_rest_near_with_amds_cards_and_never_beside_a_second_queue() {
-        assert_eq!([true, false].map(|amds| rest_near(true, amds, None)), [true, false]);
-        assert_eq!([("0", true), ("1", false), (" 1 ", false), ("what", true)].map(|(asked, amds)| rest_near(true, amds, Some(asked))), [false, true, true, true]);
-        assert!(![None, Some("1")].iter().any(|&asked| rest_near(false, true, asked)));
+        assert_eq!([true, false].map(|amds| rest_near(true, amds, None)), [Rest::Graphics, Rest::All]);
+        let one = [("0", true), ("1", false), (" 1 ", false), ("2", false), ("what", true)].map(|(asked, amds)| rest_near(true, amds, Some(asked)));
+        assert_eq!(one, [Rest::All, Rest::Graphics, Rest::Graphics, Rest::Graphics, Rest::Graphics]);
+        // Beside one only depth, if that is asked for.
+        assert_eq!([None, Some("0"), Some("1"), Some("2")].map(|asked| rest_near(false, true, asked)), [Rest::All, Rest::All, Rest::All, Rest::Both]);
     }
 
     #[test]

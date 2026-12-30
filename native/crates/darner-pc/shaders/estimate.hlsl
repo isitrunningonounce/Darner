@@ -297,6 +297,15 @@ static const float ALONE = 8.0;
 static const int ALONE_CELLS = 26;
 // How far off the middle of a cell is, as 1/z.
 float middle_of(int2 cell) { return cells[DEPTHS + (uint(cell.y) * CX + uint(cell.x)) * 75 + 37].y; }
+// As much of one of the spots that `place` keeps, 15 x 15 to a cell.
+float spot_of(int2 spot) {
+    uint2 all_of = uint2(clamp(spot, int2(0, 0), int2(CX, CY) * 15 - 1)), c = all_of / 15, i = all_of % 15;
+    return cells[DEPTHS + (c.y * CX + c.x) * 75 + (i.y / 3 * 5 + i.x / 3) * 3 + i.y % 3][i.x % 3];
+}
+// So many spots to either side the picture's own shaking may bring what was at a spot: half a texel, which is at most two spots.
+static const int SHAKES = 2;
+// Not farther apart than this (in powers of two) is as far off as before.
+static const float ALIKE = 0.15;
 [RootSignature(RS)]
 [numthreads(32, 1, 1)]
 void remember(uint3 at : SV_DispatchThreadID) {
@@ -325,8 +334,17 @@ void remember(uint3 at : SV_DispatchThreadID) {
         float2 on = (ndc * float2(0.5, -0.5) + 0.5) * float2(CX, CY);
         int2 c = int2(on);
         // How far off: by the very spot of the cell, as 1/z.
-        uint2 spot = min(uint2(frac(on) * 15.0), 14u);
-        float near = cells[DEPTHS + (uint(c.y) * CX + uint(c.x)) * 75 + (spot.y / 3 * 5 + spot.x / 3) * 3 + spot.y % 3][spot.x % 3];
+        int2 spot = c * 15 + int2(min(uint2(frac(on) * 15.0), 14u));
+        float near = spot_of(spot);
+        // At the edge of a beam before the sky the spot is on the beam in one frame and beside it in the next, as the picture is moved a little for the
+        // upscaler, and all light from there came and went with it: while what was there is still seen right beside the spot, it stays.
+        if (sure > 0.5 && off > 0.0) {
+            float last = 1.0 / (off * v.z), least = 1.0 / (1000.0 * v.z), apart = abs(log2(max(near, least) / last));
+            if (apart > ALIKE) for (int sy = -SHAKES; sy <= SHAKES; sy++) for (int sx = -SHAKES; sx <= SHAKES; sx++) {
+                float other_spot = spot_of(spot + int2(sx, sy)), so = abs(log2(max(other_spot, least) / last));
+                if (so < min(apart, ALIKE)) { apart = so; near = other_spot; }
+            }
+        }
         // What stands alone before all else, as the player does, is not what is around: in its place what is beside it, the nearer of both.
         if (near > 1.0 / ALONE) {
             int2 sides = -1;

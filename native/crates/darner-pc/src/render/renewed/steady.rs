@@ -68,6 +68,40 @@ fn swaying_leaves_keep_their_light_here_too() {
     }
 }
 
+/// What drives past takes its shade along: the ground beside it keeps few frames, so the light the shade left there goes in as many. Not for
+/// what moves far behind or in front, for leaves that sway, or for ground nobody is near.
+#[test]
+fn ground_beside_what_moves_forgets_its_shade() {
+    let Some(gpu) = Gpu::get() else { return };
+    let size = [320, 192];
+    let car = |x: u32, y: u32| (150..190).contains(&x) && (80..110).contains(&y);
+    // (The shade is less than the rules take for a change: without the car they keep it for many frames.)
+    let scene = |away: f32, kind: u32, moves: bool| {
+        let now = move |x, y| Now { light: 1.0, steady: 0, away: if car(x, y) { away } else { 10.0 }, kind: if car(x, y) { kind } else { OTHER }, ..NOW };
+        let was = move |x, y| Before { light: 0.7, frames: WHOLE, away: if car(x, y) { away } else { 10.0 }, kind: if car(x, y) { kind } else { OTHER }, ..BEFORE };
+        let mut s = Scene::of(size, now, was);
+        if moves {
+            (0..(size[0] * size[1])).filter(|i| car(i % size[0], i / size[0])).for_each(|i| s.put(MOTION, i as usize, &[(8.0 / size[0] as f32).to_bits(), 0]));
+        }
+        s.run(&gpu, STEADY, 1).0
+    };
+    let says = |said: &[Vec<u32>], at| Scene::of(size, |_, _| NOW, |_, _| BEFORE).says(said, at);
+    let beside = [[130, 95], [205, 95], [170, 70], [170, 120]];
+    let driven = scene(10.0, OTHER, true);
+    for at in beside {
+        let (light, frames) = says(&driven, at);
+        assert!(frames <= 3 && light > 0.79, "{at:?}: {light} of {frames}");
+    }
+    let (light, frames) = says(&driven, [8, 8]);
+    assert!(frames == WHOLE && light < 0.72, "nobody is near there: {light} of {frames}");
+    for (what, said) in [("it stands", scene(10.0, OTHER, false)), ("far behind", scene(40.0, OTHER, true)), ("in front", scene(3.0, OTHER, true)), ("leaves", scene(10.0, LEAVES, true))] {
+        for at in beside {
+            let (light, frames) = says(&said, at);
+            assert!(frames == WHOLE && light < 0.72, "{what}, {at:?}: {light} of {frames}");
+        }
+    }
+}
+
 /// What the rules cost on this PC's card: made-up pictures of noise, at rest.
 #[test]
 #[ignore = "a measurement"]

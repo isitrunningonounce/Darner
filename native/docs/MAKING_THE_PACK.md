@@ -200,6 +200,27 @@ program then discards. That one discard kept the word from 674 programs that not
 depth. Now it does not count (`lean_writes_outputs_alone`). `stops.rs` of `darner-pack` names them, for those who have a pack already. What it gains is
 not measured.
 
+**Eight cells in a loop (version 8 for NVIDIA, 7 for the others).** The program that places the light probes (`39f0e9aeb156a61c`) asks in two places whether
+one of the eight cells about a point is free. The title's compiler wrote that out for every way it can go: 320 of the program's 326 KiB. AMD's compiler
+runs out of registers over it, and the whole program works out of memory: 3 ms a frame on an RX 6600. The converter puts a loop of 77 instructions in
+either place (`by_hash/code.rs`, "Light probes"), with the same answer; a test walks through it for every way the eight can lie and be used.
+
+**The clean-up on AMD's RX 6000 cards too (version 8 there).** NVIDIA's programs go through a clean-up stage of their own since version 2 (`emit::set_lean`,
+`emit/bitcode/opt/lean.rs`); those of the RX 6000 kind do now too (`emit::set_tidy`), but for what else goes with it there: the slots looked up in the heap keep their bounds, our
+own programs stay ours, mesh programs keep their groups, and nothing asks for the early depth test. Most of what it saves is the console's rule that 0 times
+anything is 0, for which AMD's driver has no instruction from DXIL: two compares, an `or` and a select for each product. The stage writes `c ? false : true` as
+a negation, and AMD's driver can take the wrong side of a branch on one: in `CS_ShadowTileClassify` (`9991e29feaa26e3e`) that put out the sun. So each branch is
+put on the plain condition once more behind it (`clean_up_for`). Every program of these cards is made again for this version, and none is taken from a pack
+from before 8 (`rdna2_anew` of `making.rs` in the app, which knows the old pack's number; `--before` of `make-pack` takes what it is given). From 8 on only what
+has changed is made, as elsewhere. Later Radeons keep the programs they had: nobody has seen the shorter ones there yet. `DARNER_AMD_CLEAN_UP=1` makes them, in a pack of its
+own word, `amd-64-later-cleaned`.
+
+**Loops that end by their own end (version 8 for NVIDIA, 7 for the others).** The converter ends a loop that goes on for too long. In a compute program a
+lane left the whole program for it, from the middle of the loop, and AMD's compiler kept the values of the whole program through the loop for that way
+out: 3 KB a lane in the two programs that put the light of lamps into the air, 2 ms a frame on an RX 6600 in a room. A lane leaves by the loop's own end
+now, where the loop has one behind which it only jumps back, and the loops around it end with it (`emit/leave.rs`). 1,310 programs come out otherwise;
+`loops.rs` of `darner-pack` names them, for those who have a pack already.
+
 **What a new version costs.** `make` takes the pack of the version before (`--before`), and only what has changed is converted. Version 4 of the last
 release was for NVIDIA's cards alone; the next one (5 there, 4 elsewhere) changes some sixty programs for everybody.
 

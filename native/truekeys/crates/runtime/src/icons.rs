@@ -58,6 +58,15 @@ pub fn walk_stick_icon(icon: u32, walk: [Option<u16>; 4], keycaps: &[u16], zqsd_
     }
 }
 
+/// The right-stick icons: the library has a mouse on the move for them.
+const LOOK_STICKS: [u32; 9] = [21, 22, 23, 24, 26, 27, 28, 29, 59];
+
+/// Whether a right-stick icon asks for the reel: with a line out the stick only turns that, and the wheel does it here. (The round one, 59, comes
+/// without the actions [`fishing_reel_hint`] knows.)
+pub fn is_reel(icon: u32, line_out: bool) -> bool {
+    line_out && LOOK_STICKS.contains(&icon)
+}
+
 /// The left-stick icons [`walk_stick_icon`] can change.
 pub fn walk_sticks() -> [u32; 9] {
     WALK_STICKS
@@ -493,8 +502,7 @@ mod tests {
         for axis in ["SCRIPT_RIGHT_AXIS_X", "FRONTEND_RIGHT_AXIS_X", "GAME_MENU_RIGHT_AXIS_X"] {
             assert!(is_paired_axis(axis));
             assert_eq!(axis_keys(&c, "foot", axis), Some([0x4A, 0x4C]), "{axis}");
-            // The game's own menus read none of what the keys send.
-            assert_eq!(axis_keys(&c, "menu", axis), None);
+            assert_eq!(axis_keys(&c, "menu", axis), Some([0x4A, 0x4C]), "{axis}");
         }
         assert_eq!(axis_keys(&c, "foot", "SCRIPT_RIGHT_AXIS_Y"), Some([0x49, 0x4B]));
         // The radio's rail keeps its wheel.
@@ -528,6 +536,8 @@ mod tests {
         assert!(fishing_reel_hint("~INPUTHC_0x95F2F193~, ~INPUTHC_0x4fd4e558~|"));
         assert!(fishing_reel_hint("~INPUTHC_0x95f2f193~"));
         assert!(!fishing_reel_hint("INPUTHC_0x69b10623")); // Left-stick lean
+        assert!(is_reel(59, true) && is_reel(26, true));
+        assert!(!is_reel(59, false) && !is_reel(58, true) && !is_reel(30, true));
         assert!(!fishing_reel_hint("INPUTHC_0xa1cd103a")); // Hook
         assert!(!fishing_reel_hint("INPUTHC_0x4fd4e558,INPUTHC_0xa1cd103a"));
     }

@@ -109,7 +109,12 @@ pub(super) fn pictures_given_up() -> u64 {
 
 /// See [`Submission::how_far`].
 pub(super) fn how_far() -> Option<String> {
-    STATE.get().map(|s| s.lists.how_far())
+    STATE.get().map(|s| {
+        // (Its list of threads names them by the same numbers. One that took such a lock and does not wait inside of ours has left it held.)
+        let held: String = s.r.views.held().iter().map(|(n, thread)| format!(", {n} by thread {thread}")).collect();
+        let held = if held.is_empty() { ", none".into() } else { held };
+        format!("{}; locks of views held{held}", s.lists.how_far())
+    })
 }
 
 /// Draws, those left out until their pipeline is there, and pipelines made ([`super::figures`]).
@@ -985,7 +990,10 @@ extern "system" fn frame_ends() -> u64 {
         // SAFETY: the engine's thread at the end of its frame, with the context it goes on to use itself.
         with(ctx, false, "the frame's end", |r| unsafe {
             r.rows_in_place();
-            r.move_pictures(super::stale::full());
+            // (A picture's new place is in use from here on, and filled by a list of the graphics queue's: what runs on a compute queue would not wait for it.)
+            if crate::engine::threads::one_queue() {
+                r.move_pictures(super::stale::full());
+            }
             if super::listing::on() {
                 super::listing::lay("-buffers.txt".into(), s.buffers.all().into_bytes());
                 if labels::on() {
@@ -1061,7 +1069,7 @@ impl State {
             tracing::info!("PC renderer: {}", self.stock.line());
             tracing::info!("PC renderer: {}", self.turns.line());
         }
-        for line in [crate::system::line(), crate::system::others(), crate::engine::order::line(), crate::engine::object_room::line(), crate::engine::water_order::line(), super::reflex::line(), super::lead::line(), super::tick::line(), super::warp::line(), super::streamline::line()].into_iter().flatten().chain(crate::engine::jobs::lines()) {
+        for line in [crate::system::line(), crate::system::others(), crate::engine::order::line(), crate::engine::object_room::line(), crate::engine::job_room::line(), crate::engine::water_order::line(), super::reflex::line(), super::lead::line(), super::tick::line(), super::warp::line(), super::streamline::line()].into_iter().flatten().chain(crate::engine::jobs::lines()) {
             tracing::info!("{line}");
         }
         if let Some(line) = super::work::line() {
@@ -1078,8 +1086,14 @@ impl State {
         }
         super::strangers::watch();
         // (Libraries of drivers and overlays load long after the start.)
+        // Some mods take the reports back each time: said once for each, it is no crash.
+        static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
         if let Some(who) = darner_loader::take_back_the_reports() {
-            tracing::info!("crashes were reported to {who}: they are written to crashes.log again");
+            let (who, mut said) = (who.to_string(), SAID.lock().unwrap_or_else(|e| e.into_inner()));
+            if !said.contains(&who) {
+                tracing::info!("reports of crashes went to {who} (this is no crash): from now on they are written to crashes.log again, however often it takes them");
+                said.push(who);
+            }
         }
         let panics = self.panics.load(Relaxed);
         tracing::info!("PC renderer: {}; {contexts} contexts, {panics} panics; {}", self.frame_end.line(), r.ends.line());

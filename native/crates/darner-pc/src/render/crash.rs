@@ -81,6 +81,15 @@ pub(super) fn mark(open: &mut Open, name: String) {
     open.crumbs.push(Crumb { name, size: None });
 }
 
+/// A mark in a list whose commands have no names of ours, if the record is kept: [`other`] says how many were passed.
+pub(super) fn step(list: &ID3D12GraphicsCommandList7) {
+    if on() {
+        const TEXT: [u16; 2] = [b'.' as u16, 0];
+        // SAFETY: a list that is being recorded; the text is copied.
+        unsafe { list.SetMarker(0, Some(TEXT.as_ptr().cast()), 4) };
+    }
+}
+
 /// The numbers of the indirect draws and dispatches of the last frames.
 struct Sizes {
     at: *mut [u32; WORDS],
@@ -248,7 +257,7 @@ pub(crate) fn told(device: &ID3D12Device) -> String {
         let options = to_blame(&known);
         if !options.is_empty() {
             BLAMED.store(true, Relaxed);
-            crate::settings::off_after_loss(options);
+            crate::settings::off_after_loss(options, true);
         }
         format!("; the card's device is gone: {why}{known}")
     })
@@ -371,7 +380,12 @@ fn other(list: &str, queue: &str, history: &[D3D12_AUTO_BREADCRUMB_OP], done: us
     let called = |name: &str| if name.is_empty() { "without a name".to_owned() } else { format!("\"{name}\"") };
     let (from, to) = (done.saturating_sub(4), (done + 4).min(history.len()));
     let around: Vec<_> = (from..to).map(|i| format!("{}{}", history[i].0, if i == done { " HERE" } else { "" })).collect();
-    format!("another list ({}, on the queue {}) stopped at command {done} of {}; the ops there: {}", called(list), called(queue), history.len(), around.join(", "))
+    let marks = |of: &[D3D12_AUTO_BREADCRUMB_OP]| of.iter().filter(|op| **op == D3D12_AUTO_BREADCRUMB_OP_SETMARKER).count();
+    let marks = match marks(history) {
+        0 => String::new(),
+        all => format!(", behind mark {} of {all}", marks(&history[..done.min(history.len())])),
+    };
+    format!("another list ({}, on the queue {}) stopped at command {done} of {}{marks}; the ops there: {}", called(list), called(queue), history.len(), around.join(", "))
 }
 
 /// The work between the barriers around command `done`, which may all have been under way: nothing there waits for another.
@@ -478,6 +492,10 @@ mod tests {
         let says = other("theirs", "", &[B, D, B], 1);
         assert!(says.contains("(\"theirs\", on the queue without a name) stopped at command 1 of 3"), "{says}");
         assert!(says.ends_with(&format!("{}, {} HERE, {}", B.0, D.0, B.0)), "{says}");
+        assert!(!says.contains("mark"), "{says}");
+        const M: D3D12_AUTO_BREADCRUMB_OP = D3D12_AUTO_BREADCRUMB_OP_SETMARKER;
+        let says = other("the present's list", "", &[M, B, D, B, M, B, D, B, M], 3);
+        assert!(says.contains("stopped at command 3 of 9, behind mark 1 of 3;"), "{says}");
     }
 
     #[test]

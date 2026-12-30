@@ -29,11 +29,22 @@ pub(crate) fn most() -> Option<u32> {
     if super::idle::rests() {
         return Some(super::idle::RATE);
     }
-    let asked = Some(MOST.load(Relaxed)).filter(|&n| n > 0);
-    match for_screen() {
-        Some(few) => Some(asked.map_or(few, |n| n.min(few))),
-        None => asked,
-    }
+    [asked(), for_screen(), super::behind::most()].into_iter().flatten().min()
+}
+
+/// The player's own limit, if there is one.
+fn asked() -> Option<u32> {
+    let most = Some(MOST.load(Relaxed)).filter(|&n| n > 0)?;
+    // (What is made to each frame is asked first: without any the menu is nothing special.)
+    let made = super::generate::wanted().unwrap_or(0);
+    Some(if made > 0 && darner_input::paused() { in_menu(most, made) } else { most })
+}
+
+/// The limit while the game is paused, of one that has `made` pictures to each frame in the world. No generator makes any of a menu, so a low limit
+/// is all one sees there: it may have as many frames as are shown in the world, though not more than [`SMOOTH`] for that.
+fn in_menu(most: u32, made: u32) -> u32 {
+    const SMOOTH: u32 = 60;
+    most.max(most.saturating_mul(made + 1).min(SMOOTH))
 }
 
 /// How many pictures the window's screen shows a second; nought: not known.
@@ -65,10 +76,7 @@ fn for_screen() -> Option<u32> {
 
 /// The screen's rate is what holds the frames back, and not the limit the player set.
 pub(crate) fn screen_holds() -> bool {
-    !super::idle::rests() && for_screen().is_some_and(|few| match MOST.load(Relaxed) {
-        0 => true,
-        asked => few < asked,
-    })
+    !super::idle::rests() && super::behind::most().is_none() && for_screen().is_some_and(|few| asked().is_none_or(|asked| few < asked))
 }
 
 /// For the menu's row.
@@ -175,6 +183,40 @@ pub fn with_generated() -> Option<u32> {
     GIVEN.lock().unwrap_or_else(PoisonError::into_inner).rate(Instant::now())
 }
 
+/// The game's own time in milliseconds, as everything in its world goes by it, once it runs.
+fn game_time() -> Option<u32> {
+    const TIME: usize = 0xabb_ef40;
+    // SAFETY: a word of the running game's data, which its own thread writes whole.
+    super::hooks::base().map(|base| unsafe { ((base + TIME) as *const u32).read_volatile() })
+}
+
+/// How many times as fast as real time the game's went, if that was too fast: from `before` to `now` on its clock, while `gone` went by. A menu, a
+/// film or slow motion make it slower and never faster; at each end the clock may be a frame or two off. (Its least step for a frame comes from the
+/// limit of the frame rate: with more frames than that allows, all that moves and speaks is too fast.)
+fn too_fast(before: u32, now: u32, gone: Duration) -> Option<f64> {
+    const MORE: f64 = 1.08;
+    // (A clock put elsewhere, by a save say, is no speed.)
+    const MOST: f64 = 20.0;
+    if gone.is_zero() {
+        return None;
+    }
+    let times = f64::from(now.wrapping_sub(before)) / 1000.0 / gone.as_secs_f64();
+    (MORE..MOST).contains(&times).then_some(times)
+}
+
+/// What the log says of it since the last time it was asked, `gone` ago.
+fn speed(gone: Duration) -> String {
+    /// The clock then, and one above it once it was read.
+    static BEFORE: AtomicU64 = AtomicU64::new(0);
+    let Some(now) = game_time() else { return String::new() };
+    let before = BEFORE.swap(u64::from(now) + 1, Relaxed);
+    let fast = before.checked_sub(1).and_then(|before| too_fast(before as u32, now, gone)).filter(|_| world_drawn());
+    fast.map_or(String::new(), |times| {
+        let limit = most().map_or("no limit".to_owned(), |n| format!("a limit of {n} fps"));
+        format!("; THE GAME'S TIME RAN {times:.2} TIMES AS FAST AS IT SHOULD, with {limit}")
+    })
+}
+
 /// How long one takes lately (nought: nobody knows yet).
 pub(super) fn usual() -> Duration {
     SHOWN.usual()
@@ -191,6 +233,7 @@ pub(super) fn shown() {
         let rate = rate.get_or_insert_with(|| Rate::from(now, Duration::ZERO, drawn));
         let (took, usual) = (now.saturating_duration_since(rate.last), SHOWN.usual());
         SHOWN.one(took);
+        super::stood::picture(took);
         #[cfg(feature = "bench-remote")]
         {
             gone = took;
@@ -217,7 +260,8 @@ pub(super) fn shown() {
     if let Some(past) = past {
         let memory = super::card::memory();
         let all = with_generated().map_or(String::new(), |n| format!("; {n} fps with generated ones"));
-        tracing::info!("{past}{all}{}", memory.map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory))));
+        let speed = speed(past.gone);
+        tracing::info!("{past}{all}{speed}{}", memory.map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory))));
         slow.iter().for_each(|long| tracing::info!("{long}"));
         let mut times: Vec<_> = SHOWN.back().take(past.frames as usize).map(ms).collect();
         crate::session::figures(&mut times, past.gone, past.draws, memory);
@@ -342,6 +386,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_game_that_runs_too_fast_is_told_from_one_that_stands_still() {
+        let five = Duration::from_secs(5);
+        let times = |ms: u32| too_fast(1000, 1000 + ms, five).map(|t| (t * 100.0).round() as u32);
+        // 45 frames a second, each a thirtieth of a second for the game.
+        assert_eq!(times(7500), Some(150));
+        // As it should be, two frames off, in slow motion, and in a menu.
+        assert_eq!([5000, 5130, 1500, 0].map(times), [None; 4]);
+        // Put back, or far ahead.
+        assert_eq!([too_fast(9000, 1000, five), too_fast(1000, 900_000, five), too_fast(0, 10, Duration::ZERO)], [None; 3]);
+        // It begins again at nought.
+        assert_eq!(too_fast(u32::MAX - 999, 6500, five).map(|t| (t * 100.0).round() as u32), Some(150));
+    }
+
+    #[test]
     fn the_rate_is_said_every_few_seconds_with_the_longest_frame() {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
@@ -437,6 +495,8 @@ mod tests {
         assert_eq!(most(), Some(75));
         limit(None);
         assert_eq!(most(), None);
+        // In a menu a limit counts for what is shown, up to a rate that is smooth; it is never less than in the world.
+        assert_eq!([(20, 1), (20, 2), (30, 1), (40, 1), (40, 3), (90, 1), (20, 0)].map(|(most, made)| in_menu(most, made)), [40, 60, 60, 60, 60, 90, 20]);
         // A screen that shows fewer than that (no pictures are generated in tests).
         screen_shows(60);
         assert_eq!(most(), None);

@@ -13,7 +13,7 @@
 // sharpness is the lobe's share as a strength from 0 to 1 (FSR's stops of
 // 0 at 1) rather than a power of two. With RCAS_HDR 1 the input is linear
 // scene-referred colour (the upscaler's HDR output): it is taken into
-// [0, 1) by c / (1 + max(c)) for the filter and back after it, as CAS's is.
+// [0, 1) by c / (1 + c) for the filter and back after it, as CAS's is.
 //
 // Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
 //
@@ -51,23 +51,26 @@ RWTexture2D<float4> out_texture : register(u0);
 #define RCAS_LIMIT (0.25 - (1.0 / 16.0))
 
 #if RCAS_HDR
-// Linear HDR colour into [0, 1) and back: c / (1 + max(c)), t / (1 - max(t)).
+// Linear HDR colour into [0, 1) and back, each channel by itself: c / (1 + c), t / (1 - t).
+// (By the strongest of the three, as before, there is a bend where two of them are alike. The
+// filter sharpens that like an edge, and near 1 a little more is many times the light: a thin
+// line through a bright sky.)
 float3 load(int2 at) {
     float3 c = max(in_texture.Load(int3(clamp(at, int2(0, 0), int2(size) - 1), 0)).rgb, 0.0);
-    return c / (1.0 + max(max(c.r, c.g), c.b));
+    return c / (1.0 + c);
 }
 // The nearer to 1, the more light a little more is on the way back. A pixel gets as bright as 999
 // at the most, or 5/3 of the brightest of the five: the sun is far brighter than 999, and as no
 // more than that it had no flare. (The last is what a half can hold.)
-float3 store(float3 t, float most) {
+float3 store(float3 t, float3 most) {
     t = min(t, max(0.999, most * (5.0 / 3.0) / (1.0 - most + most * (5.0 / 3.0))));
-    return min(t / max(1.0 - max(max(t.r, t.g), t.b), 1e-6), 65000.0);
+    return min(t / max(1.0 - t, 1e-6), 65000.0);
 }
 #else
 float3 load(int2 at) {
     return saturate(in_texture.Load(int3(clamp(at, int2(0, 0), int2(size) - 1), 0)).rgb);
 }
-float3 store(float3 c, float most) {
+float3 store(float3 c, float3 most) {
     return c;
 }
 #endif
@@ -104,5 +107,5 @@ void main(uint3 id : SV_DispatchThreadID) {
     float lobe = max(-RCAS_LIMIT, min(max(max(lobe3.r, lobe3.g), lobe3.b), 0.0)) * saturate(strength) * nz;
     float3 c = saturate((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0));
     float3 all = max(mx4, e);
-    out_texture[id.xy] = float4(store(c, max(max(all.r, all.g), all.b)), in_texture.Load(int3(at, 0)).a);
+    out_texture[id.xy] = float4(store(c, all), in_texture.Load(int3(at, 0)).a);
 }

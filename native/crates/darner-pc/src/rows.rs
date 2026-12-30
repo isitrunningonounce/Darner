@@ -59,6 +59,8 @@ pub static ROWS: &[Row] = &[
     Row { key: "vipt", var: None, does: Does::Now(&["0", "1"]) },
     Row { key: "vipt_profile", var: None, does: Does::Now(&["normal", "light", "high", "max"]) },
     Row { key: "vipt_split", var: None, does: Does::Now(&["0", "1"]) },
+    now("hair", "DARNER_PC_RENDER_HAIR", crate::render::hair::CHOICES),
+    now("glass_color", "DARNER_GLASS_COLOR", &["0", "1"]),
     always("rebar", "The game writes straight into the card's memory. The renderer needs that and has no other way."),
     always("wc_no_back", "Only the few pictures the game itself reads are copied back."),
     always("inplace_view", "The card reads the game's memory where it is; nothing is copied for it first."),
@@ -144,6 +146,8 @@ pub fn set(key: &str, value: &str) -> bool {
         "vipt" => render::vipt::ask(on),
         "vipt_profile" => render::vipt::ask_profile(value),
         "vipt_split" => render::vipt::ask_split(on),
+        "hair" => return render::hair::set(value),
+        "glass_color" => render::glass::ask(on),
         "audio_heap_lock" => darner_sound::stays(on),
         "skip_title_asserts" => {
             let Some(&(base, bytes)) = TITLE.get() else { return false };

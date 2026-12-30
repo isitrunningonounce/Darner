@@ -320,6 +320,7 @@ impl Carrier {
         self.waits.fetch_add(1, Relaxed);
         // SAFETY: a queue of the same device; the signal for the value is on ours already.
         unsafe { queue.Wait(&self.fence, n) }.map_err(err("a wait for copies"))?;
+        super::stood::WAITS.on(super::stood::CARRIED, &self.fence, n);
         Ok(true)
     }
 

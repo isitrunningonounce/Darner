@@ -800,7 +800,8 @@ fn at_once() -> bool {
     false
 }
 
-fn in_foreground() -> bool {
+/// The window in front is the game's.
+pub(super) fn in_foreground() -> bool {
     #[cfg(test)]
     if tests::IN_FRONT.load(Relaxed) {
         return true;

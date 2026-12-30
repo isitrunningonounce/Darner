@@ -245,6 +245,13 @@ pub fn reset_cursor() {
     CURSOR_ON.store(0, Ordering::Release);
 }
 
+/// Whether an arrow key goes through the list beside the map. The game then moves the map to what is picked and describes it under its own cursor in
+/// the middle, so the mouse's point must not hold the cursor elsewhere. Not the keys that accept: those set a waypoint where the mouse points. (Found
+/// and first mended by Badjo.)
+pub fn picks_from_list(down: impl Fn(i32) -> bool, pan_keys: [Option<u16>; 4]) -> bool {
+    (0x25u16..=0x28).any(|key| !pan_keys.contains(&Some(key)) && down(i32::from(key)))
+}
+
 fn cursor() -> Option<Vec4> {
     (CURSOR_ON.load(Ordering::Acquire) != 0).then(|| {
         Vec4([f32::from_bits(CURSOR_X.load(Ordering::Relaxed)), f32::from_bits(CURSOR_Y.load(Ordering::Relaxed)), 0.0, 0.0])
@@ -480,6 +487,19 @@ pub fn keyboard_pan_step(x: i32, y: i32, elapsed_ms: u64, dt_ms: u64, speed: f32
 #[cfg(test)]
 mod tests {
     use super::world_delta;
+
+    #[test]
+    fn arrows_go_through_the_list_and_accept_does_not_take_the_mouses_point() {
+        let wasd = [0x57, 0x53, 0x41, 0x44].map(Some);
+        let arrows = [0x26, 0x28, 0x25, 0x27].map(Some);
+        for key in 0x25..=0x28 {
+            assert!(super::picks_from_list(|k| k == key, wasd));
+            assert!(!super::picks_from_list(|k| k == key, arrows), "they move the map there");
+        }
+        for key in [0x0D, 0x20, 0x01, 0x57] {
+            assert!(!super::picks_from_list(|k| k == key, wasd), "{key:#x}");
+        }
+    }
 
     #[test]
     fn remapped_pan_consumes_only_its_own_keys() {

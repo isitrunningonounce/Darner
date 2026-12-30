@@ -182,7 +182,8 @@ would want one. **Their number must stay 0009000000000001: the saves are filed u
 
 - A change is written into `v<n+1>.new`, flushed, and renamed: a version is there whole or not at all. What the change leaves alone is linked.
 - Reading takes the newest version that is whole and removes nothing. If there are versions and none is whole, that is an error, not an empty slot. The
-  next save into it puts them out of the way (`v<n>.broken`; nobody deletes them, and no version of the game looks at them) and begins anew.
+  next save into it puts them out of the way (`v<n>.broken`, or `v<n>.broken-2` and so on if there is one; nobody deletes them, and no version of the game looks at them) and begins anew.
+  A save that is refused (too large, no room) leaves them where they are.
 - Once the new version is in its place and has been looked at, the ones before it go, but for two: the last one, and the one there was when the game
   started. If a whole evening's saves turn out to be of no use, those of the evening before are still there.
 - **What somebody else has open** just then is waited for, up to five seconds for one thing the game asks (`system/patience.rs`): a virus scanner or a
@@ -235,7 +236,8 @@ Memory that came from somewhere else is still opened by its address, no more of 
 **Streamed resources.** The engine asks for a resource's chunks all at once and gives them back when it likes, in pieces if it likes: a chunk
 of 64 KiB may come back as 13 parts of 4 KiB and later 3 more. So the pool counts parts, not chunks. What is under 61,442 bytes shares a page with others
 of its side (processor or card), everything else gets pages of its own in blocks of a power of two. 256 MiB of what came back stays filled with
-what was in it, for it is often asked for again.
+what was in it, for it is often asked for again. What came back last goes last, also if it
+had come back before and was used again in between.
 
 - The renderer hears of memory that goes back **before** anybody else can get it (`render::memory_goes`).
 - A place a read is still going to rests until the read has landed (`reads::into`).
@@ -370,9 +372,13 @@ it (`render::being_set`). NVIDIA's driver has crashed there now and then, with a
 
 `system/threads.rs`. The engine lays its threads out for fourteen processors of the console. Here Windows says where they run; only their importance is
 passed on, a little lower where there are few processors, and never below "below normal": what asks for "idle", as the thread that loads the streamed
-world does, would wait for seconds behind other programs and the driver's compiler (`DARNER_TITLE_PRIORITIES=0`: as it asks). What the engine's arithmetic counts on is kept on every thread: numbers next to nothing are
+world does, would wait for seconds behind other programs and the driver's compiler (`DARNER_TITLE_PRIORITIES=0`: as it asks; `=normal`: at normal, a test for a world that comes late with all processors busy). What the engine's arithmetic counts on is kept on every thread: numbers next to nothing are
 nothing. The process asks for waits as short as a millisecond, for its own pixels, and for full speed behind other windows. With `record_side` the
 engine's threads that record and send the drawing are as important as those of its jobs.
+
+`system/behind.rs`. How long those behind the others wait for a processor: a thread of ours stands as high as they do, wants to run every 20 ms, and the
+log's `system:` line says how late it did (`threads behind the others ran ...`) and what the program had of the processors meanwhile. If it is late by
+tens of milliseconds while no read is, the world comes late for want of a processor.
 
 `system/cores.rs`. A processor may be made of pieces with a cache each (a Ryzen 9's two chiplets), and Windows spreads the threads over all of them. The
 menu's row `cores` (`DARNER_CORES=ccd`; `free`, the default: Windows decides) keeps the process to one piece, that with the largest cache, the first where they are

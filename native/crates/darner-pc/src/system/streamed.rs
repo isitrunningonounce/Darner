@@ -22,6 +22,8 @@ const LARGE: u64 = 61_442;
 const ORDERS: usize = 21;
 /// How much of what came back keeps its memory for those who come next: Windows takes its time to give some and to take it.
 const KEPT: usize = 256 << 20;
+/// Of what came back and is in use again so many entries may always wait for their turn.
+const OVER: u32 = 1024;
 /// How often in a row a list may be refused before the thread that asks waits for something to come back, and how long it does. (It asks again at
 /// once, and those who would give something back have to get their turn.)
 const PATIENCE: u32 = 16;
@@ -149,18 +151,27 @@ impl Free {
 struct Kept {
     is: Box<[u64]>,
     pages: u32,
-    /// As they came. (What is no longer kept stays in here until its turn comes.)
-    order: VecDeque<(u32, u32)>,
+    /// As they came, with a number each. (What is no longer kept stays in here until its turn comes, or until there is too much of it.)
+    order: VecDeque<(u32, u32, u32)>,
+    /// The number each page came back with last: what stands in `order` for it under another one is over.
+    came: Box<[u32]>,
+    next: u32,
     most: u32,
 }
 
 impl Kept {
     fn new(pages: u32, most: u32) -> Kept {
-        Kept { is: vec![0; (pages as usize).div_ceil(64)].into(), pages: 0, order: VecDeque::new(), most }
+        let is = vec![0; (pages as usize).div_ceil(64)].into();
+        Kept { is, pages: 0, order: VecDeque::new(), came: vec![0; pages as usize].into(), next: 0, most }
     }
 
     fn has(&self, page: u32) -> bool {
         self.is[(page / 64) as usize] & 1 << (page % 64) != 0
+    }
+
+    /// Whether a page is kept since it came back with this number, and not since later.
+    fn since(&self, page: u32, number: u32) -> bool {
+        self.has(page) && self.came[page as usize] == number
     }
 
     /// `pages` from `page` on are in use again. Whether all of them have memory.
@@ -178,16 +189,24 @@ impl Kept {
 
     /// They came back. `gone` gets those that have waited the longest, once there are too many: what is no longer kept has no memory.
     fn give(&mut self, page: u32, pages: u32, mut gone: impl FnMut(u32, u32)) {
+        self.next = self.next.wrapping_add(1);
         for p in page..page + pages {
             self.is[(p / 64) as usize] |= 1 << (p % 64);
+            self.came[p as usize] = self.next;
         }
         self.pages += pages;
-        self.order.push_back((page, pages));
+        self.order.push_back((page, pages, self.next));
+        // (Each that counts has a page of its own: at least half of so many are over.)
+        if self.order.len() > 2 * self.pages.max(OVER) as usize {
+            let mut order = std::mem::take(&mut self.order);
+            order.retain(|&(from, n, number)| (from..from + n).any(|p| self.since(p, number)));
+            self.order = order;
+        }
         while self.pages > self.most {
-            let Some((from, n)) = self.order.pop_front() else { return };
+            let Some((from, n, number)) = self.order.pop_front() else { return };
             let mut run = 0;
             for p in from..from + n {
-                if self.has(p) {
+                if self.since(p, number) {
                     self.is[(p / 64) as usize] &= !(1 << (p % 64));
                     self.pages -= 1;
                     run += 1;
@@ -284,6 +303,7 @@ struct Counts {
     over_budget: u64,
     no_room: u64,
     landed_late: u64,
+    impossible_repeats: u64,
 }
 
 impl Pool {
@@ -322,6 +342,37 @@ impl Pool {
             self.counts.over_budget += 1;
         }
         yes
+    }
+
+    /// Records a refusal whose request cannot fit even though a third of the pool or more is free (logs once per process with callers).
+    fn note_impossible(&mut self, promised: u64, chunks: usize, largest: u64) {
+        let (used, budget) = (self.figures.used.load(Relaxed), self.figures.budget.load(Relaxed));
+        let free = budget.saturating_sub(used);
+        if promised > budget || (promised > free && free >= budget / 3) {
+            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                let mut frames = [std::ptr::null_mut(); 8];
+                // SAFETY: local buffer of 8 pointers.
+                let n = unsafe { windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(2, 8, frames.as_mut_ptr(), std::ptr::null_mut()) } as usize;
+                let base = super::base();
+                let callers = frames[..n]
+                    .iter()
+                    .map(|&p| {
+                        let addr = p as usize;
+                        if base != 0 && addr >= base && addr - base < 0x1000_0000 { format!("+{:#x}", addr - base) } else { format!("{addr:#x}") }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                tracing::warn!(
+                    "streamed memory: refused request of {} MiB ({chunks} chunks, largest {} MiB) with {} of {} MiB free (further repeats counted); callers: {callers}",
+                    promised >> 20,
+                    largest >> 20,
+                    free >> 20,
+                    budget >> 20
+                );
+            }
+            self.counts.impossible_repeats += 1;
+        }
     }
 
     fn charge(&self, pages: u32) {
@@ -424,6 +475,8 @@ impl Pool {
         let large = chunks.clone().map(|i| list.bytes(i)).filter(|&bytes| bytes >= LARGE);
         let mut promised = large.fold(0u64, |sum, bytes| sum.saturating_add(u64::from(pages_of(bytes)) * PAGE as u64));
         if !self.allowed(promised) {
+            let largest = chunks.clone().map(|i| list.bytes(i)).max().unwrap_or(0);
+            self.note_impossible(promised, chunks.len(), largest);
             return false;
         }
         for i in chunks {
@@ -744,7 +797,7 @@ pub(super) fn line() -> String {
         counts.over_budget,
         counts.no_room,
         counts.landed_late,
-    )
+    ) + &if counts.impossible_repeats > 0 { format!("; {} impossible requests", counts.impossible_repeats) } else { String::new() }
 }
 
 /// # Safety

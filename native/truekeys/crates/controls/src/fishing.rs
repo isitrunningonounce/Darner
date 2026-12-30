@@ -9,6 +9,9 @@ pub const REEL_VERTICAL: usize = 0x293;
 #[cfg(not(test))]
 pub const REEL_DOWN: usize = 0x294;
 
+/// A line is out, for the prompts.
+pub static LINE_OUT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 const RESET_CAST: usize = 0x28c;
 const HOOK: usize = 0x28f;
 const LEAN_LEFT: usize = 0x295;

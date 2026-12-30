@@ -35,7 +35,7 @@ Started as Native (the default), the keyboard and mouse are played with **TrueKe
 
 - At the wheel, `W` and `S` control throttle and brake, `Shift` and `Ctrl` lean, and `Space` acts as the handbrake. With the radial wheel closed, right and left click send LB and RB. F8 toggles vehicle camera auto-center.
 - While a radial wheel is open, the mouse selects a sector and the scroll wheel steps through items. In game menus, hover selects an item, left and right click confirm and go back, and the wheel navigates up and down. On the world map, drag with the left or middle button to pan and scroll to zoom around the cursor.
-- Under **F1 → Controls → Key bindings**, select a row and press Enter, then press a key or mouse button. In the Darner layout you can also turn the wheel to bind `WheelUp` or `WheelDown`. Delete clears the assignment. With **Use assigned bindings only** off, unclaimed stock keys such as `I`, `J`, `K`, and `L` can still drive the pad.
+- Under **F1 → Controls → Key bindings**, select a row and press Enter, then press a key or mouse button. In the Darner layout you can also turn the wheel to bind `WheelUp` or `WheelDown`. Delete or Backspace clears the assignment. With **Use assigned bindings only** off, unclaimed stock keys such as `I`, `J`, `K`, and `L` can still drive the pad.
 
 ### Controls profiles
 
@@ -385,7 +385,7 @@ Darner reads controllers one of two ways, and `play.log` says which (`host pads:
 | Key | What it does |
 |---|---|
 | **F1** or **F10** | Opens and closes the F1 menu (it releases the mouse while open). On a pad: Create / View + Options / Menu, or Create / View + LB + RB (section 2). |
-| **F2** | Shows or hides the box that says what limits the frame rate (F1 > Display and info > What limits FPS). |
+| **F2** | Shows or hides the box that says what limits the frame rate (F1 > Display and info > What limits FPS). It is at the top in the middle, or in a corner if the stats are in its way. |
 | **F3** | Shows or hides the stats panel (F1 > Stats panel). |
 | **F4** | Shows or hides the FPS line at the top (FPS and, with frame generation, FG), until the next start; F1 > Display and info > FPS at the top sets whether it shows at start. |
 | **F5** | With mouse and keyboard: keys act as on foot at the wheel, until pressed again (section 1). |
@@ -394,9 +394,11 @@ Darner reads controllers one of two ways, and `play.log` says which (`host pads:
 | **F8** | With mouse and keyboard: vehicle camera auto-center on or off. |
 | **F9** | Cycles the performance panel: small, medium, large, off. In the Darner layout with mouse and keyboard on, F9 captures or releases the mouse instead. |
 
-**F1 > Controls > `F1 to F4 for Darner`** Off leaves F1, F2, F3 and F4 to mods. F10 still opens the menu, and everything those keys do can be switched in it.
+**Your own keys.** The menu, the box that says what limits the frame rate, the stats panel, the FPS line and the performance panel have rows under **F1 > Controls > Key bindings**, like **Screenshot**. Their `controls.ini` lines are `show_menu` (**F1, F10**), `show_limits` (**F2**), `show_stats` (**F3**), `show_fps` (**F4**) and `show_panels` (**F9**); `none` leaves one with no key, except that an empty `show_menu` falls back to F10 so the menu cannot be lost. F10 itself stays with Darner while `F1 to F4 for Darner` is on: when `show_menu` names keys, F10 opens the menu only if it is one of them and `F10 opens this menu` is on; otherwise it does nothing (so Windows does not open the window's own menu).
 
-**F1 > Controls > `F10 opens this menu`** Off, F10 does nothing in Darner, for other programs that use it. F1 opens the menu then. While `F1 to F4 for Darner` is off, F10 opens it all the same. The screenshot key (F12) has a row of its own under Controls.
+**F1 > Controls > `F1 to F4 for Darner`** Off leaves the four physical keys F1, F2, F3 and F4 to mods, whatever they are bound to. F10 still opens the menu, and everything those keys do can be switched in it.
+
+**F1 > Controls > `F10 opens this menu`** Off, F10 does nothing in Darner, for other programs that use it. The menu's own key opens it then. While `F1 to F4 for Darner` is off, F10 opens it all the same.
 
 Esc, F1, F3, F7, F10 and F11 are Darner's own: they cannot be given to a trainer option.
 

@@ -63,7 +63,7 @@ const INTEL_URL: &str = "https://github.com/intel/xess/releases/download/v3.0.2/
 const INTEL_SHA: &str = "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990";
 /// Where each file lies in it, and what it is called here.
 const INTEL_ENTRIES: &[(&str, &str)] =
-    &[("bin/libxess_fg.dll", "libxess_fg.dll"), ("bin/libxell.dll", "libxell.dll"), ("LICENSE.txt", "intel-xess-license.txt")];
+    &[("bin/libxess_fg.dll", "libxess_fg.dll"), ("bin/libxell.dll", "libxell.dll"), ("bin/libxess.dll", "libxess.dll"), ("LICENSE.txt", "intel-xess-license.txt")];
 
 fn digest(path: &Path) -> Result<String> {
     let mut hash = Sha256::new();

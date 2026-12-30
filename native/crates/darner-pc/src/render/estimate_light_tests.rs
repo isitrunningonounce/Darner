@@ -480,6 +480,90 @@ fn nothing_is_dark_when_the_camera_swings() {
     assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
 }
 
+/// The surfaces beside a point's own are gathered for the light over the picture alone. All else that reads the points (reflections, the air, a mirror's
+/// light) finds in every one of them what it found when those surfaces were gathered too, to the bit.
+#[test]
+fn only_what_is_read_is_gathered() {
+    let has = |parts: &[Groups], part: Part| parts.iter().any(|p| p.0 as u32 == part as u32);
+    let groups = [W.div_ceil(8), H.div_ceil(8)];
+    let (over, made, mirrored) = (behind_the_light(groups, false), behind_the_light(groups, true), behind_reflections([W.div_ceil(16), H.div_ceil(16)]));
+    assert!(has(&over, Part::Raise) && has(&over, Part::GatherMore));
+    for parts in [&made[..], &mirrored[..]] {
+        assert!(has(parts, Part::Place), "the next keep reads the depth");
+        assert!(!has(parts, Part::Raise) && !has(parts, Part::GatherMore), "nothing but the light over the picture reads those");
+    }
+
+    let Some(bench) = Bench::new() else { return };
+    let ahead = camera(EYE, 0.0);
+    let (whole, half) = (picture(&ahead, [W, H]), picture(&ahead, [W / 2, H / 2]));
+    bench.frames(&ahead, &whole, 3, true);
+    let given = Given { camera: Some(ahead), ..Given::new([1.0, 0.0], [W, H]) };
+    // (Each point's own surface, and that they are there.)
+    let points = || bench.gpu.read_buffer(&bench.passes.points, 0, (160 * 90 * 3 + 1) * 16);
+    let gone = || bench.gpu.write_buffer(&bench.passes.points, 0, &[0; (160 * 90 * 3 + 1) * 16]);
+    gone();
+    bench.run(FOUND, [DEPTH, NORMAL], given, &over);
+    let all = points();
+    assert!(all.chunks_exact(16).all(|p| p[12..] != [0; 4] || p[..4] != [0; 4]), "each has light");
+    gone();
+    bench.run(FOUND, [DEPTH, NORMAL], given, &made);
+    let now = points();
+    let other = all.chunks_exact(48).zip(now.chunks_exact(48)).filter(|(a, b)| a != b).count();
+    assert!(now == all, "{other} of 14400 points have other light, where the engine has made the light of surfaces");
+
+    // Reflections, the same.
+    let reflect = |parts: &[Groups]| {
+        gone();
+        bench.put(RAY, |i| (oct24(half[i].facing) | 0x8000_0000).into());
+        bench.put(MIRRORED, |_| 0);
+        bench.run(MIRRORED, [DEPTH, RAY], Given { rays: true, ..given }, parts);
+        (bench.got(MIRRORED), points())
+    };
+    let before = reflect(&[(Part::Place, [8, 9], 1), (Part::Gather, [5, 90], 1), (Part::GatherMore, [450, 1], 1), mirrored[mirrored.len() - 1]]);
+    assert!(before.0.iter().any(|c| luminance(*c) > 0.05), "it reflects something");
+    assert!(reflect(&mirrored) == before);
+    assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
+}
+
+/// The lists of a frame are recorded by several threads: the one that resolves the light may come before the one with the rays.
+#[test]
+fn a_frame_without_answers_leaves_the_engine_its_light() {
+    assert!(makes_its_own(100, 100) && makes_its_own(99, 100) && makes_its_own(91, 100));
+    // (Another thread may have ended the frame meanwhile.)
+    assert!(makes_its_own(101, 100));
+    assert!(!makes_its_own(100, 161), "nobody answers any more");
+    assert!(!makes_its_own(u64::MAX, 100) && !makes_its_own(u64::MAX, 0), "nobody ever did");
+}
+
+/// The player takes the light by probes off, or the probes are not answered any more: from that frame on the light over the picture is what it is where it
+/// was there all along, though the camera went elsewhere since the surfaces beside the points were last gathered.
+#[test]
+fn the_light_over_the_picture_is_whole_in_the_first_frame() {
+    let groups = [W.div_ceil(8), H.div_ceil(8)];
+    let (there, here) = (camera(EYE, 40.0), camera(EYE, 0.0));
+    let shown = |answered: bool| {
+        let bench = Bench::new()?;
+        bench.frames(&there, &picture(&there, [W, H]), 3, true);
+        let points = picture(&here, [W, H]);
+        bench.put(DEPTH, |i| (NEAR / points[i].z).to_bits().into());
+        bench.put(NORMAL, |i| u64::from(oct24(points[i].facing)) | 0x4000_0000);
+        let given = Given { camera: Some(here), ..Given::new([1.0, 0.0], [W, H]) };
+        bench.put(FOUND, |_| 0);
+        for _ in 0..3 {
+            bench.run(FOUND, [DEPTH, NORMAL], given, &behind_the_light(groups, answered));
+        }
+        assert!(!answered || bench.got(FOUND).iter().all(|c| *c == [0.0; 3]), "nothing is put over the engine's own light");
+        bench.put(FOUND, |_| 0);
+        bench.run(FOUND, [DEPTH, NORMAL], given, &behind_the_light(groups, false));
+        assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
+        Some(bench.got(FOUND))
+    };
+    let (Some(all_along), Some(switched)) = (shown(false), shown(true)) else { return };
+    assert!(all_along.iter().filter(|c| luminance(**c) > 0.01).count() > all_along.len() / 2, "there is light");
+    let other = all_along.iter().zip(&switched).filter(|(a, b)| a != b).count();
+    assert_eq!(other, 0, "texels of {} with other light", all_along.len());
+}
+
 /// The next room has its own light: rays there that go behind the wall between get none of what its near side sends out.
 #[test]
 fn a_wall_does_not_light_the_room_behind_it() {
@@ -562,5 +646,84 @@ fn light_stays_where_it_is_while_the_player_walks() {
     let (places, wander, jumps) = (wander.len(), of(&mut wander), of(&mut jumps));
     println!("{places} places: [mean, worst twentieth] wander {wander:.3?}, jump {jumps:.4?}, all together {drift:.3}");
     assert!(places > 200 && wander[0] < 0.065 && jumps[0] < 0.03, "dark patches go along with the player");
+    assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
+}
+
+/// Outside: the ground, a beam on a pillar thirty metres off, and the sky behind. How far, which way it faces, and its light.
+fn outside(from: V3, way: V3) -> (f32, V3, V3) {
+    let mut best = (1000.0, way.map(|v| -v), [0.6, 0.7, 0.9]);
+    if way[2] < -1e-6 && from[2] / -way[2] < best.0 {
+        best = (from[2] / -way[2], [0.0, 0.0, 1.0], [0.25, 0.24, 0.22]);
+    }
+    for [low, high] in [[[-60.0, 30.0, 8.0], [60.0, 33.0, 10.0]], [[4.0, 30.0, 0.0], [6.0, 33.0, 8.0]]] {
+        let (mut near, mut far, mut side) = (f32::NEG_INFINITY, f32::INFINITY, 0);
+        for i in 0..3 {
+            let over = if way[i].abs() > 1e-6 { way[i] } else { 1e-6 };
+            let ends = [(low[i] - from[i]) / over, (high[i] - from[i]) / over];
+            if ends[0].min(ends[1]) > near {
+                (near, side) = (ends[0].min(ends[1]), i);
+            }
+            far = far.min(ends[0].max(ends[1]));
+        }
+        if near > 1e-3 && near < far && near < best.0 {
+            let mut n = [0.0; 3];
+            n[side] = -way[side].signum();
+            best = (near, n, [0.06, 0.06, 0.07]);
+        }
+    }
+    best
+}
+
+/// The camera stands still, and the picture moves by less than a texel, as every frame does for the upscaler: what a probe finds may not jump because
+/// the edge of a beam before the sky is on one side of a texel's middle in one frame and on the other in the next.
+#[test]
+fn a_beam_before_the_sky_keeps_its_light() {
+    let Some(bench) = Bench::new() else { return };
+    let view = looks([0.0, 0.0, 1.7], 0.0, -8.0);
+    let ([right, up, back], eye) = (view.axes(), view.eye());
+    let halton = |mut i: usize, base: usize| {
+        let (mut f, mut r) = (1.0, 0.0);
+        while i > 0 {
+            f /= base as f32;
+            r += f * (i % base) as f32;
+            i /= base;
+        }
+        r - 0.5
+    };
+    let shaken = |by: [f32; 2]| -> Vec<Point> {
+        let texel = |i: u32| {
+            let ndc = [((i % W) as f32 + 0.5 + by[0]) / W as f32 * 2.0 - 1.0, 1.0 - ((i / W) as f32 + 0.5 + by[1]) / H as f32 * 2.0];
+            let way = unit(std::array::from_fn(|i| ndc[0] * HALF[0] * right[i] + ndc[1] * HALF[1] * up[i] - back[i]));
+            let (t, n, light) = outside(eye, way);
+            Point { p: along(eye, way, t), n, facing: n, way, light, ball: false, z: -t * dot(way, back) }
+        };
+        (0..W * H).map(texel).collect()
+    };
+    let still = shaken([0.0; 2]);
+    // Probes on the beam, the pillar and the ground: always the same rays.
+    let texels: Vec<[u32; 2]> = (0..PROBES[0] * PROBES[1]).map(|i| [(i % PROBES[0]) * 16 + 7, (i / PROBES[0]) * 16 + 7]).filter(|t| still[(t[1] * W + t[0]) as usize].z < 100.0).collect();
+    let run = |shakes: bool| {
+        let mut seen: Vec<Vec<f32>> = vec![Vec::new(); texels.len()];
+        for i in 0..72 {
+            let points = shaken(if shakes { [halton(i % 8 + 1, 2), halton(i % 8 + 1, 3)] } else { [0.0; 2] });
+            bench.frames(&view, &points, 1, true);
+            if i < 40 {
+                continue;
+            }
+            for (k, rays) in bench.answers_at(&view, &still, &texels).chunks_exact(RAYS_EACH as usize).enumerate() {
+                let light = rays.iter().filter(|r| r.2).map(|r| luminance(unpacked(r.3))).sum::<f32>();
+                seen[k].push(light.max(1e-4).ln());
+            }
+        }
+        let mut jumps: Vec<f32> = seen.iter().map(|s| s.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)).collect();
+        jumps.sort_by(f32::total_cmp);
+        [jumps[jumps.len() / 2], jumps[jumps.len() * 95 / 100], jumps[jumps.len() - 1]]
+    };
+    let (calm, shaking) = (run(false), run(true));
+    println!("{} probes, the greatest jump of each from one frame to the next [middle, worst twentieth, worst]: still {calm:.4?}, shaken {shaking:.4?}", texels.len());
+    // A few probes are never quite still, not even where nothing moves (0.05 for the worst twentieth after 200 frames, too): the shaken picture is
+    // measured against the still one. Before the edge was held it was 0.16 in the middle and 1.42 for the worst twentieth.
+    assert!(calm[1] < 0.1, "it jumps in a picture that does not change: {calm:.4?}");
+    assert!(shaking[0] < 0.05 && shaking[1] < calm[1] + 0.05, "a beam before the sky flickers: {shaking:.4?}, still {calm:.4?}");
     assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
 }

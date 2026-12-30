@@ -35,6 +35,7 @@ pub(crate) struct Keys([u64; 4]);
 
 impl Keys {
     const EVERY: Self = Self([u64::MAX; 4]);
+    pub(crate) const NONE: Self = Self([0; 4]);
 
     pub(crate) const fn has(self, vk: u8) -> bool {
         self.0[(vk / 64) as usize] >> (vk % 64) & 1 != 0

@@ -116,7 +116,7 @@ impl Recorder {
             let lit = lit.zip(again).filter(|(a, b)| a.id == b.id && a.id != samples.id).ok_or_else(|| missing("what the engine writes is"))?.0;
             let (exposure, _) = seen(0, EXPOSURE, false).ok_or_else(|| missing("how bright the picture is taken is"))?;
             let now = r.space.frames();
-            let rays = held(&RAYS).as_ref().filter(|(frame, _)| now.abs_diff(*frame) <= 1).and_then(|(_, t)| t.upgrade()).ok_or_else(|| missing("whose the rays are is"))?;
+            let rays = held(&RAYS).as_ref().filter(|(frame, _)| now.abs_diff(*frame) <= 1).and_then(|(_, t)| Tex::still(t)).ok_or_else(|| missing("whose the rays are is"))?;
             let of = size(&lit);
             if [&samples, &material, &rays].iter().any(|t| size(t) != of) {
                 return Err(format!("the engine writes {of:?}, from {:?}, {:?} and {:?}", size(&samples), size(&material), size(&rays)));
@@ -148,7 +148,7 @@ impl Recorder {
             let mut done = Err("there is no list".to_owned());
             let all = [samples.clone(), material.clone(), exposure.clone(), rays.clone(), lit.clone()];
             let l = Lit { samples: &samples, rays: &rays, material: (&material, format), exposure: &exposure, lit: &lit, scales: at, words };
-            self.aside(&all, |list| {
+            self.aside("rr energy", &all, |list| {
                 rays::barrier(list);
                 done = record(&r.device, list, &l);
             });

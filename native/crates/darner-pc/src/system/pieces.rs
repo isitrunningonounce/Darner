@@ -74,6 +74,7 @@ fn opened(card: &ID3D12Device13, at: usize, bytes: usize) -> windows::core::Resu
     unsafe {
         let heap: ID3D12Heap = card.OpenExistingHeapFromAddress1(at as *const c_void, bytes)?;
         // (Much of it the card is never shown: until it is, Windows may do with the pages as with any other. See `render::space`.)
+        crate::render::stood::asked(crate::render::stood::What::Goes, bytes as u64);
         card.Evict(&[Some(heap.cast::<ID3D12Pageable>()?)])?;
         Ok(heap)
     }

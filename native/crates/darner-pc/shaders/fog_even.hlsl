@@ -12,14 +12,19 @@
 cbuffer Constants : register(b0) {
     int2 along;
     float strict;
-    // Not nought: a point is no brighter or darker than all those so far around it, for dots that one card makes.
-    int around;
+    // Not nought: a point is no brighter or darker than all those around it (AROUND), for dots that one card makes.
+    int held;
 };
 Texture2D<uint> light : register(t0);
 Texture2D<float4> clear : register(t1);
 Texture2D<float> depths : register(t2);
 RWTexture2D<uint> light_out : register(u0);
 RWTexture2D<float4> clear_out : register(u1);
+
+// Where the others are that a point is held to. The dots come again every 16 points across and 8 down. In players' pictures one is up to 7.5 wide and
+// about 4 high, for the frames before are taken along. Half the way to the next, 8 across or 4 down, is past the widest dot that can be told from what is
+// between the dots. Those between the four ways are there for slanting beams.
+static const int2 AROUND[8] = { int2(8, 0), int2(8, 2), int2(8, -2), int2(8, 4), int2(4, 4), int2(0, 4), int2(-4, 4), int2(-8, 4) };
 
 static const float SHARES[5] = { 0.125, 0.25, 0.25, 0.25, 0.125 };
 // At least this far apart (metres) a point counts as another surface, whatever `strict` says.
@@ -45,13 +50,13 @@ uint packed(float3 c) {
 void at(int2 p, int2 last, out float3 lit, out float3 through) {
     lit = unpacked(light[p]);
     through = clear[p].rgb;
-    if (around == 0) return;
+    if (held == 0) return;
     float3 least = 65504.0, most = 0.0, thinnest = 1.0, clearest = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            int2 q = p + int2(x, y) * around;
+    for (int i = 0; i < 8; ++i) {
+        for (int side = -1; side <= 1; side += 2) {
+            int2 q = p + AROUND[i] * side;
             // (Not the nearest at the edge instead: that may be the dot itself.)
-            if ((x == 0 && y == 0) || any(q < 0) || any(q > last)) continue;
+            if (any(q < 0) || any(q > last)) continue;
             float3 l = unpacked(light[q]), c = clear[q].rgb;
             least = min(least, l);
             most = max(most, l);

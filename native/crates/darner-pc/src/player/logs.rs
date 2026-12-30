@@ -241,11 +241,10 @@ fn decode_text(bytes: &[u8]) -> String {
 /// Adds the file at `path`, decoded ([`decode_text`]) and redacted
 /// ([`redact`]), to `entries` as `zip_name`; a file that cannot be
 /// read is left out.
-fn add_text_file(entries: &mut Vec<zip::Entry>, zip_name: String, path: &Path) {
-    if let Ok(bytes) = fs::read(path) {
-        let clean = redact(&decode_text(&bytes), own_profile());
-        entries.push((zip_name, clean.into_bytes()));
-    }
+fn add_text_file(entries: &mut Vec<zip::Entry>, zip_name: String, path: &Path) -> io::Result<()> {
+    let clean = redact(&decode_text(&fs::read(path)?), own_profile());
+    entries.push((zip_name, clean.into_bytes()));
+    Ok(())
 }
 
 /// Whether a file in a folder of logs goes into the zip.
@@ -299,21 +298,33 @@ pub fn collect(logs: &[(&str, PathBuf)], files: &[(&str, PathBuf)], to: &Path, s
 /// other only what is Darner's.
 pub(crate) fn entries(logs: &[(&str, PathBuf)], files: &[(&str, PathBuf)]) -> Vec<zip::Entry> {
     let (mut entries, mut seen) = (Vec::new(), Vec::new());
+    // (For a zip without any log: whoever reads it has to know whether there was none, or none that could be read.)
+    let mut missing = String::from("No log came into this zip.\r\n");
     for (name, folder) in logs {
         let is = fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
         if seen.contains(&is) {
             continue;
         }
         seen.push(is);
-        let mut there: Vec<_> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file() && is_log_text(p) && (*name == "logs" || is_ours(p))).collect();
+        let all = fs::read_dir(folder);
+        let how = all.as_ref().map_or_else(|e| format!("cannot be read ({e})"), |_| "read".to_owned());
+        let mut there: Vec<_> = all.into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file() && is_log_text(p) && (*name == "logs" || is_ours(p))).collect();
         there.sort();
+        missing += &format!("{name}: {how}, {} logs in it\r\n", there.len());
         for path in there {
             let file = path.file_name().unwrap_or_default().to_string_lossy();
-            add_text_file(&mut entries, format!("{name}/{file}"), &path);
+            if let Err(e) = add_text_file(&mut entries, format!("{name}/{file}"), &path) {
+                missing += &format!("{name}/{file}: cannot be read ({e})\r\n");
+            }
         }
     }
+    let none = entries.is_empty();
     for (name, path) in files {
-        add_text_file(&mut entries, (*name).to_owned(), path);
+        // (Most are not there for most players.)
+        let _ = add_text_file(&mut entries, (*name).to_owned(), path);
+    }
+    if none && !entries.is_empty() {
+        entries.push(("no-logs.txt".to_owned(), missing.into_bytes()));
     }
     entries
 }
@@ -321,6 +332,24 @@ pub(crate) fn entries(logs: &[(&str, PathBuf)], files: &[(&str, PathBuf)]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zip_without_a_log_says_why() {
+        let at = std::env::temp_dir().join(format!("larp-no-logs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&at);
+        fs::create_dir_all(at.join("logs")).unwrap();
+        fs::write(at.join("settings.ini"), "hdr = on").unwrap();
+        let go = || entries(&[("logs", at.join("logs")), ("other", at.join("none"))], &[("settings.ini", at.join("settings.ini"))]);
+        let none = go();
+        assert_eq!(none.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["settings.ini", "no-logs.txt"]);
+        let said = String::from_utf8(none[1].1.clone()).unwrap();
+        assert!(said.contains("logs: read, 0 logs in it") && said.contains("other: cannot be read"), "{said}");
+        fs::write(at.join("logs/darner-play-1.log"), "a").unwrap();
+        assert_eq!(go().iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["logs/darner-play-1.log", "settings.ini"]);
+        // Nothing at all is no zip, as before.
+        assert!(entries(&[("logs", at.join("none"))], &[]).is_empty());
+        fs::remove_dir_all(&at).unwrap();
+    }
 
     #[test]
     fn logs_and_settings_go_into_a_new_zip_without_the_name() {

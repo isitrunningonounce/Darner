@@ -11,7 +11,7 @@ use std::sync::atomic::{
     AtomicBool, AtomicU8, AtomicU32, AtomicU64,
     Ordering::{AcqRel, Acquire, Relaxed},
 };
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -146,11 +146,23 @@ impl InPlace {
     }
 }
 
+/// Where a texture is between lists ([`super::layouts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Rest {
+    /// In `COMMON`, for any queue.
+    #[default]
+    All,
+    /// In `DIRECT_QUEUE_COMMON`: a target or depth, where nothing runs but on the graphics queue.
+    Graphics,
+    /// Depth where it is tested against on the graphics queue and read on both.
+    Both,
+}
+
 /// A texture of ours.
 pub(crate) struct Tex {
     pub(crate) resource: ID3D12Resource,
-    /// At home it is in `DIRECT_QUEUE_COMMON`, not in `COMMON`: a target or depth, where nothing runs but on the graphics queue.
-    pub(crate) near: bool,
+    /// Where it is at home.
+    pub(crate) rest: Rest,
     /// Told apart for good (an object's address is used again).
     pub(crate) id: u32,
     /// The title's description it was made from.
@@ -176,6 +188,8 @@ pub(crate) struct Tex {
     back: u32,
     /// Another one has its place.
     left: AtomicBool,
+    /// The engine let it go: it goes [`FRAMES`] later ([`Tex::still`]).
+    let_go: AtomicBool,
 }
 
 // SAFETY: D3D12 resources are free-threaded.
@@ -193,6 +207,12 @@ fn twin_format(format: u32, plane: u32) -> u32 {
 }
 
 impl Tex {
+    /// One that was remembered from a frame before, for a list that is recorded now. `None`: it is gone, or the engine let it go. Such a one is there
+    /// for [`FRAMES`] more, which the lists begun before need; one begun with it now may reach the card after that.
+    pub(super) fn still(of: &Weak<Tex>) -> Option<Arc<Tex>> {
+        of.upgrade().filter(|t| !t.let_go.load(Relaxed))
+    }
+
     /// Something is written into it or copied out of it from here on ([`stale`]).
     #[inline]
     pub(super) fn touch(&self) {
@@ -443,8 +463,8 @@ impl Tex {
 struct Cards {
     /// Of [`STAND_INS`]: whether the other one is needed.
     stand_in: [bool; 3],
-    /// See [`Textures::on_one_queue`].
-    one_queue: bool,
+    /// See [`Textures::resting`].
+    rest: Rest,
     device: ID3D12Device10,
 }
 
@@ -527,7 +547,7 @@ impl Textures {
             r.is_err() || s.Support1.0 & both != both
         });
         Ok(Textures {
-            cards: Cards { stand_in, one_queue: false, device: device.cast().map_err(err("the device is no ID3D12Device10"))? },
+            cards: Cards { stand_in, rest: Rest::All, device: device.cast().map_err(err("the device is no ID3D12Device10"))? },
             by_object: RwLock::default(),
             targets: RwLock::default(),
             copied: RwLock::default(),
@@ -613,7 +633,11 @@ impl Textures {
             ..Default::default()
         };
         // (Not the twins of depth, which are neither.)
-        let near = |flags: u32| self.cards.one_queue && flags & (TARGET | DEPTH) != 0;
+        let rest = |flags: u32| match self.cards.rest {
+            Rest::Graphics if flags & (TARGET | DEPTH) != 0 => Rest::Graphics,
+            Rest::Both if flags & DEPTH != 0 => Rest::Both,
+            _ => Rest::All,
+        };
         let create = |format: u32, flags: u32, casts: &[u32]| -> windows::core::Result<Option<ID3D12Resource>> {
             let list: Vec<DXGI_FORMAT> = casts.iter().map(|&f| DXGI_FORMAT(f as i32)).collect();
             let mut r: Option<ID3D12Resource> = None;
@@ -623,7 +647,11 @@ impl Textures {
                     &if beside { super::limit::ordinary() } else { D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() } },
                     D3D12_HEAP_FLAG_NONE,
                     &desc(format, flags),
-                    if near(flags) { D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON } else { D3D12_BARRIER_LAYOUT_COMMON },
+                    match rest(flags) {
+                        Rest::All => D3D12_BARRIER_LAYOUT_COMMON,
+                        Rest::Graphics => D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON,
+                        Rest::Both => super::layouts::READ_BY_BOTH,
+                    },
                     None,
                     None,
                     if list.is_empty() { None } else { Some(&list) },
@@ -663,6 +691,7 @@ impl Textures {
         // SAFETY: as above.
         let mips = unsafe { resource.GetDesc() }.MipLevels.into();
         self.counts.bytes.fetch_add(all, Relaxed);
+        super::stood::asked(super::stood::What::Made, all);
         if stale::goes_last(all, flags) {
             let these: Vec<&ID3D12Resource> = [Some(&resource), twins[0].as_ref(), twins[1].as_ref()].into_iter().flatten().collect();
             stale::count_most(&these);
@@ -676,7 +705,7 @@ impl Textures {
                 let _ = unsafe { r.SetName(&name) };
             }
         }
-        Ok(Tex { resource, near: near(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), beside, back: 0, left: AtomicBool::new(false) })
+        Ok(Tex { resource, rest: rest(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), beside, back: 0, left: AtomicBool::new(false), let_go: AtomicBool::new(false) })
     }
 
     /// Which are to lie elsewhere from this frame's end on, and their objects: those beside the card that something was done with since they lie there,
@@ -730,8 +759,14 @@ impl Textures {
 
     /// `one`: everything that uses these textures runs on the graphics queue. Targets and depth then rest in its own layout ([`Tex::near`]): on an
     /// RX 6600 it takes 1 to 4 us to put one of 2560x1440 there and take it back, and 47 to 51 us by way of `COMMON` (`barriers_cost.rs`).
-    pub(crate) fn on_one_queue(mut self, one: bool) -> Textures {
-        self.cards.one_queue = one;
+    #[cfg(test)]
+    pub(crate) fn on_one_queue(self, one: bool) -> Textures {
+        self.resting(if one { Rest::Graphics } else { Rest::All })
+    }
+
+    /// The same, and [`Rest::Both`] for depth where there is a second queue.
+    pub(crate) fn resting(mut self, rest: Rest) -> Textures {
+        self.cards.rest = rest;
         self
     }
 
@@ -875,6 +910,7 @@ impl Textures {
     }
 
     fn retire(&self, t: Arc<Tex>) {
+        t.let_go.store(true, Relaxed);
         if let Some(p) = &t.in_place {
             // (Nobody reads it there any more, and by the frame's end the memory may be somebody else's.)
             self.wrote.lock().unwrap_or_else(|e| e.into_inner()).retain(|o| o.id != t.id);

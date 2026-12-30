@@ -1,4 +1,4 @@
-//! The clean-up of the native renderer's programs (`emit::lean`), after the passes of `opt` and `more`: the whole stage the converter
+//! The clean-up of the native renderer's programs (`emit::tidy`), after the passes of `opt` and `more`: the whole stage the converter
 //! of Hustler by CoinTosser runs over a program, ported so that ours are as short as those of its ready pack (GPL-3.0-or-later; most of it
 //! Vodka's by skuza, with parts of larp's; `NOTICE.md`). Darner's own renderer does not run it: its programs are as they were.
 //!
@@ -68,6 +68,7 @@ use crate::emit::shader::{
 mod forms;
 mod guarded;
 mod mesh;
+mod pack;
 #[cfg(test)]
 mod tests;
 

@@ -26,13 +26,33 @@ fn pause(took: Duration, waiting: usize, short: bool) -> Duration {
 }
 
 /// Something of the card's whose last owner gives it away.
-pub(super) trait Gone: 'static {}
-impl Gone for ID3D12Heap {}
-impl Gone for ID3D12Resource {}
-impl Gone for std::sync::Arc<Tex> {}
+pub(super) trait Gone: 'static {
+    /// The memory that goes with it, as far as that is easily said.
+    fn bytes(&self) -> u64 {
+        0
+    }
+}
+impl Gone for ID3D12Heap {
+    fn bytes(&self) -> u64 {
+        // SAFETY: a plain query.
+        unsafe { self.GetDesc() }.SizeInBytes
+    }
+}
+impl Gone for ID3D12Resource {
+    /// (Only buffers go this way.)
+    fn bytes(&self) -> u64 {
+        // SAFETY: a plain query.
+        unsafe { self.GetDesc() }.Width
+    }
+}
+impl Gone for std::sync::Arc<Tex> {
+    fn bytes(&self) -> u64 {
+        self.bytes
+    }
+}
 
 /// One that waits. (Only ever dropped.)
-struct Waits(#[allow(dead_code)] Box<dyn Any>);
+struct Waits(#[allow(dead_code)] Box<dyn Any>, u64);
 
 // SAFETY: what is a [`Gone`] are D3D12 objects, which are free-threaded, and a texture's books, which are `Send`.
 unsafe impl Send for Waits {}
@@ -62,7 +82,7 @@ impl Away {
 
     fn goes<T: Gone>(&self, these: impl IntoIterator<Item = T>) {
         // (Whatever making them takes is done before the lock.)
-        let these: Vec<Waits> = these.into_iter().map(|t| Waits(Box::new(t))).collect();
+        let these: Vec<Waits> = these.into_iter().map(|t| (t.bytes(), t)).map(|(bytes, t)| Waits(Box::new(t), bytes)).collect();
         if these.is_empty() {
             return;
         }
@@ -85,6 +105,7 @@ impl Away {
                 let waiting = q.waits.len();
                 drop(q);
                 let began = Instant::now();
+                super::stood::asked(super::stood::What::Back, one.1);
                 drop(one);
                 let pause = pause(began.elapsed(), waiting, card::short());
                 if !pause.is_zero() {

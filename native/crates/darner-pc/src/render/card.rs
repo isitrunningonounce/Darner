@@ -66,6 +66,12 @@ impl Radeon {
 
 static RADEON: OnceLock<Option<Radeon>> = OnceLock::new();
 static RDNA4: OnceLock<bool> = OnceLock::new();
+static IS_NVIDIAS: OnceLock<bool> = OnceLock::new();
+
+/// The renderer's card is one of NVIDIA's. (`false` while there is none.)
+pub(super) fn is_nvidias() -> bool {
+    IS_NVIDIAS.get().copied().unwrap_or(false)
+}
 
 /// Whether a card's maker and number are those of an RX 9000 card.
 fn rdna4(vendor: u32, device: u32) -> bool {
@@ -132,6 +138,19 @@ impl Can {
 pub(super) fn rays_of(device: &ID3D12Device) -> i32 {
     // SAFETY: a plain query with the structure it is for.
     unsafe { asked::<D3D12_FEATURE_DATA_D3D12_OPTIONS5>(device, D3D12_FEATURE_D3D12_OPTIONS5) }.RaytracingTier.0
+}
+
+static BARYCENTRICS: AtomicBool = AtomicBool::new(false);
+static NVIDIA: AtomicBool = AtomicBool::new(false);
+
+/// Whether the chosen card supports `SV_Barycentrics` (`D3D12_FEATURE_DATA_D3D12_OPTIONS3::BarycentricsSupported`).
+pub(super) fn barycentrics() -> bool {
+    BARYCENTRICS.load(Relaxed)
+}
+
+/// Whether the chosen card is NVIDIA's.
+pub(super) fn nvidia() -> bool {
+    NVIDIA.load(Relaxed)
 }
 
 /// The card runs programs that trace rays. (`true` while there is none.)
@@ -416,6 +435,8 @@ pub(super) fn make() -> Result<(), String> {
             refused.push(format!("{name} does not have {}", lacks.join(", ")));
             continue;
         }
+        BARYCENTRICS.store(can.barycentrics, Relaxed);
+        NVIDIA.store(said.VendorId == driver_profile::NVIDIA, Relaxed);
         if !can.in_place && !crawl::by_copies() {
             tracing::warn!(
                 "PC renderer: the processor cannot write {name}'s memory in place (is Resizable BAR on in the computer's firmware?): what it writes goes there \
@@ -448,6 +469,7 @@ pub(super) fn make() -> Result<(), String> {
         };
         tracing::info!("PC renderer: the card: {name}, {} MiB, driver {version}; {can:x?}", said.DedicatedVideoMemory >> 20);
         renewed::drawn_with(said.VendorId, &name, driver, crate::panels::on_wine());
+        IS_NVIDIAS.get_or_init(|| said.VendorId == driver_profile::NVIDIA);
         RDNA4.get_or_init(|| rdna4(said.VendorId, said.DeviceId));
         if let Some(kind) = *RADEON.get_or_init(|| Radeon::of(said.VendorId, said.DeviceId)) {
             tracing::info!("PC renderer: one of AMD's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);

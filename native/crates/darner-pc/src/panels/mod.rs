@@ -28,7 +28,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use darner_input::{Asked, mnk, pad};
+use darner_input::{Asked, OwnKey, mnk, own_keys, pad};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_CONTROL, VK_SHIFT};
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -213,9 +213,53 @@ pub(crate) fn let_f10(on: bool) {
     F10_OPENS.store(on, Relaxed);
 }
 
-/// Whether F10 does nothing now. It works whatever the player chose while F1 is left to mods: one key must open the menu.
-fn f10_rests(key: usize, open: bool, panel_keys: bool, opens: bool) -> bool {
-    key == 0x79 && !open && panel_keys && !opens
+/// The keys that open the menu now: those of `controls.ini`, F10 when no key at all is set (one must open it), and F10 while
+/// F1 to F4 are left to mods.
+fn menu_keys() -> Vec<u8> {
+    menu_keys_for(own_keys(OwnKey::Menu), PANEL_KEYS.load(Relaxed))
+}
+
+/// [`menu_keys`] with the file's keys given: F10 is added when none is set, or while F1 to F4 are left to mods.
+fn menu_keys_for(mut keys: Vec<u8>, panel_keys: bool) -> Vec<u8> {
+    if (keys.is_empty() || !panel_keys) && !keys.contains(&0x79) {
+        keys.push(0x79);
+    }
+    keys
+}
+
+/// Whether F10 opens the menu: the player's choice, or always when `show_menu` has no key at all.
+fn f10_opens(no_menu_key: bool, opens: bool) -> bool {
+    no_menu_key || opens
+}
+
+/// Which of Darner's own keys besides the menu `key` is, with the bindings the caller gives.
+fn own_key(key: usize, keys: impl Fn(OwnKey) -> Vec<u8>) -> Option<OwnKey> {
+    [OwnKey::Limits, OwnKey::Stats, OwnKey::Fps, OwnKey::Panels]
+        .into_iter()
+        .find(|&which| keys(which).iter().any(|&vk| usize::from(vk) == key))
+}
+
+/// Whether `key` is a character a text box takes: space, letters, digits, the number pad's and the punctuation keys.
+fn text_key(key: usize) -> bool {
+    u8::try_from(key).is_ok_and(f1::typing_key)
+}
+
+/// Which of Darner's own keys besides the menu `key` is, or none while a text box is typing and `key` is text.
+fn own_key_for(key: usize, keys: impl Fn(OwnKey) -> Vec<u8>, typing: bool) -> Option<OwnKey> {
+    if typing && text_key(key) { None } else { own_key(key, keys) }
+}
+
+/// The held keys as the menu's own actions see them: a text box's keys are the box's, not the menu's.
+fn keys_for_menu(keys: &[u8], typing: bool) -> Vec<u8> {
+    if !typing { return keys.to_vec(); }
+    keys.iter().copied().filter(|&vk| !f1::typing_key(vk)).collect()
+}
+
+/// Whether F10 does nothing now: F10 is not one of the menu's keys, or the player turned it off. It is swallowed either
+/// way so that Windows does not open the window's own menu and the game stands still. While F1 is left to mods F10 opens the menu.
+/// A key chosen for another of Darner's own actions is not swallowed (`own`).
+fn f10_rests(key: usize, open: bool, panel_keys: bool, opens: bool, bound: bool, own: bool) -> bool {
+    key == 0x79 && !open && panel_keys && (!opens || !bound) && !own
 }
 
 fn left_alone(key: usize, open: bool, ours: bool) -> bool {
@@ -247,11 +291,6 @@ pub(crate) fn end_is_free() -> bool {
 
 /// A message for the game's window. True: it was for a panel, and Windows has nothing more to do with it.
 pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
-    const F1: usize = 0x70;
-    const F2: usize = 0x71;
-    const F3: usize = 0x72;
-    const F4: usize = 0x73;
-    const F9: usize = 0x78;
     const F10: usize = 0x79;
     const STILL_DOWN: isize = 1 << 30;
     const IN_THE_MAKING: usize = 0xE5;
@@ -269,28 +308,35 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     let key = |down| tell(Event::Key { vk: which(wparam, lparam), down });
     // (While the menu waits for a key, any may be it.)
     let ours = !mnk::capturing_rebind();
-    if matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP) && left_alone(wparam, open(), PANEL_KEYS.load(Relaxed)) {
+    let key_message = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP);
+    let typing = key_message && f1::takes_text();
+    let configured = if key_message { own_keys(OwnKey::Menu) } else { Vec::new() };
+    let no_menu_key = configured.is_empty();
+    let menu = if key_message { menu_keys_for(configured, PANEL_KEYS.load(Relaxed)) } else { Vec::new() };
+    let is_menu = |key: usize| menu.iter().any(|&vk| usize::from(vk) == key);
+    let own = if key_message { own_key_for(wparam, own_keys, typing) } else { None };
+    if key_message && left_alone(wparam, open(), PANEL_KEYS.load(Relaxed)) {
         return false;
     }
     // (Windows is not to have it either: F10 opens a window's own menu there, and the game would stand still.)
-    if matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP) && f10_rests(wparam, open(), PANEL_KEYS.load(Relaxed), F10_OPENS.load(Relaxed)) {
+    if key_message && f10_rests(wparam, open(), PANEL_KEYS.load(Relaxed), f10_opens(no_menu_key, F10_OPENS.load(Relaxed)), is_menu(F10), own.is_some()) {
         return true;
     }
     match message {
-        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F2 => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && own == Some(OwnKey::Limits) => {
             if !again {
                 rows::turn_limits();
             }
             true
         }
         // (With Alt it closes the window, which is Windows' affair.)
-        WM_KEYDOWN if ours && wparam == F4 => {
+        WM_KEYDOWN if ours && own == Some(OwnKey::Fps) => {
             if !again {
                 rows::turn_fps_line();
             }
             true
         }
-        WM_KEYDOWN if ours && !open() && for_vipt(wparam, lparam, render::vipt::seen(), has_other_use) => {
+        WM_KEYDOWN if ours && own.is_none() && !open() && for_vipt(wparam, lparam, render::vipt::seen(), has_other_use) => {
             match shift() {
                 _ if again => {}
                 false => rows::turn_vipt(),
@@ -298,13 +344,13 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
             }
             true
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F9 => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && own == Some(OwnKey::Panels) => {
             if !again {
                 more_figures();
             }
             true
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F3 => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && own == Some(OwnKey::Stats) => {
             if !again {
                 FIGURES.store(overlay::shown_or_not(FIGURES.load(Relaxed)), Relaxed);
                 tell(Event::Changed);
@@ -323,18 +369,18 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
             }
             true
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if open() || matches!(wparam, F1 | F10) => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if open() || is_menu(wparam) => {
             if !again {
                 f1::textbox::window_has_a_key();
                 key(true);
             }
             true
         }
-        WM_KEYUP if wparam == F4 => {
+        WM_KEYUP if own == Some(OwnKey::Fps) => {
             key(false);
             true
         }
-        WM_KEYUP | WM_SYSKEYUP if open() || matches!(wparam, F1 | F2 | F3 | F9 | F10) => {
+        WM_KEYUP | WM_SYSKEYUP if open() || is_menu(wparam) || matches!(own, Some(OwnKey::Limits | OwnKey::Stats | OwnKey::Panels)) => {
             key(false);
             true
         }
@@ -412,8 +458,12 @@ fn which(wparam: usize, lparam: isize) -> u8 {
 
 /// What the menu is asked by the keys that are held, as Darner has them.
 fn wanted(keys: &[u8]) -> u32 {
+    wanted_with(&menu_keys(), keys)
+}
+
+fn wanted_with(menu: &[u8], keys: &[u8]) -> u32 {
     let of = |&vk: &u8| match vk {
-        0x70 | 0x79 => f1::TOGGLE,
+        vk if menu.contains(&vk) => f1::TOGGLE,
         0x26 => f1::UP,
         0x28 => f1::DOWN,
         0x25 => f1::LEFT,
@@ -582,7 +632,7 @@ impl Panels {
             self.painted[4] = self.awards.as_ref().and_then(|view| awards::paint(view, picture)).map(Arc::new);
         }
         if notice_changed {
-            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, Place::Below));
+            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, &[Place::Below]));
         }
         if figures == 0 {
             (self.painted[1], self.overlay) = (None, Default::default());
@@ -611,10 +661,11 @@ impl Panels {
             if figures > 0 {
                 // (The plain panel stands in where Darner's cannot be painted.)
                 let own = self.overlay.pane(&numbers, figures, picture, now);
-                self.painted[1] = own.or_else(|| self.paint(&numbers.page(more), settings::panel_scale(), place));
+                self.painted[1] = own.or_else(|| self.paint(&numbers.page(more), settings::panel_scale(), &[place]));
             }
             if limits {
-                self.painted[3] = self.paint(&limits::page(&numbers, &limits::Also::now()), settings::panel_scale(), other);
+                // (In the middle it covers neither health nor money. It makes way for the figures.)
+                self.painted[3] = self.paint(&limits::page(&numbers, &limits::Also::now()), settings::panel_scale(), &[Place::Top, other, place]);
             }
         }
         let panes: Vec<_> = self.painted.iter().rev().flatten().cloned().collect();
@@ -627,7 +678,7 @@ impl Panels {
     fn ask_menu(&mut self, by_pad: bool) {
         let pads = darner_input::pads_now();
         // (The combination of buttons for it never comes here: `darner_input` hears it, and keeps it from everyone else.)
-        let held = wanted(&self.keys) | wanted_of_pad(&pads) | if by_pad { f1::TOGGLE } else { 0 };
+        let held = wanted(&keys_for_menu(&self.keys, f1::takes_text())) | wanted_of_pad(&pads) | if by_pad { f1::TOGGLE } else { 0 };
         let new = pads.buttons & !self.pad;
         self.pad = pads.buttons;
         if !self.keys.is_empty() || new != 0 || by_pad {
@@ -670,19 +721,15 @@ impl Panels {
     }
 
     /// A panel for the picture as it is; `scale`: of the usual size of its text.
-    fn paint(&mut self, page: &Page, scale: f32, place: Place) -> Option<Arc<Pane>> {
+    /// `places`: the first of them where it does not cover the figures, or the first.
+    fn paint(&mut self, page: &Page, scale: f32, places: &[Place]) -> Option<Arc<Pane>> {
         let [width, height] = self.picture.map(|n| n as f32);
         // Text is a little over a sixtieth of the picture high, and smaller where the panel would not fit.
         let em = (height / 64.0 * scale).min(0.94 * width / page.size[0]).min(0.94 * height / page.size[1]).max(6.0);
         match paint::paint(page, em) {
             Ok((size, texels)) => {
-                let free = [0, 1].map(|i| self.picture[i].saturating_sub(size[i]));
-                let margin = em.round() as u32;
-                let at = match place {
-                    Place::Below => [free[0] / 2, free[1].saturating_sub(4 * margin)],
-                    Place::Left => free.map(|n| margin.min(n)),
-                    Place::Right => [free[0].saturating_sub(margin), margin.min(free[1])],
-                };
+                let figures: Vec<_> = [1, 5].into_iter().filter_map(|n| self.painted[n].as_ref()).map(|pane| (pane.at, pane.size)).collect();
+                let at = beside(places, self.picture, size, em.round() as u32, &figures);
                 Some(Arc::new(Pane { at, size, texels }))
             }
             Err(why) => {
@@ -695,16 +742,53 @@ impl Panels {
     }
 }
 
+/// Where something of this size lies in the picture: at the first of `places` where it covers none of `others` (where each begins, and its size), or
+/// at the first.
+fn beside(places: &[Place], picture: [u32; 2], size: [u32; 2], margin: u32, others: &[([u32; 2], [u32; 2])]) -> [u32; 2] {
+    let free = [0, 1].map(|i| picture[i].saturating_sub(size[i]));
+    let at = |place: &Place| match place {
+        Place::Below => [free[0] / 2, free[1].saturating_sub(4 * margin)],
+        Place::Top => [free[0] / 2, margin.min(free[1])],
+        Place::Left => free.map(|n| margin.min(n)),
+        Place::Right => [free[0].saturating_sub(margin), margin.min(free[1])],
+    };
+    let covers = |at: &[u32; 2]| others.iter().any(|(its, much)| (0..2).all(|i| at[i] < its[i] + much[i] && its[i] < at[i] + size[i]));
+    places.iter().map(at).find(|at| !covers(at)).unwrap_or_else(|| at(&places[0]))
+}
+
 #[derive(Clone, Copy)]
 enum Place {
     /// In the middle, near the lower edge.
     Below,
     Left,
     Right,
+    /// In the middle, at the upper edge.
+    Top,
 }
+
+pub(crate) use f1::in_front;
 
 #[cfg(test)]
 mod tests {
+    use super::{Place, beside};
+
+    #[test]
+    fn the_box_of_f2_is_in_the_middle_and_makes_way_for_the_figures() {
+        let places = [Place::Top, Place::Left, Place::Right];
+        let at = |others: &[([u32; 2], [u32; 2])]| beside(&places, [1920, 1080], [600, 200], 20, others);
+        assert_eq!(at(&[]), [660, 20]);
+        // Figures in a corner leave the middle free; wide ones, or ones in the middle themselves, do not.
+        assert_eq!(at(&[([1600, 20], [300, 400])]), [660, 20]);
+        assert_eq!(at(&[([1200, 20], [700, 400])]), [20, 20]);
+        assert_eq!(at(&[([800, 20], [300, 40])]), [20, 20]);
+        assert_eq!(at(&[([20, 20], [700, 400])]), [1300, 20]);
+        // One that ends where the other begins does not cover it.
+        assert_eq!(at(&[([1260, 20], [600, 400])]), [660, 20]);
+        // Room nowhere: where it would be anyhow.
+        assert_eq!(at(&[([0, 0], [1920, 1080])]), [660, 20]);
+        assert_eq!(beside(&[Place::Below], [1920, 1080], [600, 200], 20, &[]), [660, 800]);
+    }
+
     #[test]
     fn the_first_four_keys_can_be_left_to_mods() {
         let free = |open, ours| (0x70..=0x7b).filter(|&key| super::left_alone(key, open, ours)).collect::<Vec<usize>>();
@@ -714,10 +798,48 @@ mod tests {
 
     #[test]
     fn f10_can_rest_as_long_as_f1_opens_the_menu() {
-        let rests = |open, panel_keys, opens| (0x70..=0x7b).filter(|&key| super::f10_rests(key, open, panel_keys, opens)).collect::<Vec<usize>>();
-        assert_eq!(rests(false, true, false), [0x79]);
-        assert!(rests(false, false, false).is_empty(), "with F1 left to mods F10 is the only way in");
-        assert!(rests(true, true, false).is_empty() && rests(false, true, true).is_empty());
+        let rests = |open, panel_keys, opens, bound, own| {
+            (0x70..=0x7b).filter(|&key| super::f10_rests(key, open, panel_keys, opens, bound, own)).collect::<Vec<usize>>()
+        };
+        assert_eq!(rests(false, true, false, true, false), [0x79]);
+        assert!(rests(false, false, false, true, false).is_empty(), "with F1 left to mods F10 is the only way in");
+        assert_eq!(rests(false, true, true, false, false), [0x79], "not a key of the menu: swallowed, so Windows' own menu stays shut");
+        assert!(rests(false, true, true, true, true).is_empty(), "chosen for another of Darner's actions");
+        assert!(rests(true, true, false, true, false).is_empty() && rests(false, true, true, true, false).is_empty());
+    }
+
+    #[test]
+    fn chosen_keys_do_what_the_usual_ones_did() {
+        let said = |which| match which {
+            OwnKey::Limits => vec![0x78],
+            OwnKey::Stats => vec![0x75],
+            OwnKey::Fps => vec![0x76],
+            OwnKey::Panels => vec![0x77],
+            OwnKey::Menu => vec![0x70],
+        };
+        assert_eq!(
+            [0x78, 0x75, 0x76, 0x77, 0x70].map(|key| super::own_key(key, said)),
+            [Some(OwnKey::Limits), Some(OwnKey::Stats), Some(OwnKey::Fps), Some(OwnKey::Panels), None]
+        );
+        assert_eq!(super::wanted_with(&[0x78], &[0x78]), f1::TOGGLE);
+        assert_eq!(super::wanted_with(&[0x78], &[0x70]), 0, "F1 is no longer the menu");
+        assert_eq!(super::menu_keys_for(vec![], true), vec![0x79], "no key at all: F10 stays the way in");
+        assert_eq!(super::menu_keys_for(vec![], false), vec![0x79]);
+        assert_eq!(super::menu_keys_for(vec![0x78], true), vec![0x78]);
+        assert_eq!(super::menu_keys_for(vec![0x78], false), vec![0x78, 0x79]);
+        assert!(super::f10_opens(true, false) && super::f10_opens(false, true) && !super::f10_opens(false, false));
+        assert_eq!(super::wanted_with(&[0x78], &[0x26, 0x78]), f1::UP | f1::TOGGLE);
+    }
+
+    #[test]
+    fn typing_in_a_text_box_keeps_letters_and_numbers_for_the_box() {
+        let said = |which| if which == OwnKey::Fps { vec![b'P'] } else { Vec::new() };
+        assert_eq!(super::own_key(b'P' as usize, said), Some(OwnKey::Fps));
+        assert_eq!(super::own_key_for(b'P' as usize, said, true), None);
+        assert_eq!(super::own_key_for(0x71, |_| vec![0x71], true), Some(OwnKey::Limits), "function keys still act");
+        assert_eq!(super::wanted_with(&[b'P'], &super::keys_for_menu(&[b'P'], true)), 0);
+        assert_eq!(super::wanted_with(&[b'P'], &super::keys_for_menu(&[b'P'], false)), f1::TOGGLE);
+        assert_eq!(super::wanted_with(&[b'P'], &super::keys_for_menu(&[b'P', 0x26], true)), f1::UP, "arrows still move");
     }
 
     use super::*;

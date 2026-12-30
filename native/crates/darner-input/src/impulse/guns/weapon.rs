@@ -80,6 +80,39 @@ pub fn held(title: usize) -> Option<u32> {
     u32_at(first.checked_add(u64::from(slot) * size + HASH)?).filter(|hash| *hash != 0)
 }
 
+/// Known firearm ids from the supplied trainer catalog (names are not duplicated).
+/// Other equipped weapons may still be identified by a captured gun trigger effect.
+pub(super) fn known_firearm(hash: u32) -> bool {
+    matches!(hash,
+        0xf591e1d5 | 0x63701876 | 0x63900e61 | 0x29eb8ae0 | 0xb46f4efe
+        | 0x362c337e | 0xb0942fb7 | 0x796a1f2a | 0x5875b5dc | 0x58a6daa2
+        | 0x9fcad864 | 0xa96d4140 | 0xa0f6d6a7 | 0x40c2bfb8 | 0x78f78bad
+        | 0x5ea6e528 | 0x3b209582 | 0x42a2194a | 0x9b877501 | 0xedda1bf8
+        | 0x241c85a2 | 0x817f229b | 0x73c0e6bd | 0xf238661c | 0x2e40179c
+        | 0xa4c51aae | 0x218cbd7d | 0x8a47693c | 0x62315124 | 0x6ee185ac
+        | 0xdd26fa33 | 0x3a7f4de1 | 0xf6a49c8c | 0xd20c3144 | 0x298d4e30
+        | 0x1cdd313e | 0x01b42dd9 | 0x5dd5e66d | 0xb371b958 | 0xacbf3e81
+        | 0xcf339c0d | 0x77080f3e | 0xf6f083a9 | 0x2f824957 | 0x13a8dc79
+        | 0xe685e32f | 0x3db03763 | 0xc4e9d4ed | 0x5694b416 | 0xd1882243
+        | 0xf2fb85f4 | 0x7115d13a | 0x1fef3cbd | 0x9a605b86)
+}
+
+/// Exclude both unarmed representations and the catalog's non-firearm items.
+pub(super) fn can_fire(hash: u32) -> bool {
+    !matches!(hash,
+        0 | 0xa271_9263 | 0x5595_784f
+        | 0x665a20b5 | 0x82ace2d4 | 0x300aea9f | 0xc24e18bf | 0x9bfbea47
+        | 0x517ab3f0 | 0x25eae03c | 0xc35c9bf1 | 0x48281305 | 0xa856495a
+        | 0x29e48687 | 0x304358ed | 0xe9578d10 | 0x8d6185fc | 0x98e79c22
+        | 0x3bb4edf6 | 0xd5b28de0 | 0x92b24a47 | 0x4969611c | 0xd39bacd9
+        | 0xec26da4a | 0xbb98e9a9 | 0x1f1a340c | 0x74fbf8d2 | 0x0208ac5f
+        | 0x1d1eabbb | 0x2b14d923 | 0x6b992eee | 0xed6e6008 | 0x72e7b75c
+        | 0x2edafb4b | 0x2ada4ba0 | 0x25dcbacc | 0xfb1f3128 | 0x027df103
+        | 0x44b3e022 | 0xa17b7528 | 0x3def9f33 | 0x7b806ace | 0xc64cc482
+        | 0x8a545ec9 | 0x535741a4 | 0x9b1c613c | 0xa6023444 | 0xccca787d
+        | 0xa2fb1cae | 0xd17e2826)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

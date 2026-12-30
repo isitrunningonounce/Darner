@@ -188,10 +188,12 @@ impl Recorder {
         let list = self.list();
         // SAFETY: the caller's; a plan that stays, made with its signature; memory and programs that live until no list uses them.
         unsafe {
-            if !self.arguments_of(&list, pipe, &beside.signature, beside.plan, 0) {
+            if !self.arguments_of(&list, pipe, &beside.signature, beside.plan, 0, None) {
                 return false;
             }
             self.set(&list, 1, beside.world, Kind::Unordered, tracer.world_at());
+            // The bindings above can be recorded by a worker. Finish them before direct barriers and dispatches.
+            self.flush_offload();
             self.tracker.emit(&list);
             tracer::all_is_seen(&list);
             for (name, state, [x, y, z]) in beside.runs(jobs) {

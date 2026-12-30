@@ -20,9 +20,12 @@ pub mod first_person;
 mod hair_shadow;
 mod instance_list;
 pub(crate) mod jobs;
+mod looks;
 pub mod map_cursor;
+pub(crate) mod job_room;
 pub(crate) mod object_room;
 pub(crate) mod order;
+pub(crate) mod parallel;
 pub mod rain;
 mod rain_range;
 mod ranges;
@@ -117,7 +120,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         order::install(base, hooks)?;
         effects::install(base)?;
         first_person::install(base, hooks)?;
-        view_angle::install(base)?;
+        view_angle::install(base);
         crowds::install(base, hooks)?;
         car_detail::install(base, hooks)?;
         rain_range::install(base, hooks)?;
@@ -126,6 +129,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         requests::install(base)?;
         uploads::install(base)?;
         object_room::install(base)?;
+        job_room::install(base)?;
         event_room::install(base)?;
         shared_shader::install(base)?;
         water_order::install(base)?;
@@ -134,6 +138,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     cutscene_bars::install(base);
     // SAFETY: by contract.
     unsafe { cutscene_question::install(base) };
+    // SAFETY: as above.
+    unsafe { looks::install(base) };
     // SAFETY: by contract.
     unsafe { finer::install(base) };
     // (Ends of the game players met, kept from happening.)

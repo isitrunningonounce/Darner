@@ -63,7 +63,7 @@ impl Opt {
 /// The row of the engine's own temporal anti-aliasing ([`Opt::for_engine`]).
 const TAA: &str = "taa";
 
-/// Whether DLSS or FSR upscales, as far as the player's choice goes (nothing chosen: one of them does).
+/// Whether DLSS, FSR or XeSS upscales, as far as the player's choice goes (nothing chosen: one of them does).
 fn upscaled(opts: &[Opt]) -> bool {
     opts.iter().find(|o| o.def.target == Target::Upscaler).and_then(Opt::value) != Some(0.0)
 }
@@ -295,7 +295,7 @@ pub fn load(path: PathBuf) {
     let [now, later] = [now, later].map(|some| some.into_iter().filter_map(|o| Some((o.def.key, o.text(o.value()?)))).collect::<Vec<_>>());
     crate::session::settings(&path, &now, &later, opts.len());
     opts.iter().for_each(tell);
-    let layered = crate::render::warp::meant();
+    let layered = apart(crate::render::warp::meant(), crate::render::generate::meant());
     *state() = Some(State { path, unread, turned_off, opts, output: None, layered, changed: Vec::new(), applied_lod: None });
 }
 
@@ -319,13 +319,24 @@ fn loss(path: &Path) -> PathBuf {
 }
 
 /// The card's device is gone, and an option that is on or raised may be why: the next start turns it off, or has it at its default where it has no
-/// "off". Each of `rows` names some that go together, and only those of the first row with one that is on or raised count. (The program ends now.)
-pub(crate) fn off_after_loss(rows: &[&str]) {
+/// "off". `named`: the card's own report says so, otherwise it is only a precaution. Each of `rows` names some that go
+/// together, and only those of the first row with one that is on or raised count. (The program ends now.)
+pub(crate) fn off_after_loss(rows: &[&str], named: bool) {
     // (Whoever has the settings now may never give them back.)
     let Some(path) = STATE.try_lock().ok().and_then(|s| s.as_ref().map(|s| loss(&s.path))) else { return };
+    let why = lost_with(rows, named);
     match std::fs::write(&path, rows.join("\n")) {
-        Ok(()) => tracing::warn!("settings: the card was lost at something that only {} can bring: the next start is without what is on or raised of it", rows.join(", or ")),
-        Err(e) => tracing::warn!("settings: the card was lost at something that only {} can bring, which the next start does not know: {e}", rows.join(", or ")),
+        Ok(()) => tracing::warn!("settings: {why}: the next start is without what is on or raised of it"),
+        Err(e) => tracing::warn!("settings: {why}, which the next start does not know: {e}"),
+    }
+}
+
+fn lost_with(rows: &[&str], named: bool) -> String {
+    let rows = rows.join(", or ");
+    if named {
+        format!("the card was lost at something that only {rows} can bring")
+    } else {
+        format!("the card was lost while {rows} was on, and nothing says at what (a precaution, not a cause)")
     }
 }
 
@@ -495,6 +506,11 @@ pub fn screenshot_folder() -> &'static str {
 
 pub(crate) fn wanted(target: Target) -> Option<f64> {
     state().as_ref()?.opts.iter().find(|o| o.def.target == target)?.value()
+}
+
+/// The player wants nothing on the engine's async compute queues (`async_compute_enabled`; without a choice the engine keeps them).
+pub(crate) fn no_async_compute() -> bool {
+    state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == "async_compute_enabled")?.value()) == Some(0.0)
 }
 
 /// Whether one of the engine's effects of the screen stays.
@@ -903,18 +919,30 @@ unsafe fn rate(block: Block) -> Option<u32> {
 /// The output whose picture is as large as the engine's usual interface.
 const INTERFACE: (u32, u32) = (3840, 2160);
 
-/// Whether Frame Warp turns the interface with the scene until the next start, because it was turned on after this one.
-pub(crate) fn warp_waits() -> bool {
-    let at_start = state().as_ref().map(|s| (s.output, s.layered));
-    at_start.is_some_and(|(output, layered)| warp_is_late(output, layered, crate::render::warp::meant()))
+/// Whether the interface must lie apart from the scene at any size: Frame Warp would turn it with the scene, and generated pictures would smear the radar
+/// and the texts along with what moves behind them.
+fn apart(warp: bool, generated: bool) -> bool {
+    warp || generated
 }
 
-fn warp_is_late(output: Option<(u32, u32)>, layered: bool, warp: bool) -> bool {
-    warp && !layered && output == Some(INTERFACE)
+/// Whether the row `key` (Frame Warp or frame generation) takes the interface along with the scene until the next start, because it was turned on after
+/// this one.
+pub(crate) fn interface_waits(key: &str) -> bool {
+    let on = match key {
+        "frame_warp" => crate::render::warp::meant(),
+        "frame_generation" => crate::render::generate::meant(),
+        _ => false,
+    };
+    let at_start = state().as_ref().map(|s| (s.output, s.layered));
+    at_start.is_some_and(|(output, layered)| is_late(output, layered, on))
+}
+
+fn is_late(output: Option<(u32, u32)>, layered: bool, on: bool) -> bool {
+    on && !layered && output == Some(INTERFACE)
 }
 
 /// Keep the interface dimensions in agreement with the back buffer allocation. An output of [`INTERFACE`] has no picture for the interface alone
-/// unless Frame Warp was on at the start (`layered`), which would turn it with the scene.
+/// unless Frame Warp or frame generation was on at the start (`layered`: [`apart`]).
 ///
 /// # Safety
 /// As for [`applying`].
@@ -999,6 +1027,85 @@ extern "system" fn apply(manager: usize, block: *mut u8, flag: u32) -> u64 {
     }
 }
 
+/// The engine's own HDR black level (0 to 100) in its settings.
+const BLACK_LEVEL: usize = 0x488;
+
+/// The engine works out its HDR picture (how bright, how dark, the peak) only when one of these settings changes: +0x25f3140 compares what was with
+/// what is. What it works out at the start is lost, so the picture stays too dark until the player moves one of the sliders in its menu, while that
+/// shows the saved values. Once the world is there, the black level therefore goes one step off and back. (The engine takes it in steps of five: that
+/// is not seen.) That such a step is what helps was found by VODKA.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum HdrStep {
+    Waits,
+    /// The level it had, and the one the engine was given.
+    Off { from: u32, to: u32 },
+    Done,
+}
+
+impl HdrStep {
+    /// What comes next with the engine at `level`, and what it is to be given for that.
+    fn next(self, level: u32) -> (HdrStep, Option<u32>) {
+        match self {
+            // (What cannot be is left alone.)
+            HdrStep::Waits if level > 100 => (HdrStep::Done, None),
+            HdrStep::Waits => {
+                // (Within the same five, for that is all the engine sees; 100 has no other.)
+                let to = if level % 5 == 4 || level == 100 { level - 1 } else { level + 1 };
+                (HdrStep::Off { from: level, to }, Some(to))
+            }
+            HdrStep::Off { from, to } if level == to => (HdrStep::Done, Some(from)),
+            // The player was at it meanwhile, which does the same; or the engine did not take it.
+            HdrStep::Off { .. } | HdrStep::Done => (HdrStep::Done, None),
+        }
+    }
+}
+
+/// Has the engine work out its HDR picture, once ([`HdrStep`]).
+///
+/// # Safety
+/// As for [`hand_over`].
+unsafe fn hdr_takes_its_settings(manager: usize, m: &SettingsManager) {
+    static STEP: Mutex<HdrStep> = Mutex::new(HdrStep::Waits);
+    static SEEN: OnceLock<Instant> = OnceLock::new();
+    let mut step = STEP.lock().unwrap_or_else(PoisonError::into_inner);
+    if *step == HdrStep::Done || !crate::render::hdr::on() || !crate::render::frames::world_drawn() {
+        return;
+    }
+    // SAFETY: by contract.
+    if SEEN.get_or_init(Instant::now).elapsed() < Duration::from_secs(2) || unsafe { waits(manager, m) } {
+        return;
+    }
+    // SAFETY: by contract; the field is this build's.
+    let level = unsafe { Block((manager + m.current_at) as *mut u8).get(BLACK_LEVEL, Kind::U32) } as u32;
+    let (next, given) = step.next(level);
+    *step = next;
+    drop(step);
+    let Some(to) = given else {
+        tracing::info!("settings: the engine's HDR black level is {level} now, and stays");
+        return;
+    };
+    // SAFETY: by contract; the field is this build's.
+    let took = unsafe { give(manager, m, |block| block.put(BLACK_LEVEL, Kind::U32, to.into())) };
+    tracing::info!("settings: HDR: the engine works out its picture anew: black level {level} -> {to}{}", if took { "" } else { " (it has that already)" });
+}
+
+/// Gives the engine a copy of its current settings with something else in it. Whether it changes them.
+///
+/// # Safety
+/// As for [`hand_over`].
+unsafe fn give(manager: usize, m: &SettingsManager, other: impl FnOnce(Block)) -> bool {
+    let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+    let block = copy.as_mut_ptr().cast::<u8>();
+    // SAFETY: as many bytes on both sides, and the copy is ours alone; the function in the keeper's own table, which copies the block.
+    unsafe {
+        std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE);
+        other(Block(block));
+        let table = (manager as *const usize).read();
+        let take: extern "system" fn(usize, *const u8) -> u8 = std::mem::transmute(((table + m.set_slot) as *const usize).read());
+        take(manager, block) & 1 != 0
+    }
+}
+
 /// Something waits for the engine to hear of it.
 static CHANGED: AtomicBool = AtomicBool::new(false);
 static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -1075,7 +1182,10 @@ extern "system" fn asked(manager: usize) -> u64 {
     }
     if let Some(m) = engine::places().ok().and_then(|places| places.settings.as_ref()) {
         // SAFETY: as above.
-        unsafe { look(manager, m) };
+        unsafe {
+            hdr_takes_its_settings(manager, m);
+            look(manager, m);
+        }
     }
     // SAFETY: the engine's function, with its own argument.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(ASKED.load(Relaxed)) };
@@ -1174,6 +1284,21 @@ mod tests {
 
     use super::*;
     use std::os::windows::fs::OpenOptionsExt as _;
+
+    #[test]
+    fn the_hdr_picture_is_worked_out_anew_once_and_the_level_comes_back() {
+        for level in 0..=100 {
+            let (off, Some(to)) = HdrStep::Waits.next(level) else { panic!("{level}: nothing is given") };
+            assert!(to != level && to <= 100, "{level} -> {to}");
+            assert!(to / 5 == level / 5 || level == 100, "{level} -> {to} is seen");
+            assert_eq!(off.next(to), (HdrStep::Done, Some(level)));
+            // The engine did not take it, or the player moved the slider: it is left alone.
+            assert_eq!(off.next(level), (HdrStep::Done, None));
+            assert_eq!(off.next(if level < 50 { 80 } else { 20 }), (HdrStep::Done, None));
+        }
+        assert_eq!(HdrStep::Waits.next(4_000_000), (HdrStep::Done, None));
+        assert_eq!(HdrStep::Done.next(50), (HdrStep::Done, None));
+    }
 
     fn opts(text: &str) -> Vec<Opt> {
         let mut all = options(Path::new("settings.ini"), &file::File::parse(text));
@@ -1336,7 +1461,7 @@ mod tests {
         assert_eq!((value("nvapi_cvv"), value("frame_warp"), value("frame_warp_reach")), (Some(1.0), Some(1.0), Some(2.5)));
         assert_eq!((value("upscaler"), value("frame_generator"), value("frame_generation")), (None, None, Some(5.0)));
         let mut before = opts("upscaler = XeSS\nframe_generator = xess\nframe_generation = 2x\n");
-        assert_eq!(["upscaler", "frame_generator", "frame_generation"].map(|key| opt(&mut before, key).value()), [None, Some(5.0), Some(1.0)]);
+        assert_eq!(["upscaler", "frame_generator", "frame_generation"].map(|key| opt(&mut before, key).value()), [Some(4.0), Some(5.0), Some(1.0)]);
         assert_eq!(opt(&mut opts("upscaler = dlss-rr\n"), "upscaler").value(), opt(&mut opts("upscaler = dlss\n"), "upscaler").value());
         assert!(opt(&mut opts("upscaler = DLSS-RR\n"), "upscaler").value().is_some());
         let mut file = file::File::parse(theirs);
@@ -1351,7 +1476,11 @@ mod tests {
         // The names from before.
         let mut all = opts("lod_scale = 2\ndraw_scale = 50%\n");
         assert_eq!((opt(&mut all, "object_detail_distance").value(), opt(&mut all, "draw_distance").value()), (Some(2.0), Some(0.5)));
-        assert!(!anothers_key("who") && anothers_key("language"));
+        assert!(!anothers_key("who") && anothers_key("language") && anothers_key("mfg_unlocker"));
+        // Classic's names for DLSS's models: its `auto` is the default, and the models NVIDIA dropped are nothing here.
+        let model = SETTINGS.iter().find(|s| s.key == "dlss_preset").unwrap();
+        assert_eq!(choice(model, value_today(model.key, "auto")), Some(None));
+        assert!(anothers_value(model.key, "e") && anothers_value(model.key, "F") && !anothers_value(model.key, "k"));
     }
 
     #[test]
@@ -1441,7 +1570,7 @@ mod tests {
             b.put(height_at, Kind::U32, 2160.0);
             assert!(applying(&mut s, b).unwrap().ends_with("the picture is 3840x2160"));
             assert_eq!(b.get(0x638, Kind::Bool), 0.0);
-            // Unless Frame Warp was on at the start: turned on later it waits for the next, as the engine has made its pictures.
+            // Unless Frame Warp or frame generation was on at the start: turned on later it waits for the next, as the engine has made its pictures.
             opt(&mut s.opts, "frame_warp").pick = Some(1);
             applying(&mut s, b);
             assert_eq!(b.get(0x638, Kind::Bool), 0.0);
@@ -1585,6 +1714,12 @@ mod tests {
     }
 
     #[test]
+    fn a_guess_is_not_told_as_a_finding() {
+        assert!(lost_with(&["a", "b"], true).ends_with("only a, or b can bring"));
+        assert!(lost_with(&["neural_rendering"], false).contains("not a cause"));
+    }
+
+    #[test]
     fn what_the_card_was_lost_with_is_off_at_the_next_start_and_only_then() {
         let at = std::env::temp_dir().join(format!("hustler-lost-{}", std::process::id()));
         std::fs::create_dir_all(&at).unwrap();
@@ -1646,9 +1781,12 @@ mod tests {
         assert!(in_vain(Target::HudScale, (3840, 2160), false) && !in_vain(Target::HudScale, (2560, 1440), false));
         assert!(!in_vain(Target::HudScale, (3840, 2160), true));
         // Turned on after the start, at the one size where that matters.
-        assert!(warp_is_late(Some((3840, 2160)), false, true));
-        assert!(!warp_is_late(Some((3840, 2160)), true, true) && !warp_is_late(Some((3840, 2160)), false, false));
-        assert!(!warp_is_late(Some((2560, 1440)), false, true) && !warp_is_late(None, false, true));
+        assert!(is_late(Some((3840, 2160)), false, true));
+        assert!(!is_late(Some((3840, 2160)), true, true) && !is_late(Some((3840, 2160)), false, false));
+        assert!(!is_late(Some((2560, 1440)), false, true) && !is_late(None, false, true));
+        // Either of the two is enough, and neither leaves it to the engine.
+        assert_eq!([(false, false), (true, false), (false, true), (true, true)].map(|(warp, generated)| apart(warp, generated)), [false, true, true, true]);
+        assert!(!interface_waits("upscaler"));
     }
 
     #[test]

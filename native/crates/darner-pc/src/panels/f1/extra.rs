@@ -205,6 +205,41 @@ const VIBRATION_STRENGTHS: &[(&str, &str)] = &[
     ("0", "0%"),
 ];
 
+/// The added trigger feedback options use 10-percentage-point menu steps.
+const VIBRATION_FEEDBACK_STEPS: &[(&str, &str)] = &[
+    ("100", "100%"), ("90", "90%"), ("80", "80%"), ("70", "70%"), ("60", "60%"), ("50", "50%"), ("40", "40%"), ("30", "30%"), ("20", "20%"), ("10", "10%"), ("0", "0%"),
+];
+
+/// Preserve the exact saved percentage if it was set outside the menu.
+pub(super) fn feedback_strength_value(o: &Start) -> Option<f32> {
+    if o.values == VIBRATION_FEEDBACK_STEPS {
+        darner_input::vibration::strength_value(o.key)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn trigger_feedback_menu_uses_ten_percent_steps() {
+    for key in [
+        "vibration_gunfire_strength", "vibration_gunfire_duration", "vibration_aim_strength", "vibration_vehicle_strength", "vibration_driving_strength",
+    ] {
+        let row = STARTS.iter().find(|o| o.key == key).unwrap();
+        assert_eq!(row.values.len(), 11);
+        for (i, (value, label)) in row.values.iter().enumerate() {
+            let expected = 100 - i * 10;
+            assert_eq!(value.parse::<usize>().unwrap(), expected);
+            assert_eq!(*label, format!("{expected}%"));
+        }
+        assert_eq!(row.values[default_of(row)].0.parse::<f32>().unwrap(),
+            darner_input::vibration::strength_default(key).unwrap());
+    }
+    for key in ["vibration_strength", "trigger_vibration_strength"] {
+        assert_eq!(STARTS.iter().find(|o| o.key == key).unwrap().values.len(), 101);
+    }
+}
+
 /// The step keys' steps: 5 % (the default) first.
 const STRENGTH_STEPS: &[(&str, &str)] = &[("5", "5%"), ("1", "1%"), ("2", "2%"), ("10", "10%"), ("20", "20%"), ("25", "25%")];
 
@@ -280,6 +315,11 @@ pub(super) const STARTS: &[Start] = &[
     // switches of what makes the pads vibrate (`gameinput::vibration`).
     Start { key: "vibration_strength", store: Store::Controls, values: VIBRATION_STRENGTHS, first: None },
     Start { key: "trigger_vibration_strength", store: Store::Controls, values: VIBRATION_STRENGTHS, first: None },
+    Start { key: "vibration_gunfire_strength", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
+    Start { key: "vibration_gunfire_duration", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
+    Start { key: "vibration_aim_strength", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
+    Start { key: "vibration_vehicle_strength", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
+    Start { key: "vibration_driving_strength", store: Store::Controls, values: VIBRATION_FEEDBACK_STEPS, first: None },
     Start { key: "vibration_game", store: Store::Controls, values: ON_OFF, first: None },
     Start { key: "vibration_braking", store: Store::Controls, values: ON_OFF, first: None },
     Start { key: "vibration_traction", store: Store::Controls, values: ON_OFF, first: None },
@@ -451,8 +491,10 @@ pub(super) const STARTS: &[Start] = &[
         store: Store::Menu,
         values: &[
             ("top-left", "look.corner.top_left"),
+            ("top-center", "look.corner.top_center"),
             ("top-right", "look.corner.top_right"),
             ("bottom-left", "look.corner.bottom_left"),
+            ("bottom-center", "look.corner.bottom_center"),
             ("bottom-right", "look.corner.bottom_right"),
         ],
         first: Some("DARNER_PANEL_CORNER"),
@@ -468,6 +510,12 @@ pub(super) const STARTS: &[Start] = &[
         store: Store::Menu,
         values: &[("darner", "Darner"), ("black", "look.color.black"), ("plum", "look.color.plum"), ("graphite", "look.color.graphite"), ("navy", "look.color.navy"), ("petrol", "look.color.petrol"), ("forest", "look.color.forest"), ("wine", "look.color.wine"), ("violet", "look.color.violet"), ("brown", "look.color.brown"), ("midnight", "look.color.midnight")],
         first: Some("DARNER_PANEL_COLOR"),
+    },
+    Start {
+        key: "panel_font",
+        store: Store::Menu,
+        values: &[("bahnschrift", "Bahnschrift"), ("consolas", "Consolas")],
+        first: Some("DARNER_PANEL_FONT"),
     },
     Start { key: "panel_small_detail", store: Store::Menu, values: ON_OFF, first: Some("DARNER_PANEL_SMALL_DETAIL") },
     Start {
@@ -658,6 +706,8 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "f10_key", store: Store::Menu, values: ON_OFF, first: None },
     // The game is silent while another window is in front (`darner_sound::quiet_behind`).
     Start { key: "quiet_behind", store: Store::Menu, values: OFF_ON, first: None },
+    // Fewer frames while another window is in front (`crate::render::behind`).
+    Start { key: "fps_behind", store: Store::Menu, values: &[("0", "menu.choice.off"), ("60", "60 FPS"), ("30", "30 FPS")], first: None },
     // The small window while the picture waits for shaders (`crate::panels::building`).
     Start { key: "building_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
     Start { key: "cutscene_gate", store: Store::Menu, values: OFF_ON, first: Some("DARNER_CUTSCENE_GATE") },
@@ -695,7 +745,12 @@ pub(super) const STARTS: &[Start] = &[
     // F1 > Display and info > Achievements: off, none are kept or shown and the
     // pause menu has no Achievements entry (`crate::panels::f1::base::achievements::enabled`), from the next start.
     Start { key: "achievements", store: Store::Menu, values: ON_OFF, first: Some("DARNER_ACHIEVEMENTS") },
-    Start { key: "pause_entries", store: Store::Menu, values: ON_OFF, first: Some("DARNER_PAUSE_ENTRIES") },
+    Start {
+        key: "pause_entries",
+        store: Store::Menu,
+        values: &[("1", "menu.choice.on"), ("achievements", "look.pause_entries.achievements"), ("0", "menu.choice.off")],
+        first: Some("DARNER_PAUSE_ENTRIES"),
+    },
     // F1 > Display and info > Screenshots: where the screenshot key saves
     // (`crate::panels::f1::base::modules::display`, read at each shot).
     Start {
@@ -832,6 +887,13 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "heat_haze", store: Store::Menu, values: ON_OFF, first: Some("DARNER_NO_HEAT_HAZE") },
     // The pattern in fog and smoke evened out (`crate::render::smooth`): on by default, at once.
     Start { key: "fog_filter", store: Store::Menu, values: ON_OFF, first: Some("DARNER_FOG_FILTER") },
+    // How wide strands of hair are with DLSS (`crate::render::hair`): at once.
+    Start {
+        key: "hair",
+        store: Store::Menu,
+        values: &[("fine", "look.start.hair.fine"), ("softer", "look.start.hair.softer"), ("game", "look.start.hair.game")],
+        first: Some("DARNER_PC_RENDER_HAIR"),
+    },
     // DLSS Ray Reconstruction (`DARNER_RR=1`): off by default, at the next start.
     Start { key: "ray_reconstruction", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RR") },
     // Its model (`DARNER_RR_PRESET`): NGX's own pick by default, shown as F (what it picks on a
@@ -857,6 +919,8 @@ pub(super) const STARTS: &[Start] = &[
         first: None,
     },
     Start { key: "vipt_split", store: Store::Menu, values: OFF_ON, first: None },
+    // The glass of one beer bottle gets the numbers its material lacks (`crate::render::glass`): off by default, at once.
+    Start { key: "glass_color", store: Store::Menu, values: OFF_ON, first: Some("DARNER_GLASS_COLOR") },
     Start {
         key: "weather",
         store: Store::Menu,
@@ -1011,9 +1075,27 @@ fn vibration_now(o: &Start, key: &str) -> usize {
     use crate::panels::f1::base::modules::gameinput::vibration;
     let _ = mouse::look_sensitivity(); // reads controls.ini the first time
     match vibration::source_of(key) {
-        Some(source) => usize::from(!vibration::on(source)),
-        None if key == vibration::TRIGGER_KEY => nearest(o, vibration::trigger_strength()),
-        None => nearest(o, vibration::strength()),
+        Some(source) => vibration_switch_index(o.values, vibration::on(source)),
+        None => nearest(o, vibration::strength_value(key).unwrap_or_else(vibration::strength)),
+    }
+}
+
+/// Look up the value rather than assuming that every switch is ordered On, Off.
+fn vibration_switch_index(values: &[(&str, &str)], on: bool) -> usize {
+    let value = if on { "1" } else { "0" };
+    values.iter().position(|(v, _)| *v == value).unwrap_or(0)
+}
+
+#[cfg(test)]
+#[test]
+fn vibration_switch_indices_follow_the_row_order() {
+    for (choices, off, on) in [(OFF_ON, 0, 1), (ON_OFF, 1, 0)] {
+        assert_eq!(vibration_switch_index(choices, false), off);
+        assert_eq!(vibration_switch_index(choices, true), on);
+        let next = (vibration_switch_index(choices, false) + 1) % choices.len();
+        assert_eq!(choices[next].0, "1");
+        let next = (vibration_switch_index(choices, true) + 1) % choices.len();
+        assert_eq!(choices[next].0, "0");
     }
 }
 
@@ -1031,8 +1113,14 @@ fn nearest(o: &Start, now: f32) -> usize {
 
 /// The value an option has when the file has none: the first, but for the panels' size, whose
 /// default (100 %) is in the middle so that smaller sizes come before it.
-fn default_of(o: &Start) -> usize {
-    if o.key == "panel_scale" { o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0) } else { 0 }
+pub(super) fn default_of(o: &Start) -> usize {
+    if let Some(default) = darner_input::vibration::strength_default(o.key) {
+        nearest(o, default)
+    } else if o.key == "panel_scale" {
+        o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0)
+    } else {
+        0
+    }
 }
 
 /// Whether what goes first (the environment, the command line) fixes the option.
@@ -1209,6 +1297,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "mod_keys",
     "f10_key",
     "quiet_behind",
+    "fps_behind",
     "building_notice",
     "pace",
     "screenshot_folder",
@@ -1442,6 +1531,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     }
     if o.key == "f10_key" {
         crate::panels::let_f10(value == "1");
+        return;
+    }
+    if o.key == "fps_behind" {
+        crate::render::behind::limit(value.parse().ok());
         return;
     }
     if o.key == "quiet_behind" {

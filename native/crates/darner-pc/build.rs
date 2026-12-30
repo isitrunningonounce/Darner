@@ -251,6 +251,38 @@ fn usual() {
     std::fs::write(Path::new(&std::env::var_os("OUT_DIR").unwrap()).join("usual.bin"), names).expect("writing usual.bin");
 }
 
+/// Every `DARNER_...` name a program of this version reads (`src/unread.rs`): the literals in the game's own crates, darner.exe's and those they share.
+/// The old engine's two crates are left out: what only they read does nothing here.
+fn switches() {
+    fn look(dir: &Path, names: &mut std::collections::BTreeSet<String>) {
+        println!("cargo:rerun-if-changed={}", dir.display());
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !["darner-gpu", "darner-hle", "target"].contains(&name.as_str()) {
+                    look(&path, names);
+                }
+            } else if name.ends_with(".rs") && name != "unread.rs" {
+                let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                for piece in text.split("\"DARNER_").skip(1) {
+                    let end = piece.find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')).unwrap_or(piece.len());
+                    if end > 0 && piece[end..].starts_with('"') {
+                        names.insert(format!("DARNER_{}", &piece[..end]));
+                    }
+                }
+            }
+        }
+    }
+    let mut names = std::collections::BTreeSet::new();
+    for dir in ["../../crates", "../../apps", "../../../crates", "../../../apps"] {
+        look(Path::new(dir), &mut names);
+    }
+    let names: Vec<_> = names.into_iter().collect();
+    let out = std::env::var_os("OUT_DIR").unwrap();
+    std::fs::write(Path::new(&out).join("switches.rs"), format!("const READ: &[&str] = &{names:?};\n")).expect("writing switches.rs");
+}
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(darner_profile_train)");
     println!("cargo:rerun-if-env-changed=DARNER_PROFILE_TRAIN");
@@ -262,6 +294,7 @@ fn main() {
     build_vipt::write();
     forwarder();
     usual();
+    switches();
     let dir = Path::new("../../../locales");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut files: Vec<_> = std::fs::read_dir(dir)

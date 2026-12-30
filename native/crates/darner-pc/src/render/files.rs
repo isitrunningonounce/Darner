@@ -64,6 +64,8 @@ const CAPTURE_HEADROOM: u64 = 128 << 20;
 /// How often memory of snapshots nobody has any more is given back, and for how many textures at once room is made ([`Files::work_keeps`]).
 const ASIDE_TIDY: Duration = Duration::from_millis(250);
 const ASIDE_MANY: usize = 64;
+/// The books are held for so many entries of the RAM cache at a time while it gets smaller.
+const CLEARED_AT_ONCE: usize = 64;
 /// How many bytes of textures leaving VRAM may wait in VRAM for their snapshot copy at the same time.
 const CAPTURE_PENDING_MAX: u64 = 256 << 20;
 
@@ -291,6 +293,10 @@ struct HostCache {
     resident_bytes: u64,
     resident_peak: u64,
     started: Instant,
+    /// [`Files::clear`] keeps it within its bytes, not this.
+    cleared_by_chunks: bool,
+    /// Which entries' rows lie in which chunk.
+    chunks: Chunks,
 }
 
 struct HostEntry {
@@ -328,6 +334,8 @@ impl Default for HostCache {
             resident_bytes: 0,
             resident_peak: 0,
             started: Instant::now(),
+            cleared_by_chunks: false,
+            chunks: Chunks::default(),
         }
     }
 }
@@ -414,6 +422,9 @@ impl HostCache {
     fn unlink(&mut self, id: (Name, Key)) -> Option<HostEntry> {
         let e = self.entries.remove(&id)?;
         self.lru.remove(&e.order);
+        if let Some((chunk, bytes, _)) = e.snap.place() {
+            self.chunks.remove(chunk, id, bytes, e.order.0);
+        }
         self.bytes = self.bytes.saturating_sub(e.bytes);
         if e.resident {
             self.resident_bytes = self.resident_bytes.saturating_sub(e.bytes);
@@ -466,6 +477,10 @@ impl HostCache {
         self.lru.remove(&old_order);
         self.lru.insert(order, id);
         if let Some(e) = self.entries.get_mut(&id) {
+            if let Some((chunk, bytes, _)) = e.snap.place() {
+                self.chunks.remove(chunk, id, bytes, old_order.0);
+                self.chunks.add(chunk, id, bytes, tick);
+            }
             e.order = order;
             e.last_tick = tick;
             e.resident = false;
@@ -518,6 +533,9 @@ impl HostCache {
         }
         self.since += 1;
         let order = (tick, self.since);
+        if let Some((chunk, bytes, _)) = snap.place() {
+            self.chunks.add(chunk, id, bytes, tick);
+        }
         self.entries.insert(id, HostEntry { snap: Arc::new(snap), order, bytes, last_tick: tick, resident: false });
         self.lru.insert(order, id);
         self.bytes += bytes;
@@ -545,7 +563,32 @@ impl HostCache {
         self.trim_to(self.allowed(), released);
     }
 
+    /// See [`Chunks::cheapest`].
+    fn cheapest(&self, card: &[(u64, u64, u64)], may: impl Fn(u64, u64) -> bool) -> Option<(u64, Vec<(Name, Key)>)> {
+        let held = |id: &(Name, Key)| self.entries.get(id).is_none_or(|e| Arc::strong_count(&e.snap) > 1 || e.snap.place().is_some_and(|p| p.2));
+        self.chunks.cheapest(card, self.tick(), HOST_TTL.as_secs(), may, held)
+    }
+
+    /// Those of these that still lie in this chunk, out of the cache.
+    fn evict_from(&mut self, chunk: u64, ids: &[(Name, Key)]) -> Vec<Arc<HostSnapshot>> {
+        let mut gone = Vec::with_capacity(ids.len());
+        for &id in ids {
+            if self.entries.get(&id).and_then(|e| e.snap.place()).is_some_and(|(at, ..)| at == chunk)
+                && let Some(e) = self.unlink(id)
+            {
+                self.capacity_evicted += 1;
+                self.capacity_evicted_bytes += e.bytes;
+                gone.push(e.snap);
+            }
+        }
+        self.publish();
+        gone
+    }
+
     fn trim_to(&mut self, allowed: u64, released: &mut Vec<Arc<HostSnapshot>>) {
+        if self.cleared_by_chunks {
+            return self.publish();
+        }
         while self.bytes > allowed {
             let Some((_, &id)) = self.lru.first_key_value() else { break };
             let Some(e) = self.unlink(id) else { break };
@@ -578,6 +621,71 @@ impl HostCache {
             self.resident_bytes >> 20,
             self.resident_peak >> 20
         )
+    }
+}
+
+/// `DARNER_CLEAR_ROW_BY_ROW=1`: the thread that brings textures makes the cache smaller, the oldest texture first, as before.
+fn clear_row_by_row() -> bool {
+    static AS_BEFORE: OnceLock<bool> = OnceLock::new();
+    *AS_BEFORE.get_or_init(|| std::env::var("DARNER_CLEAR_ROW_BY_ROW").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// What lies in the chunks of the cache. Kept as entries come and go: a full cache makes room several times a second, and looking through all of its
+/// entries each time kept the books from the engine's threads.
+#[derive(Default)]
+struct Chunks(HashMap<u64, Inside>);
+
+#[derive(Default)]
+struct Inside {
+    ids: HashSet<(Name, Key)>,
+    bytes: u64,
+    /// The bytes of each times the second it left the card in.
+    times: u128,
+}
+
+impl Chunks {
+    fn add(&mut self, chunk: u64, id: (Name, Key), bytes: u64, tick: u64) {
+        let inside = self.0.entry(chunk).or_default();
+        if inside.ids.insert(id) {
+            inside.bytes += bytes;
+            inside.times += u128::from(bytes) * u128::from(tick);
+        }
+    }
+
+    /// (With the same `bytes` and `tick` as it was added.)
+    fn remove(&mut self, chunk: u64, id: (Name, Key), bytes: u64, tick: u64) {
+        let Some(inside) = self.0.get_mut(&chunk) else { return };
+        if inside.ids.remove(&id) {
+            inside.bytes -= bytes;
+            inside.times -= u128::from(bytes) * u128::from(tick);
+        }
+        if inside.ids.is_empty() {
+            self.0.remove(&chunk);
+        }
+    }
+
+    /// Of the `card`'s chunks (number, bytes, bytes dealt out) that `may` go (number, bytes), the one whose rows are the least loss for its size, and what
+    /// lies in it: the loss is their bytes times how long they would stay yet. One with rows somebody has just now (`held`), or with rows that are not in
+    /// the cache (they are on their way in or out), stays.
+    fn cheapest(
+        &self,
+        card: &[(u64, u64, u64)],
+        now: u64,
+        ttl: u64,
+        may: impl Fn(u64, u64) -> bool,
+        held: impl Fn(&(Name, Key)) -> bool,
+    ) -> Option<(u64, Vec<(Name, Key)>)> {
+        let mut all: Vec<(u128, u64)> = card
+            .iter()
+            .filter(|&&(id, bytes, _)| may(id, bytes))
+            .filter_map(|&(id, bytes, used)| {
+                let inside = self.0.get(&id).filter(|i| i.bytes >= used)?;
+                let stays = (u128::from(inside.bytes) * (u128::from(ttl) + 1) + inside.times).saturating_sub(u128::from(inside.bytes) * u128::from(now));
+                Some((stays * 1024 / u128::from(bytes.max(1)), id))
+            })
+            .collect();
+        all.sort_unstable();
+        all.into_iter().map(|(_, id)| (id, &self.0[&id].ids)).find(|(_, ids)| !ids.iter().any(&held)).map(|(id, ids)| (id, ids.iter().copied().collect()))
     }
 }
 
@@ -684,6 +792,18 @@ fn reserve(room: u64) -> u64 {
 /// Whether free memory is low enough that textures leaving the card are real pressure, not just the reserve being kept empty.
 fn under_pressure(room: u64, used: u64) -> bool {
     room.saturating_sub(used) < reserve(room) * 3 / 4
+}
+
+/// A change nothing is on its way for, for the log: what is asked of it and what it waits for.
+fn left_open(r: &Record, c: &Change) -> String {
+    let lacks = match (c.issued, c.open) {
+        (true, 0) => "the change before it".to_owned(),
+        (false, 0) => "the engine never said its reads are asked for".to_owned(),
+        (false, n) => format!("{n} reads not laid out, nor all asked for"),
+        (true, n) => format!("{n} reads not laid out"),
+    };
+    let from = if c.found { "on the card already" } else if c.host.is_some() { "kept beside the card" } else { "to be read" };
+    format!("levels {}.. of {:?} (had {}.., change {} of {}), {from}: {lacks}", c.first, r.layout.as_ref().map(|l| l.desc), r.latest.as_ref().map_or(0, |t| t.held), c.id, r.changed)
 }
 
 /// The levels a handle is to have next: from `first` on, of which `new` (from, up to) come with reads of their own.
@@ -1074,6 +1194,7 @@ impl Files {
         card.snapshot_set_limit(host_limit);
         let mut store = Store::default();
         store.host.allowed = host_limit;
+        store.host.cleared_by_chunks = !clear_row_by_row();
         Ok(Arc::new(Files {
             card,
             books: Mutex::new(Books { all: Vec::new(), free: VecDeque::new(), plain: BTreeMap::new(), store, leaving: VecDeque::new() }),
@@ -1668,6 +1789,11 @@ impl Files {
         self.done.1.notify_all();
     }
 
+    /// The fence of the queue that copies textures to the card.
+    pub(crate) fn fence(&self) -> &windows::Win32::Graphics::Direct3D12::ID3D12Fence {
+        self.card.fence()
+    }
+
     /// Sends textures to the card and shows them when they are there, until the process ends.
     pub(crate) fn work(&self) {
         self.ranks.join();
@@ -1710,6 +1836,7 @@ impl Files {
         }
         let asides = std::mem::take(&mut *lock(&self.asides.0));
         asides.into_iter().filter_map(|a| self.set_aside(a)).for_each(|c| self.card.send_capture(c));
+        self.clear();
         self.card.snapshot_trim();
         let mut worker = Worker::default();
         loop {
@@ -1811,7 +1938,13 @@ impl Files {
         books.store.host.publish();
         drop(books);
         drop(released);
-        if self.card.snapshot_stats().0 > allowed {
+        if !clear_row_by_row() {
+            // (Not here: this thread brings the textures the title's threads wait for, and a limit that falls by a gigabyte is much to clear.)
+            if self.card.snapshot_stats().0 > allowed {
+                let _asides = lock(&self.asides.0);
+                self.asides.1.notify_one();
+            }
+        } else if self.card.snapshot_stats().0 > allowed {
             // Free what expired first, so that enforcing the allocated pool limit does not evict the cache twice.
             self.card.snapshot_trim();
             while self.card.snapshot_stats().0 > allowed {
@@ -1824,6 +1957,79 @@ impl Files {
             lock(&self.asides.0).extend(asides);
             self.asides.1.notify_one();
         }
+    }
+
+    /// Makes the cache as small as it may be now. (On the thread that keeps the snapshots.)
+    fn clear(&self) {
+        let limit = self.card.snapshot_limit();
+        if clear_row_by_row() || self.card.snapshot_stats().0 <= limit {
+            return;
+        }
+        let since = Instant::now();
+        let had = self.card.snapshot_stats().0;
+        let (chunks, textures) = self.clear_to(limit);
+        let now = self.card.snapshot_stats().0;
+        if chunks == 0 && now > limit {
+            // (The card reads them all just now: the next turn looks again.)
+            return;
+        }
+        let over = self.card.snapshot_over().unwrap_or(since);
+        let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
+        tracing::info!(
+            "PC renderer: the RAM cache of textures was made smaller: {} MiB went, {chunks} chunks of it with {textures} textures, in {:.1} ms; {} MiB are left and {} allowed; it had been over that for {:.1} ms",
+            had.saturating_sub(now) >> 20,
+            ms(since),
+            now >> 20,
+            limit >> 20,
+            ms(over)
+        );
+    }
+
+    /// Takes whole chunks out of the cache until its memory is `limit` at most, and how many, with how many textures. Memory comes back only when nothing is
+    /// left in a chunk, and rows that were asked for again lie scattered over all of them: taking the oldest rows until chunks came free threw nearly
+    /// everything away. The books are held to choose a chunk, and for a few of its rows at a time.
+    fn clear_to(&self, limit: u64) -> (usize, usize) {
+        let enough = || self.card.snapshot_stats().0 <= limit;
+        self.card.snapshot_trim();
+        if enough() {
+            return (0, 0);
+        }
+        let (mut tried, mut textures) = (HashSet::new(), 0);
+        while !enough()
+            && let Some((chunk, ids)) = self.cheapest(|id, _| !tried.contains(&id))
+        {
+            textures += self.evict_chunk(chunk, &ids);
+            self.card.snapshot_trim();
+            tried.insert(chunk);
+        }
+        (tried.len(), textures)
+    }
+
+    /// The chunk to clear next, of those that `may` go (number, bytes), and what lies in it.
+    fn cheapest(&self, may: impl Fn(u64, u64) -> bool) -> Option<(u64, Vec<(Name, Key)>)> {
+        let card = self.card.snapshot_chunks();
+        self.books().store.host.cheapest(&card, may)
+    }
+
+    /// Takes these out of the cache if they still lie in this chunk, and how many did.
+    fn evict_chunk(&self, chunk: u64, ids: &[(Name, Key)]) -> usize {
+        let evict = |ids: &[(Name, Key)]| {
+            let gone = self.books().store.host.evict_from(chunk, ids);
+            gone.len()
+        };
+        ids.chunks(CLEARED_AT_ONCE).map(evict).sum()
+    }
+
+    /// Room for a new snapshot in a full cache, by whole chunks as in [`Files::clear_to`]. An ordinary chunk is not given back: the new rows lie in it next.
+    /// (Windows and the driver hold up all others who want memory while they make or take one.) `false`: there is none.
+    fn make_room(&self, chunk: u64) -> bool {
+        let limit = self.card.snapshot_limit();
+        let had = self.card.snapshot_stats();
+        if !self.card.snapshot_is_ordinary(chunk) || had.0 > limit {
+            self.clear_to(limit.saturating_sub(chunk));
+            return self.card.snapshot_stats().0 < had.0;
+        }
+        self.cheapest(|_, bytes| bytes == chunk).is_some_and(|(first, ids)| self.evict_chunk(first, &ids) > 0)
     }
 
     /// The least recently evicted snapshot, out of the cache.
@@ -1844,6 +2050,7 @@ impl Files {
                 let n = all.len().min(ASIDE_MANY);
                 all.drain(..n).collect()
             };
+            self.clear();
             let captures: Vec<Capture> = some.into_iter().filter_map(|a| self.set_aside(a)).collect();
             captures.into_iter().for_each(|c| self.card.send_capture(c));
             if tidied.elapsed() >= ASIDE_TIDY {
@@ -1856,7 +2063,10 @@ impl Files {
     /// Room for a texture's rows in RAM, for the copy queue to fill. (Never with the books held.)
     fn set_aside(&self, aside: Aside) -> Option<Capture> {
         let Aside { name, key, tex, held, tick } = aside;
-        let mut make_room = || {
+        let mut make_room = |chunk: u64| {
+            if !clear_row_by_row() {
+                return self.make_room(chunk);
+            }
             let Some(old) = self.evict_snapshot() else { return false };
             drop(old);
             self.card.snapshot_trim();
@@ -2067,18 +2277,20 @@ impl Files {
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
         let n = |v: &AtomicU64| v.load(Relaxed);
-        let (there, slots, flying, open, kept, kept_bytes, plain, host) = {
+        let (there, slots, flying, open, kept, kept_bytes, plain, host, waiting) = {
             let b = self.books();
             let all = b.all.iter().filter_map(|(_, r)| r.as_ref());
             let (there, slots, flying, open) = all.fold((0, 0, 0, 0), |(t, s, f, o), r| (t + 1, s + r.slots.len(), f + r.flying, o + r.changes.len()));
-            (there, slots, flying, open, b.store.kept.len(), b.store.kept_bytes, b.plain.len(), b.store.host.line())
+            // (A world that stops loading leaves changes behind that nothing is on its way for: what they lack is said.)
+            let waiting: Vec<String> = b.all.iter().filter_map(|(_, r)| r.as_ref()).filter(|r| r.flying == 0).flat_map(|r| r.changes.iter().map(move |c| left_open(r, c))).take(4).collect();
+            (there, slots, flying, open, b.store.kept.len(), b.store.kept_bytes, b.plain.len(), b.store.host.line(), if waiting.is_empty() { String::new() } else { format!(" [left open: {}]", waiting.join("; ")) })
         };
         let host_restores = n(&c.host_restores);
         let host_errors = n(&c.host_errors);
         let odd: Vec<String> = lock(&self.odd).iter().map(|(k, n)| format!("{k} ({n})")).collect();
         let shown = n(&c.shown).max(1);
         format!(
-            "files: {there} handles in {slots} slots ({} whole, {} that grow, {} loaded so far; {} given up), {} times finer, {} coarser, {open} changes open, {flying} on their way; \
+            "files: {there} handles in {slots} slots ({} whole, {} that grow, {} loaded so far; {} given up), {} times finer, {} coarser, {open} changes open, {flying} on their way{waiting}; \
              {} reads with {} MiB ({} failed), {} answered from the card ({} MiB not read); {} MiB laid out in {:.0} ms; {} shown, {:.2} ms after their first bytes, {:.0} at the most; \
              {} came to nothing, {} patched; {kept} kept with {} MiB, {} let go; the processor looked into {}, took {} beginnings; {} objects; {} stale; in the title's own memory {plain}: written {} times, and {} without a word; {} read, {} the same as before, {} \
              forgotten; {}{}; host {host}, restores {host_restores}, errors {host_errors}",

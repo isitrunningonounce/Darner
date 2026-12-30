@@ -9,7 +9,8 @@
 //! (GPL-3.0-or-later).
 //!
 //! A screen with a variable rate has no refreshes to go by: it refreshes when a frame is presented, or when it can wait no longer. A present that waits
-//! for its next one first then waits for the second, 20 ms and more ([`Beat`]). There the clock says when a frame is due.
+//! for its next one first then waits for the second, 20 ms and more ([`Beat`]). There the clock says when a frame is due. `auto` does not count in
+//! refreshes there either: a frame that takes 4.1 of them would stay for 5. It goes as [`EVEN`] does.
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -147,6 +148,11 @@ impl Beat {
         self.long = if Self::is_long(took, self.refresh) { self.long + 1 } else { self.long.saturating_sub(1) };
         self.clock |= self.long >= Self::ENOUGH;
         self.clock
+    }
+
+    /// Whether a frame stays for as long as the frames take, and not for whole refreshes: nobody asked for a number of them, and the screen has none.
+    fn by_clock_alone(&self, wish: i32) -> bool {
+        self.clock && wish < 0
     }
 }
 
@@ -319,9 +325,13 @@ pub(super) fn wait(chain: &IDXGISwapChain3, drawn: u64) -> bool {
     let world = WORLD.lock().unwrap_or_else(PoisonError::into_inner).frame(draws);
     let wish = PACE.load(Relaxed);
     let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
-    let is_even = by_clock(wish == EVEN && world);
+    let alone = now.as_ref().is_some_and(|p| (p.chain, p.wish) == (chain.as_raw() as usize, wish) && p.beat.by_clock_alone(wish));
+    let is_even = by_clock((wish == EVEN || alone) && world);
     if wish == 0 || wish == EVEN {
         *now = None;
+        return is_even;
+    }
+    if alone {
         return is_even;
     }
     if now.as_ref().is_none_or(|p| (p.chain, p.wish) != (chain.as_raw() as usize, wish)) {
@@ -402,6 +412,9 @@ mod tests {
         assert!(own.waited(ms(1.0)));
         // Seen at once: 200 Hz by its mode, and 20.6 ms for the shortest of all that were measured.
         assert_eq!(Beat::from(ms(20.57), Some(ms(5.0))), Beat { refresh: ms(5.0), long: 0, clock: true });
+        // With such a screen only a number the player chose is counted in refreshes; with any other `auto` is, too.
+        assert!(own.by_clock_alone(-1) && !own.by_clock_alone(4));
+        assert!(!even.by_clock_alone(-1) && !even.by_clock_alone(4));
         // Nobody knows its mode: as measured.
         assert_eq!(Beat::from(ms(20.57), None), Beat { refresh: ms(20.57), long: 0, clock: false });
     }

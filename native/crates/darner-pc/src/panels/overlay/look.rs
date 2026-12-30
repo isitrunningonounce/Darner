@@ -35,10 +35,11 @@ pub(super) enum Part {
 }
 
 /// The rest: variables and names.
-const OTHERS: [(&str, &str); 6] = [
+const OTHERS: [(&str, &str); 7] = [
     ("DARNER_PANEL_CORNER", "panel_corner"),
     ("DARNER_PANEL_OPACITY", "panel_opacity"),
     ("DARNER_PANEL_COLOR", "panel_color"),
+    ("DARNER_PANEL_FONT", "panel_font"),
     ("DARNER_PANEL_SMALL_DETAIL", "panel_small_detail"),
     ("DARNER_PANEL_SEE", "stats_see"),
     ("DARNER_UI_PCT", "ui_pct"),
@@ -59,14 +60,37 @@ const COLOURS: [(&str, [Colour; 4]); 11] = [
     ("midnight", [[10, 12, 30], [26, 30, 64], [6, 8, 22], [14, 16, 38]]),
 ];
 
+/// Where they lie along one side of the picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum End {
+    /// Left, or at the top.
+    Near,
+    Middle,
+    /// Right, or at the bottom.
+    Far,
+}
+
+impl End {
+    /// Where something begins that leaves `free` of the picture, `margin` from its edge.
+    pub(super) fn begins(self, free: u32, margin: u32) -> u32 {
+        match self {
+            End::Near => margin.min(free),
+            End::Middle => free / 2,
+            End::Far => free.saturating_sub(margin),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Look {
-    /// Whether they are on the right side, and at the bottom; none: `panel_side` of the settings says the side.
-    pub(super) corner: Option<[bool; 2]>,
+    /// Where they lie across and down; none: `panel_side` of the settings says the side.
+    pub(super) corner: Option<[End; 2]>,
     /// How much of the ground covers (0 to 1), and how much one sees through that of the whole one if it has a say of its own.
     pub(super) opacity: f32,
     pub(super) see: Option<f32>,
     colour: usize,
+    /// Consolas, in the place of the menu's letters.
+    even: bool,
     /// The small one says more than how fast it is.
     pub(super) detail: bool,
     /// The scale of the text in percent, in the place of the one for the picture's height.
@@ -76,7 +100,7 @@ pub(super) struct Look {
 
 impl Default for Look {
     fn default() -> Look {
-        Look { corner: None, opacity: 0.75, see: None, colour: 0, detail: true, percent: None, parts: PARTS.map(|p| p.2) }
+        Look { corner: None, opacity: 0.75, see: None, colour: 0, even: false, detail: true, percent: None, parts: PARTS.map(|p| p.2) }
     }
 }
 
@@ -93,22 +117,25 @@ impl Look {
     }
 
     /// An option by the menu's name for it; what is no value of it is its usual one. `false`: it is none of these.
-    fn set(&mut self, key: &str, value: &str) -> bool {
+    pub(super) fn set(&mut self, key: &str, value: &str) -> bool {
         let (value, usual) = (value.trim(), Look::default());
         let part = || value.trim_end_matches('%').parse::<f32>().ok().map(|n| n.clamp(0.0, 100.0) / 100.0);
         let off = matches!(value, "0" | "off" | "false" | "hidden");
         match key {
             "panel_corner" => {
                 self.corner = match value {
-                    "top-left" | "left" => Some([false, false]),
-                    "top-right" | "right" => Some([true, false]),
-                    "bottom-left" => Some([false, true]),
-                    "bottom-right" => Some([true, true]),
+                    "top-left" | "left" => Some([End::Near, End::Near]),
+                    "top-right" | "right" => Some([End::Far, End::Near]),
+                    "bottom-left" => Some([End::Near, End::Far]),
+                    "bottom-right" => Some([End::Far, End::Far]),
+                    "top-center" => Some([End::Middle, End::Near]),
+                    "bottom-center" => Some([End::Middle, End::Far]),
                     _ => None,
                 }
             }
             "panel_opacity" => self.opacity = part().unwrap_or(usual.opacity),
             "panel_color" => self.colour = COLOURS.iter().position(|c| c.0 == value).unwrap_or(0),
+            "panel_font" => self.even = value == "consolas",
             "panel_small_detail" => self.detail = !off,
             "stats_see" => self.see = part(),
             "ui_pct" => self.percent = value.parse().ok().filter(|&n| n >= 50).map(|n: u32| n.min(400)),
@@ -128,7 +155,7 @@ impl Look {
     pub(super) fn ground(&self) -> Ground {
         // (Some are light: words have to be read on them.)
         let dark = |c: u8| if self.colour > 1 { (u16::from(c) * 3 / 5) as u8 } else { c };
-        Ground { colours: COLOURS[self.colour].1.map(|colour| colour.map(dark)), covers: self.opacity }
+        Ground { colours: COLOURS[self.colour].1.map(|colour| colour.map(dark)), covers: self.opacity, even: self.even }
     }
 
     /// That of the whole one.
@@ -151,7 +178,7 @@ pub(super) fn now() -> Look {
     held().get_or_insert_with(from_start).clone()
 }
 
-/// The menu changes one of the options, by Darner's name for it (`panel_corner`, `panel_opacity`, `panel_color`, `panel_small_detail`, `stats_*`): the
+/// The menu changes one of the options, by Darner's name for it (`panel_corner`, `panel_opacity`, `panel_color`, `panel_font`, `panel_small_detail`, `stats_*`): the
 /// panel follows with its next figures. `false`: it is none of these.
 #[allow(dead_code, reason = "for Darner's menu, which has these options")]
 pub(crate) fn set(key: &str, value: &str) -> bool {
@@ -167,7 +194,9 @@ mod tests {
         assert_eq!(Look::of(|_| None), Look::default());
         let says = [("DARNER_PANEL_CORNER", "bottom-right"), ("DARNER_PANEL_OPACITY", "100"), ("DARNER_PANEL_GRAPHS", "0"), ("DARNER_PANEL_COST", "1"), ("DARNER_UI_PCT", "20")];
         let mut look = Look::of(|name| says.iter().find(|s| s.0 == name).map(|s| s.1.to_owned()));
-        assert_eq!((look.corner, look.opacity, look.percent), (Some([true, true]), 1.0, None));
+        assert_eq!((look.corner, look.opacity, look.percent), (Some([End::Far, End::Far]), 1.0, None));
+        assert!(look.set("panel_corner", "top-center"));
+        assert_eq!(look.corner, Some([End::Middle, End::Near]));
         assert!(!look.has(Part::Graphs) && look.has(Part::Cost) && look.has(Part::Fps));
         assert!(look.set("panel_color", "navy") && look.set("stats_see", "25%") && look.set("stats_graphs", "1") && look.set("panel_opacity", "much"));
         assert_eq!((look.ground().colours[0], look.see, look.has(Part::Graphs), look.opacity), ([8, 14, 34], Some(0.25), true, 0.75));
@@ -177,6 +206,10 @@ mod tests {
         // Nothing said: both grounds are the menu's, and one sees through both alike.
         assert_eq!((Look::default().ground(), Look::default().ground().colours[0]), (Look::default().whole_ground(), theme::BG));
         assert!(!look.set("vignette", "off"));
+        // The letters are the menu's, until the older ones are asked for: for the whole one and the small one.
+        assert!(!look.ground().even && look.set("panel_font", "consolas"));
+        assert!(look.ground().even && look.whole_ground().even);
+        assert!(look.set("panel_font", "") && !look.ground().even);
         // Each part is where its name says.
         assert_eq!([Part::Fps, Part::Specs, Part::Cost].map(|p| PARTS[p as usize].1), ["stats_fps", "stats_specs", "stats_cost"]);
     }

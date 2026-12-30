@@ -11,9 +11,9 @@
 //! * A structure that comes finished in one of the game's files is the console's own. The geometry it was made of comes with it, and it is
 //!   built from that.
 //! * A program that hit something reads the triangle's corners out of the console's structure. They are kept in a pool beside ours.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::Hasher;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -25,7 +25,9 @@ use windows::core::{Interface, w};
 use super::card::Radeon;
 use super::fast::Sum;
 use super::field::{ALIGN, Field};
+use super::handed::{self, Handed};
 use super::mapper::Mapper;
+use super::space::buffer_desc;
 use super::views::Mapped;
 use crate::d3d::err;
 use crate::title::get;
@@ -88,6 +90,24 @@ fn as_asked() -> bool {
     })
 }
 
+/// `DARNER_PC_RENDER_RAYS_ANEW=1` (a trial): structures of geometry are built anew where the engine has them brought up to date. An update on a PC
+/// brings back no triangle whose corners were no numbers when its structure was built; the console's writes them all.
+pub(super) fn anew() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("DARNER_PC_RENDER_RAYS_ANEW").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("PC renderer: structures for rays are built anew in place of every update");
+        }
+        on
+    })
+}
+
+/// Whether one that is there is built anew then. (Not one that was made smaller: a whole one does not fit into its memory.)
+pub(super) fn instead_of_update(anew: bool, top: bool, small: bool) -> bool {
+    anew && !top && !small
+}
+
 impl Inputs {
     /// A structure rays go through without hitting anything.
     pub(super) fn of_nothing() -> Inputs {
@@ -104,6 +124,15 @@ impl Inputs {
     pub(super) fn wanted(&self) -> u32 {
         let flags = self.flags & KNOWN & !PERFORM_UPDATE;
         if self.kind == TOP && flags & FAST_BUILD != 0 && !as_asked() { flags & !FAST_BUILD | FAST_TRACE } else { flags }
+    }
+
+    /// The same for a structure that can be made smaller. (Not one that is brought up to date: on some cards it must not be both.)
+    fn to_go_small(self) -> Inputs {
+        if self.flags & ALLOW_UPDATE != 0 { self } else { Inputs { flags: self.flags | ALLOW_COMPACTION, ..self } }
+    }
+
+    fn goes_small(&self) -> bool {
+        self.kind == BOTTOM && self.flags & (ALLOW_UPDATE | ALLOW_COMPACTION) == ALLOW_COMPACTION
     }
 
     /// The geometries of a structure (none of one of instances).
@@ -261,15 +290,263 @@ pub(super) struct Built {
     pub(super) small: bool,
 }
 
+/// The first of the structures' addresses have no memory: they are names of [`NAME`] bytes for structures of files, which lie elsewhere, and somewhere
+/// else later. The list of places says where, in the entry behind the name's own.
+const NAMES: u64 = 16 << 20;
+const NAME: u64 = 2 * ALIGN;
+
+struct Names {
+    free: Vec<u64>,
+    /// Given back in which frame.
+    leaving: VecDeque<(u64, u64)>,
+}
+
+/// The one in front, if it is its turn.
+fn next_if<T>(all: &mut VecDeque<T>, turn: impl Fn(&T) -> bool) -> Option<T> {
+    if all.front().is_some_and(turn) { all.pop_front() } else { None }
+}
+
+/// Where a structure lies that goes by a name.
+#[derive(Clone, Copy, Debug)]
+struct Lies {
+    at: u64,
+    bytes: u64,
+    /// No other has this number, whatever name it goes by.
+    id: u64,
+    /// The card was asked how small it can be.
+    asked: bool,
+}
+
+/// A name, and whose it was then.
+type Which = (u64, u64);
+
+fn lies_of(taken: &HashMap<u64, Taken>, (at, id): Which) -> Option<Lies> {
+    taken.get(&at)?.lies.filter(|l| l.id == id)
+}
+
+/// Something the card does in a list, which some lists are through with before others that began earlier.
+struct Waits {
+    list: Handed,
+    /// The frame it was first seen to be handed over in.
+    since: Option<u64>,
+}
+
+impl Waits {
+    fn new(list: u64) -> Waits {
+        Waits { list: handed::of(list), since: None }
+    }
+
+    /// Nothing more comes of it: the card is through with it, or it never runs.
+    fn is_over(&mut self, now: u64) -> bool {
+        if self.since.is_none() && self.list.is_over() {
+            self.since = Some(now);
+        }
+        self.list.is_lost() || self.since.is_some_and(|since| since + super::field::FRAMES <= now)
+    }
+}
+
+/// The card was asked for the size of a structure, and writes it under a number.
+struct Asked {
+    list: Waits,
+    number: u64,
+    which: Which,
+}
+
+/// A structure is copied to where it stays.
+struct Moving {
+    list: Waits,
+    which: Which,
+    to: u64,
+    bytes: u64,
+}
+
+/// Structures of files on their way from where they were built to where they stay. The oldest are in front.
+struct Small {
+    /// The card writes smaller sizes here, for the processor: numbers of 8 bytes.
+    buffer: ID3D12Resource,
+    cpu: usize,
+    /// Numbers nobody writes.
+    free: Vec<u64>,
+    asked: Vec<Asked>,
+    known: VecDeque<(Which, u64)>,
+    /// There was no room for a copy: none is tried before this frame.
+    later: u64,
+    moving: Vec<Moving>,
+    /// Where those lay that have moved: since which frame, where, and how many bytes.
+    old: VecDeque<(u64, u64, u64)>,
+    /// All bytes of these, and how many there may be.
+    waits: u64,
+    waits_at_most: u64,
+}
+
+/// What a small structure of instances was built of, for us to build it again: the engine's descriptions as they were, in the pool.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Kept {
+    pub(super) of: Inputs,
+    pub(super) place: u64,
+}
+
+/// When a structure of instances was built.
+#[derive(Default)]
+struct Top {
+    /// The frame of the last list that built it and was handed over.
+    sure: Option<u64>,
+    kept: Option<Kept>,
+    /// The same of one that is not yet.
+    next: Option<(u64, Handed, Option<Kept>)>,
+    /// The frame a program last read it in.
+    read: u64,
+    /// The one we built since, which is shown in its place: where, and how many bytes.
+    ours: Option<(u64, u64)>,
+}
+
+/// One we build again.
+struct Again {
+    list: Waits,
+    /// The frame it is recorded in, and the one of the engine's that it is built of: which, and since when.
+    now: u64,
+    of: (u64, u64),
+    to: u64,
+    bytes: u64,
+}
+
+/// What structures of instances leave behind.
+#[derive(Default)]
+struct Left {
+    kept: Vec<Kept>,
+    ours: Vec<(u64, u64)>,
+}
+
+impl Top {
+    fn look(&mut self, left: &mut Left) {
+        if !self.next.as_ref().is_some_and(|n| n.1.is_over() || n.1.is_lost()) {
+            return;
+        }
+        let Some((frame, list, kept)) = self.next.take() else { return };
+        if list.is_lost() {
+            left.kept.extend(kept);
+        } else {
+            left.kept.extend(std::mem::replace(&mut self.kept, kept));
+            left.ours.extend(self.ours.take());
+            self.sure = Some(frame);
+        }
+    }
+
+    fn goes(self, left: &mut Left) {
+        left.kept.extend(self.kept.into_iter().chain(self.next.and_then(|n| n.2)));
+        left.ours.extend(self.ours);
+    }
+
+    /// The engine has it built in a list that may run yet.
+    fn is_on_its_way(&self) -> bool {
+        self.next.as_ref().is_some_and(|n| !n.1.is_lost())
+    }
+
+    /// For the lists that ran.
+    fn oldest(&self) -> Option<u64> {
+        self.sure.or(self.next.as_ref().map(|n| n.0))
+    }
+
+    /// Somebody may still read it: it was built or read not long ago, or we can build it again, and then it is not for long that old places wait for it.
+    fn is_in_use(&self, now: u64) -> bool {
+        self.kept.is_some() || self.newest().unwrap_or(0).max(self.read) + IN_USE > now
+    }
+
+    /// For the one that is recorded.
+    fn newest(&self) -> Option<u64> {
+        self.next.as_ref().filter(|n| !n.1.is_lost()).map(|n| n.0).or(self.sure)
+    }
+}
+
+/// Structures of instances, by their places.
+#[derive(Default)]
+struct Tops {
+    built: HashMap<u64, Top>,
+    again: Vec<Again>,
+    /// What was built up to this frame may name places that are somebody else's by now.
+    lost: Option<u64>,
+}
+
+/// Frames after which a structure of instances that is neither built nor read holds no old place back, if we cannot build it again ([`FEW`]). (One that is shown is mostly built every frame, but
+/// the engine goes on reading some that it no longer builds: for hundreds of frames while a world loads, and in play that for the rays of shadows. After
+/// 60 frames alone one was read again behind a teleport, and was empty for 30.)
+const IN_USE: u64 = 600;
+/// One the engine no longer builds is built again by us so many frames later if something has moved: else all that moves would wait for it.
+const AGAIN: u64 = 60;
+/// Those of so many instances at the most. (The engine has the large ones built every frame. What it leaves off building and still reads has one.)
+const FEW: u32 = 64;
+/// So many bytes of old places wait for structures of instances that are in use. What is more goes, and those are shown empty until they are built again.
+const WAITS: u64 = 256 << 20;
+
+/// So many sizes can be asked for at once. (The engine has at most 512 structures of files built in a frame. One too many stays as big as it is.)
+const SMALL_ASKED: u64 = 8192;
+/// So many structures are copied at once.
+const MOVES: usize = 256;
+/// Frames until a copy is tried again that there was no room for.
+const LATER: u64 = 60;
+
+/// Whether structures of files are made smaller, by what `DARNER_PC_RENDER_SMALL_FILES` says. If it says nothing: on AMD's cards, the only ones it was
+/// tried with.
+fn files_go_small(said: Option<&str>, amd: bool) -> bool {
+    match said.map(str::trim) {
+        Some("0") => false,
+        Some("1") => true,
+        _ => amd,
+    }
+}
+
+impl Small {
+    fn new(device: &ID3D12Device) -> Result<Small, String> {
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
+        let desc = buffer_desc(8 * SMALL_ASKED, D3D12_RESOURCE_FLAG_NONE);
+        let mut buffer: Option<ID3D12Resource> = None;
+        let mut cpu = std::ptr::null_mut();
+        // SAFETY: a plain creation, mapped for good.
+        unsafe {
+            device
+                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut buffer)
+                .map_err(err("the smaller sizes of structures"))?;
+            let buffer = buffer.ok_or("no buffer for the smaller sizes of structures")?;
+            buffer.Map(0, None, Some(&mut cpu)).map_err(err("the smaller sizes' mapping"))?;
+            let free = (0..SMALL_ASKED).rev().map(|n| 8 * n).collect();
+            Ok(Small { buffer, cpu: cpu as usize, free, asked: Vec::new(), known: VecDeque::new(), later: 0, moving: Vec::new(), old: VecDeque::new(), waits: 0, waits_at_most: WAITS })
+        }
+    }
+
+    fn number(&self, at: u64) -> *mut u64 {
+        (self.cpu + at as usize) as *mut u64
+    }
+}
+
 /// Memory of one structure.
 #[derive(Clone, Copy, Debug, Default)]
 struct Taken {
     len: u64,
+    /// It lies somewhere else than its address says, which is a name.
+    lies: Option<Lies>,
     /// It lies in the stretch the engine deals out by itself.
     dealt: bool,
     built: Option<Built>,
     /// What is kept beside it, in the pool: where, and how much.
     beside: Option<(u64, u64)>,
+}
+
+impl Taken {
+    /// How many addresses are its own.
+    fn span(&self) -> u64 {
+        if self.lies.is_some() { NAME } else { self.len }
+    }
+}
+
+/// Room for builds to work in, at first. A build that needs more gets it.
+const BENCH: u64 = 64 << 20;
+
+/// A buffer builds work in, of at least [`BENCH`] bytes.
+#[derive(Clone)]
+pub(super) struct Bench {
+    pub(super) buffer: ID3D12Resource,
+    pub(super) va: u64,
+    pub(super) bytes: u64,
 }
 
 /// Programs of ours that run for builds.
@@ -299,9 +576,19 @@ pub(crate) struct Counts {
     pub(super) of_instances: AtomicU64,
     pub(super) instances: AtomicU64,
     pub(super) made_small: AtomicU64,
+    /// Structures of files that were copied to where they stay, and how many bytes less they take there.
+    files_small: AtomicU64,
+    files_less: AtomicU64,
+    /// Times there was no room for such a copy.
+    no_room: AtomicU64,
+    /// The most bytes of old places that waited for structures of instances in use, and how many bytes did not, as there were too many.
+    old_most: AtomicU64,
+    old_too_many: AtomicU64,
+    /// Structures of instances we built again as the engine did not.
+    of_ours: AtomicU64,
     pub(super) unpacked: AtomicU64,
     pub(super) triangles: AtomicU64,
-    /// The buffers builds work in, one of each recorder that has built, and their bytes. They stay.
+    /// The buffers builds work in (one for the graphics queue, and one of each recorder for a compute queue that has built), and their bytes. They stay.
     pub(super) benches: AtomicU64,
     pub(super) bench_bytes: AtomicU64,
     /// Sizes the engine asked for; memory it took and gave back; what there was none for.
@@ -332,10 +619,21 @@ pub(crate) struct Rays {
     places: Mapped,
     /// By their places. Each belongs to whoever took it, until it is given back.
     taken: Mutex<HashMap<u64, Taken>>,
+    /// Structures of files are made smaller ([`files_go_small`]).
+    pub(super) files_small: AtomicBool,
+    /// (Locked before `taken`.)
+    small: Mutex<Small>,
+    names: Mutex<Names>,
+    /// (Locked behind `taken`.)
+    tops: Mutex<Tops>,
     /// Given back, but still a structure for the card: since which frame, where, and its bytes. (Locked after `taken`, never before it.)
     fading: Mutex<Vec<(u64, u64, u64)>>,
     /// The stretch the engine deals out by itself.
     dealt: Mutex<Vec<(u64, u64)>>,
+    /// What all builds on the graphics queue work in.
+    bench: Mutex<Option<Bench>>,
+    /// The lists that were given it and are still open.
+    at_bench: Mutex<Vec<(u64, Handed)>>,
     pub(super) signature: ID3D12RootSignature,
     programs: [ID3D12PipelineState; 4],
     /// A structure with no instances, for programs whose own is not there.
@@ -351,7 +649,7 @@ pub(crate) struct Rays {
     /// One of AMD's cards: see [`Self::may_be_updated`] and [`Self::at_once`].
     radeon: Option<Radeon>,
     frame: AtomicU64,
-    old: Mutex<Vec<(u64, ID3D12Resource)>>,
+    old: Mutex<Vec<(u64, ID3D12Resource, Vec<Handed>)>>,
     /// What became of each structure, if somebody looks at them ([`super::listing::follows_rays`]): when, what, its address, and a number.
     past: Mutex<Vec<(u64, &'static str, u64, u64)>>,
     pub(super) counts: Counts,
@@ -471,6 +769,14 @@ impl Rays {
         // SAFETY: the whole mapping, which is ours.
         unsafe { std::ptr::write_bytes(places.cpu as *mut u8, 0xff, places.bytes as usize) };
         let least = if builds { ask(&own, &inputs(BOTTOM, FAST_TRACE, 0, 0, &[]))[0] } else { NOBODY };
+        let names = structures.take_bare(NAMES);
+        if names != Some(0) {
+            return Err("the names of structures are not the first addresses".into());
+        }
+        let files_small = files_go_small(std::env::var("DARNER_PC_RENDER_SMALL_FILES").ok().as_deref(), radeon.is_some());
+        if !files_small {
+            tracing::info!("PC renderer: structures of the game's files stay as big as they are built");
+        }
         // (Without builds an address with memory behind it, which no program looks at.)
         let nothing = if builds { empty(device, &own, &queue, &structures, mapper)? } else { structures.va + structures.take(NOBODY)? };
         // (The first of the pool is nobody's and stays noughts: where a program is led there, no triangle is found.)
@@ -488,8 +794,14 @@ impl Rays {
             pool,
             places,
             taken: Mutex::default(),
+            files_small: AtomicBool::new(files_small),
+            small: Mutex::new(Small::new(device)?),
+            tops: Mutex::default(),
+            names: Mutex::new(Names { free: (0..NAMES / NAME).rev().map(|n| n * NAME).collect(), leaving: VecDeque::new() }),
             fading: Mutex::default(),
             dealt: Mutex::default(),
+            bench: Mutex::default(),
+            at_bench: Mutex::default(),
             signature,
             programs,
             frame: AtomicU64::new(0),
@@ -538,8 +850,8 @@ impl Rays {
     pub(super) fn pool(&self) -> u64 {
         self.pool.va
     }
-    pub(super) fn places(&self) -> (u64, [u32; 3]) {
-        (self.places.va, [self.structures.va as u32, (self.structures.va >> 32) as u32, (SPAN / ALIGN) as u32])
+    pub(super) fn places(&self) -> (u64, [u32; 4]) {
+        (self.places.va, [self.structures.va as u32, (self.structures.va >> 32) as u32, (SPAN / ALIGN) as u32, (NAMES / ALIGN) as u32])
     }
 
     /// An address lies in the structures' memory.
@@ -577,6 +889,270 @@ impl Rays {
             }
             self.sizes(&of, &of.geometries())
         }
+    }
+
+    /// What a structure of one of the game's files is built from.
+    pub(super) fn of_file(&self, of: Inputs) -> Inputs {
+        if self.files_small.load(Relaxed) { of.to_go_small() } else { of }
+    }
+
+    /// Memory for a structure of one of the game's files, by the description in its record: the address it goes by.
+    ///
+    /// # Safety
+    /// As [`Self::sizes_of`].
+    pub(crate) unsafe fn take_of_file(&self, description: usize) -> Option<u64> {
+        // SAFETY: the caller's.
+        let (of, geometries) = unsafe {
+            let of = self.of_file(get(description));
+            (of, of.geometries())
+        };
+        let [bytes, ..] = self.sizes(&of, &geometries);
+        let name = if self.files_small.load(Relaxed) && of.goes_small() { self.names().free.pop() } else { None };
+        // (Without a name to spare it lies where its address says, as big as it is.)
+        let Some(name) = name else { return self.take(bytes) };
+        match self.structures.take(bytes) {
+            Ok(place) => {
+                self.counts.taken.fetch_add(1, Relaxed);
+                self.notes("taken", name, bytes);
+                self.places.put((name / ALIGN) as u32 + 1, (place / ALIGN) as u32);
+                let id = self.counts.taken.load(Relaxed);
+                self.taken().insert(name, Taken { len: bytes, lies: Some(Lies { at: place, bytes, id, asked: false }), ..Default::default() });
+                Some(self.structures.va + name)
+            }
+            Err(_) => {
+                self.names().free.push(name);
+                self.counts.refused.fetch_add(1, Relaxed);
+                None
+            }
+        }
+    }
+
+    /// Where a structure lies that goes by an address, and how much memory it has there.
+    pub(super) fn lies(&self, address: u64) -> Option<(u64, u64)> {
+        self.taken().get(&address.wrapping_sub(self.structures.va)).map(|t| t.lies.map_or((address, t.len), |l| (self.structures.va + l.at, l.bytes)))
+    }
+
+    /// It has been built at its full size and is on its way to a smaller place, or there.
+    /// (Not if the list that built it never ran: then there is nothing yet.)
+    pub(super) fn gets_small(&self, address: u64) -> bool {
+        let at = address.wrapping_sub(self.structures.va);
+        let s = self.small();
+        let lies = self.taken().get(&at).and_then(|t| t.lies);
+        lies.is_some_and(|l| l.asked && !s.asked.iter().any(|a| a.which == (at, l.id) && a.list.list.is_lost()))
+    }
+
+    /// The open list `list` builds a file's structure and writes how small it can be: where to. `None`: nobody wants to know.
+    pub(super) fn asks_small(&self, address: u64, list: u64) -> Option<(ID3D12Resource, u64)> {
+        let at = address.wrapping_sub(self.structures.va);
+        let mut s = self.small();
+        let mut taken = self.taken();
+        let lies = taken.get_mut(&at)?.lies.as_mut()?;
+        let which = (at, lies.id);
+        // (Whoever asked before did so in a list that never runs.)
+        if let Some(n) = s.asked.iter().position(|a| a.which == which) {
+            let before = s.asked.remove(n);
+            s.free.push(before.number);
+        }
+        let number = s.free.pop();
+        lies.asked = number.is_some();
+        let number = number?;
+        // SAFETY: a number of the mapping, which no list on its way writes.
+        unsafe { s.number(number).write_volatile(0) };
+        s.asked.push(Asked { list: Waits::new(list), number, which });
+        Some((s.buffer.clone(), number))
+    }
+
+    /// Structures of files whose smaller size is known: from where to where the open list `list` has to copy them.
+    pub(super) fn moves(&self, list: u64) -> Vec<(u64, u64)> {
+        let mut s = self.small();
+        let now = self.frame.load(Relaxed);
+        let mut all = Vec::new();
+        if s.known.is_empty() || now < s.later {
+            return all;
+        }
+        let taken = self.taken();
+        while all.len() < MOVES
+            && let Some((which, bytes)) = s.known.pop_front()
+        {
+            // (One that was given back needs none.)
+            let Some(lies) = lies_of(&taken, which) else { continue };
+            let Ok(to) = self.structures.take_behind(bytes) else {
+                // It stays where it is, and rays hit it there. There may be room when others have gone.
+                s.known.push_front((which, bytes));
+                s.later = now + LATER;
+                self.counts.no_room.fetch_add(1, Relaxed);
+                break;
+            };
+            s.moving.push(Moving { list: Waits::new(list), which, to, bytes });
+            all.push((self.structures.va + lies.at, self.structures.va + to));
+        }
+        all
+    }
+
+    /// What lists of some frames ago did for structures of files: their smaller size is there, or they are where they stay.
+    fn settle(&self, now: u64) {
+        let mut s = self.small();
+        let mut taken = self.taken();
+        let asked: Vec<_> = s.asked.extract_if(.., |a| a.list.is_over(now)).collect();
+        for Asked { list, number, which } in asked {
+            // SAFETY: a number of the mapping, and the list that writes it is through or never runs.
+            let bytes = unsafe { s.number(number).read_volatile() }.next_multiple_of(ALIGN);
+            s.free.push(number);
+            let Some(lies) = lies_of(&taken, which) else { continue };
+            if list.list.is_lost() {
+                // (It was not built either: the engine may have that done again.)
+                if let Some(l) = taken.get_mut(&which.0).and_then(|t| t.lies.as_mut()) {
+                    l.asked = false;
+                }
+            } else if bytes != 0 && bytes < lies.bytes {
+                s.known.push_back((which, bytes));
+            }
+        }
+        let moved: Vec<_> = s.moving.extract_if(.., |m| m.list.is_over(now)).collect();
+        for Moving { list, which, to, bytes } in moved {
+            if list.list.is_lost() {
+                s.known.push_back((which, bytes));
+            }
+            if list.list.is_lost() || lies_of(&taken, which).is_none() {
+                self.structures.leave(to, bytes, now);
+                continue;
+            }
+            let Some(t) = taken.get_mut(&which.0) else { continue };
+            let Some(l) = &mut t.lies else { continue };
+            // Lists of instances built from here on name the new place. Those on their way may name either.
+            self.places.put((which.0 / ALIGN) as u32 + 1, (to / ALIGN) as u32);
+            s.old.push_back((now, l.at, l.bytes));
+            s.waits += l.bytes;
+            self.counts.files_small.fetch_add(1, Relaxed);
+            self.counts.files_less.fetch_add(l.bytes - bytes, Relaxed);
+            (l.at, l.bytes) = (to, bytes);
+            t.built = t.built.map(|b| Built { small: true, ..b });
+        }
+        drop(taken);
+        let mut tops = self.tops();
+        let mut left = Left::default();
+        tops.built.values_mut().for_each(|t| t.look(&mut left));
+        let over: Vec<_> = tops.again.extract_if(.., |a| a.list.is_over(now)).collect();
+        for a in over {
+            // (Not if the engine had it built since, or gave it back.)
+            let top = tops.built.get_mut(&a.of.0).filter(|t| !a.list.list.is_lost() && !t.is_on_its_way() && t.sure == Some(a.of.1));
+            let Some(top) = top else {
+                left.ours.push((a.to, a.bytes));
+                continue;
+            };
+            left.ours.extend(top.ours.replace((a.to, a.bytes)));
+            top.sure = Some(a.now);
+            self.counts.of_ours.fetch_add(1, Relaxed);
+        }
+        self.leave(left, now);
+        let of_all = tops.built.values().filter_map(Top::oldest).min().unwrap_or(u64::MAX);
+        let in_use = tops.built.values().filter(|t| t.is_in_use(now)).filter_map(Top::oldest).min().unwrap_or(u64::MAX);
+        self.counts.old_most.fetch_max(s.waits, Relaxed);
+        while let Some((since, at, bytes)) = {
+            let too_many = s.waits > s.waits_at_most;
+            next_if(&mut s.old, |o| o.0 < in_use || too_many)
+        } {
+            if since >= of_all {
+                tops.lost = Some(since);
+            }
+            if since >= in_use && self.counts.old_too_many.fetch_add(bytes, Relaxed) == 0 {
+                tracing::warn!("PC renderer: {} MiB of old places of ray structures wait for structures of instances in use: the oldest go (counted from here on)", s.waits >> 20);
+            }
+            s.waits -= bytes;
+            self.structures.leave(at, bytes, now);
+        }
+    }
+
+    fn leave(&self, left: Left, now: u64) {
+        left.kept.iter().for_each(|k| self.pool.leave(k.place, 64 * u64::from(k.of.count), now));
+        left.ours.iter().for_each(|&(at, bytes)| self.structures.leave(at, bytes, now));
+    }
+
+    /// A program reads the structure of instances there: which one it gets, the engine's or the one we built since. What that names stays for some frames.
+    /// `None`: it was built so long ago that what it names may not be there any more.
+    pub(super) fn reads(&self, address: u64) -> Option<u64> {
+        let mut tops = self.tops();
+        let lost = tops.lost;
+        let Some(top) = tops.built.get_mut(&address.wrapping_sub(self.structures.va)) else { return Some(address) };
+        top.read = self.frame.load(Relaxed);
+        if lost.is_some_and(|lost| top.newest().is_some_and(|built| built <= lost)) {
+            return None;
+        }
+        Some(top.ours.filter(|_| !top.is_on_its_way()).map_or(address, |(at, _)| self.structures.va + at))
+    }
+
+    /// Room in the pool for the descriptions of a structure of few instances. (`None`: it has more, or there is no room. Then it is not built again by us.)
+    pub(super) fn keeps(&self, of: &Inputs) -> Option<Kept> {
+        let few = of.kind == TOP && (1..=FEW).contains(&of.count);
+        few.then(|| self.pool.take(64 * u64::from(of.count)).ok()).flatten().map(|place| Kept { of: *of, place })
+    }
+
+    /// Structures of instances that the engine has not had built for some time, though something they may name has moved since. (Whether they are read or
+    /// not: after a long pause the first frame reads them, and then it is too late.)
+    pub(super) fn stale(&self) -> Vec<u64> {
+        let now = self.frame.load(Relaxed);
+        let waits = self.small().old.back().map(|o| o.0);
+        let tops = self.tops();
+        let Some(moved) = waits.max(tops.lost) else { return Vec::new() };
+        let is_stale = |at: &u64, t: &Top| {
+            t.kept.is_some() && !t.is_on_its_way() && t.sure.is_some_and(|s| s <= moved && s + AGAIN <= now) && tops.again.iter().all(|a| a.of.0 != *at)
+        };
+        tops.built.iter().filter(|(at, t)| is_stale(at, t)).map(|(at, _)| *at).collect()
+    }
+
+    /// One of these is built again in the open list `list`: what of, and where to. (Not where it is: programs read it there.)
+    pub(super) fn again_at(&self, stale: u64, bytes: u64, list: u64) -> Option<(Kept, u64)> {
+        let mut tops = self.tops();
+        let top = tops.built.get(&stale)?;
+        let (kept, since) = (top.kept?, top.sure?);
+        let to = self.structures.take(bytes).ok()?;
+        tops.again.push(Again { list: Waits::new(list), now: self.frame.load(Relaxed), of: (stale, since), to, bytes });
+        Some((kept, self.structures.va + to))
+    }
+
+    pub(super) fn kept_of(&self, stale: u64) -> Option<Inputs> {
+        self.tops().built.get(&stale)?.kept.map(|k| k.of)
+    }
+
+    #[cfg(test)]
+    pub(super) fn old_at_most(&self, bytes: u64) {
+        self.small().waits_at_most = bytes;
+    }
+
+    /// The most bytes of old places that waited, and how many did not though somebody read what names them.
+    #[cfg(test)]
+    pub(super) fn old_most(&self) -> (u64, u64) {
+        (self.counts.old_most.load(Relaxed), self.counts.old_too_many.load(Relaxed))
+    }
+
+    fn tops(&self) -> MutexGuard<'_, Tops> {
+        self.tops.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn names(&self) -> MutexGuard<'_, Names> {
+        self.names.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn small(&self) -> MutexGuard<'_, Small> {
+        self.small.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What is dealt out: bytes, and names.
+    #[cfg(test)]
+    pub(super) fn used(&self) -> (u64, usize) {
+        (self.structures.bytes().0, (NAMES / NAME) as usize - self.names().free.len())
+    }
+
+    /// All addresses nobody has, so that there are none to be had: for tests.
+    #[cfg(test)]
+    pub(super) fn take_the_rest(&self) -> Vec<(u64, u64)> {
+        let sizes = (0..32).rev().map(|n| ALIGN << n);
+        sizes.flat_map(|bytes| std::iter::from_fn(move || self.structures.take_bare(bytes)).map(move |at| (at, bytes))).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn leave_the_rest(&self, rest: Vec<(u64, u64)>) {
+        rest.into_iter().for_each(|(at, bytes)| self.structures.leave_bare(at, bytes, self.frame.load(Relaxed)));
     }
 
     /// Memory for a structure: its address.
@@ -671,19 +1247,31 @@ impl Rays {
         text
     }
 
+    /// There is no structure of instances there any more.
+    fn forgets(&self, at: u64, now: u64) {
+        let Some(top) = self.tops().built.remove(&at) else { return };
+        let mut left = Left::default();
+        top.goes(&mut left);
+        self.leave(left, now);
+    }
+
     fn leaves(&self, at: u64, t: &Taken, now: u64) {
         self.counts.given_back.fetch_add(1, Relaxed);
+        self.forgets(at, now);
         // The list of places keeps it until its memory goes ([`Rays::frame`]): the card reads that list when it builds, and may be two frames behind.
         // The engine gives a structure back a frame or two after its last use. (Until 12-24 it was struck out at once, and what it belonged to was
         // missing from reflections for a frame.)
         let mut fading = self.fading();
         fading.retain(|f| f.1 != at);
-        fading.push((now, at, t.len));
+        fading.push((now, at, t.span()));
         drop(fading);
         if let Some((place, bytes)) = t.beside {
             self.pool.leave(place, bytes, now);
         }
-        if t.dealt {
+        if let Some(l) = t.lies {
+            self.structures.leave(l.at, l.bytes, now);
+            self.names().leaving.push_back((now, at));
+        } else if t.dealt {
             self.structures.leave_memory(at, t.len, now);
         } else {
             self.structures.leave(at, t.len, now);
@@ -708,7 +1296,7 @@ impl Rays {
             return format!("{address:#x}, not among the structures");
         }
         let at = address - self.structures.va;
-        if let Some((from, len)) = self.taken().iter().map(|(from, t)| (*from, t.len)).find(|&(from, len)| (from..from + len).contains(&at)) {
+        if let Some((from, len)) = self.taken().iter().map(|(from, t)| (*from, t.span())).find(|&(from, len)| (from..from + len).contains(&at)) {
             return format!("{address:#x}, {} bytes into one of {len}", at - from);
         }
         let now = self.frame.load(Relaxed);
@@ -720,8 +1308,8 @@ impl Rays {
     }
 
     /// A structure is built at an address from here on. `beside`: the bytes that are kept beside it. `top`: it is one of instances, and next time it
-    /// may be some more. Where they go (the same place as before if it serves), or [`NOWHERE`].
-    pub(super) fn built(&self, address: u64, built: Built, beside: u64, top: bool) -> u32 {
+    /// may be some more, and what is kept of it ([`Self::keeps`]). Where they go (the same place as before if it serves), or [`NOWHERE`].
+    pub(super) fn built(&self, address: u64, built: Built, beside: u64, top: Option<(u64, Option<Kept>)>) -> u32 {
         let at = address.wrapping_sub(self.structures.va);
         let now = self.frame.load(Relaxed);
         self.notes("built", at, built.flags.into());
@@ -733,14 +1321,24 @@ impl Rays {
             t.beside = None;
         }
         if t.beside.is_none() && beside != 0 {
-            let bytes = if top { beside + beside / 4 } else { beside };
+            let bytes = if top.is_some() { beside + beside / 4 } else { beside };
             t.beside = self.pool.take(bytes).ok().map(|place| (place, bytes));
         }
         t.built = Some(built);
+        if let Some((list, kept)) = top {
+            let mut tops = self.tops();
+            let top = tops.built.entry(at).or_default();
+            let mut left = Left::default();
+            top.look(&mut left);
+            left.kept.extend(top.next.replace((now, handed::of(list), kept)).and_then(|n| n.2));
+            self.leave(left, now);
+        } else {
+            self.forgets(at, now);
+        }
         let place = t.beside.map(|(place, _)| place as u32);
         // (No instance can be of a structure of instances. One that is still said to be of what lay here before is left out: with it the card's builder
         // made a structure no ray hit anything in.)
-        self.places.put((at / ALIGN) as u32, if top { NOWHERE } else { place.unwrap_or(UNKEPT) });
+        self.places.put((at / ALIGN) as u32, if top.is_some() { NOWHERE } else { place.unwrap_or(UNKEPT) });
         place.unwrap_or(NOWHERE)
     }
 
@@ -770,9 +1368,45 @@ impl Rays {
         self.taken().get(&address.wrapping_sub(self.structures.va))?.beside.map(|(place, _)| place)
     }
 
-    /// A buffer the lists recorded so far still use.
-    pub(super) fn no_longer(&self, buffer: ID3D12Resource) {
-        self.old.lock().unwrap_or_else(|e| e.into_inner()).push((self.frame.load(Relaxed), buffer));
+    /// The buffer builds on the graphics queue work in, with room for one that needs `bytes`, for the open list `list`. It is that list's until it
+    /// ends. The next one asks again: there may be a larger one.
+    pub(super) fn bench(&self, bytes: u64, list: u64) -> Result<Bench, String> {
+        let mut shared = self.bench.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lists = self.at_bench.lock().unwrap_or_else(|e| e.into_inner());
+        let given = match shared.as_ref().filter(|b| bytes <= b.bytes) {
+            Some(there) => there.clone(),
+            None => {
+                let made = self.larger_bench(shared.clone(), bytes, lists.iter().map(|(_, l)| l.clone()).collect())?;
+                lists.clear();
+                *shared = Some(made.clone());
+                made
+            }
+        };
+        lists.retain(|(_, l)| l.is_open());
+        if !lists.iter().any(|&(n, _)| n == list) {
+            lists.push((list, handed::of(list)));
+        }
+        Ok(given)
+    }
+
+    /// One in the place of `old`, which goes when no list uses it any more. (`lists`: those that were given it and may still be open.)
+    pub(super) fn larger_bench(&self, old: Option<Bench>, bytes: u64, lists: Vec<Handed>) -> Result<Bench, String> {
+        let bytes = bytes.next_power_of_two().max(BENCH);
+        // SAFETY: a plain query.
+        let made = own_buffer(&self.device, bytes).map(|buffer| Bench { va: unsafe { buffer.GetGPUVirtualAddress() }, buffer, bytes })?;
+        self.counts.bench_bytes.fetch_add(bytes, Relaxed);
+        if let Some(old) = old {
+            self.counts.bench_bytes.fetch_sub(old.bytes, Relaxed);
+            self.no_longer(old.buffer, lists);
+        } else {
+            self.counts.benches.fetch_add(1, Relaxed);
+        }
+        Ok(made)
+    }
+
+    /// A buffer the lists sent so far still use, and `lists`, which may be sent much later.
+    fn no_longer(&self, buffer: ID3D12Resource, lists: Vec<Handed>) {
+        self.old.lock().unwrap_or_else(|e| e.into_inner()).push((self.frame.load(Relaxed), buffer, lists));
     }
 
     /// How full the engine's own lists for rays were in a frame ([`Counts`]).
@@ -798,10 +1432,22 @@ impl Rays {
                 stays
             });
         }
+        self.settle(now);
+        {
+            let mut names = self.names();
+            while let Some((_, name)) = next_if(&mut names.leaving, |n| n.0 + super::field::FRAMES <= now) {
+                names.free.push(name);
+            }
+        }
         self.structures.frame(now);
         self.pool.frame(now);
-        let old: Vec<_> = self.old.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |(since, _)| *since + super::field::FRAMES <= now).collect();
-        super::away::goes(old.into_iter().map(|(_, buffer)| buffer));
+        let old: Vec<_> = {
+            let mut old = self.old.lock().unwrap_or_else(|e| e.into_inner());
+            // (The frames count from when the last list that has it was sent.)
+            old.iter_mut().filter(|(.., lists)| lists.iter().any(Handed::is_open)).for_each(|(since, ..)| *since = now);
+            old.extract_if(.., |(since, ..)| *since + super::field::FRAMES <= now).collect()
+        };
+        super::away::goes(old.into_iter().map(|(_, buffer, _)| buffer));
     }
 
     /// The buffers programs look a hit's triangle up in, for files: what their names end in, and the bytes that are used.
@@ -817,7 +1463,8 @@ impl Rays {
         for (at, t) in lines {
             let built = t.built.map_or("not built".into(), |b| format!("flags {:#x}{}", b.flags, if b.small { " made smaller" } else { "" }));
             let beside = t.beside.map_or("nothing beside".into(), |(place, bytes)| format!("beside {place:#x}+{bytes:#x}"));
-            text.push_str(&format!("{:#x} {:#x} {built} {beside}\n", self.structures.va + at, t.len));
+            let (lies, bytes) = t.lies.map_or((at, t.len), |l| (l.at, l.bytes));
+            text.push_str(&format!("{:#x} {bytes:#x} {built} {beside} at {:#x}\n", self.structures.va + at, self.structures.va + lies));
         }
         text
     }
@@ -837,7 +1484,7 @@ impl Rays {
         format!(
             "structures: {} built ({} of the game's files, {} in place of an update), {} brought up to date, {} of instances ({} instances), {} made smaller; {} buffers unpacked, \
              {} triangles kept; {alive} there ({built} built), {} MiB in pieces of the engine's {} MiB, {} MiB in all with {} MiB of memory, triangles beside them {} of {} MiB; \
-             {} sizes asked, {} taken, {} given back, {} without memory; {} times one was named before it was built; at most in a frame since the last line: \
+             {} sizes asked, {} taken, {} given back, {} without memory; {} of files copied to where they stay, {} MiB less, {} times there was no room for that, at most {} MiB of old places waited and {} MiB more did not, {} of instances built again by us; {} times one was named before it was built; at most in a frame since the last line: \
              {} materials (16384 fit), {} new of files; {} frames with as many new ones as may be; {} of the engine's {} MiB counted; \
              the builds work in {} buffers of {} MiB",
             n(&c.built),
@@ -859,6 +1506,12 @@ impl Rays {
             n(&c.taken),
             n(&c.given_back),
             n(&c.refused),
+            n(&c.files_small),
+            n(&c.files_less) >> 20,
+            n(&c.no_room),
+            n(&c.old_most) >> 20,
+            n(&c.old_too_many).div_ceil(1 << 20),
+            n(&c.of_ours),
             n(&c.early),
             c.materials.swap(0, Relaxed),
             c.files_new.swap(0, Relaxed),

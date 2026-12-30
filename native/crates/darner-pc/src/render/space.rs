@@ -984,6 +984,17 @@ impl Space {
         self.backing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    #[cfg(not(test))]
+    const fn wide() -> u64 {
+        2 * STEP
+    }
+
+    /// (Windows' device in software makes none so long; what tests put near the beginning of one is in it all the same.)
+    #[cfg(test)]
+    fn wide() -> u64 {
+        if std::env::var("HUSTLER_WARP").is_ok_and(|v| v == "1") { STEP / 2 + (64 << 20) } else { 2 * STEP }
+    }
+
     /// The window of a step, made at its first use (under the backing's lock).
     fn window(&self, at: u64) -> Result<&Window, String> {
         self.window_from(at, 0)
@@ -999,7 +1010,7 @@ impl Space {
         if let Some(w) = cell.get() {
             return Ok(w);
         }
-        let desc = buffer_desc(2 * STEP, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        let desc = buffer_desc(Self::wide(), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         let mut resource: Option<ID3D12Resource> = None;
         // SAFETY: a plain creation.
         unsafe { self.device.CreateReservedResource(&desc, D3D12_RESOURCE_STATE_COMMON, None, &mut resource) }.map_err(err("a window"))?;
@@ -1214,6 +1225,7 @@ impl Space {
             Some(pieces::Piece { from, to, heap: Some(heap) }) => {
                 // (It was opened when it was new, and let go until somebody wants to see it.)
                 let its = heap.cast::<ID3D12Pageable>().map_err(err("a heap that comes and goes"))?;
+                super::stood::asked(super::stood::What::Comes, (to - from) as u64);
                 // SAFETY: a heap over memory that stays.
                 unsafe { device.MakeResident(&[Some(its)]) }.map_err(err("memory of the title's in reach of the card"))?;
                 (from as u64, to as u64, heap, None)
@@ -1518,6 +1530,7 @@ impl Space {
     }
 
     fn let_heaps_go(&self, gone: Vec<Heap>) {
+        gone.iter().for_each(|_| super::stood::asked(super::stood::What::Back, self.dealt));
         self.counts.heaps.fetch_sub(self.dealt * gone.len() as u64, Relaxed);
         self.counts.heaps_gone.fetch_add(gone.len() as u64, Relaxed);
     }
@@ -2030,7 +2043,9 @@ impl Space {
             if properties.MemoryPoolPreference != D3D12_MEMORY_POOL_L0 {
                 card::stays(&self.device, &heap, first);
             }
+            super::stood::asked(super::stood::What::Made, bytes);
             if later {
+                super::stood::asked(super::stood::What::Comes, bytes);
                 self.device.MakeResident(&[Some(heap.cast().map_err(err("a heap that gets its place later"))?)]).map_err(err("a heap's place"))?;
             }
             self.device

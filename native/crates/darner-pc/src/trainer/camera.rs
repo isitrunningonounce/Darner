@@ -3,7 +3,7 @@
 //! only fails.
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use windows_sys::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
+use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 /// The title's cells are this wide, in metres.
@@ -27,11 +27,18 @@ fn load<const N: usize>(at: usize) -> Option<[u8; N]> {
     (ok && done == N).then_some(bytes)
 }
 
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtWriteVirtualMemory(process: *mut core::ffi::c_void, to: *mut core::ffi::c_void, from: *const core::ffi::c_void, len: usize, done: *mut usize) -> i32;
+}
+
+/// Not by `WriteProcessMemory`: that first asks the kernel how far the pages around the place are alike, which goes through all of a big allocation, as
+/// the engine's are: 3 to 14 ms a write, and a frame of the camera is five of them. (Found by Jesper and Scully.)
 fn put(at: usize, bytes: &[u8]) -> bool {
     let mut done = 0;
-    // SAFETY: the kernel checks the destination, a place in the director found below; the source is ours.
-    let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), at as _, bytes.as_ptr().cast(), bytes.len(), &mut done) } != 0;
-    ok && done == bytes.len()
+    // SAFETY: the kernel checks the destination, a place in the director found below, and fails cleanly; the source is ours.
+    let status = unsafe { NtWriteVirtualMemory(GetCurrentProcess(), at as _, bytes.as_ptr().cast(), bytes.len(), &mut done) };
+    status >= 0 && done == bytes.len()
 }
 
 fn pointer(at: usize) -> Option<usize> {
@@ -129,5 +136,13 @@ mod tests {
         assert_eq!(load::<8>(0), None);
         assert_eq!(load::<8>(0x7ff0_0000_0000_0000), None);
         assert!(!put(0x7ff0_0000_0000_0000, &[1]));
+        assert!(!put(0, &[1]));
+    }
+
+    #[test]
+    fn what_is_put_is_there_and_nothing_beside_it() {
+        let mut place = [9u8; 16];
+        assert!(put(place.as_mut_ptr() as usize + 4, &[1, 2, 3, 4, 5]));
+        assert_eq!(std::hint::black_box(place), [9, 9, 9, 9, 1, 2, 3, 4, 5, 9, 9, 9, 9, 9, 9, 9]);
     }
 }
