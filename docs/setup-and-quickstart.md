@@ -114,7 +114,7 @@ At each start darner asks the repository once (in the background, 5 s at most, n
 ## 4. Folders
 
 - **Saves and settings:** `%LOCALAPPDATA%\darner\data\7952987A\` (`saves\`, `storage\`, `settings.ini`). The same place as earlier Darner builds, so saves carry over.
-- **Shader cache:** `%LOCALAPPDATA%\darner\cache-next` (several GB). Deleting it never touches your saves.
+- **Shader cache:** `%LOCALAPPDATA%\darner\cache-next` (several GB). Deleting it never touches your saves. The shaders of versions before v2026.12.25.01 are deleted from it by themselves once nothing has written to them for 14 days.
 - **Logs:** `%LOCALAPPDATA%\darner\logs` (the ten newest play logs).
 - **Moving them:** **F1 > Tools > Folders** (Darner folder, Shader cache folder); the next start moves the files. `DARNER_HOME`, `DARNER_DATA_DIR`, `DARNER_CACHE_DIR` and `DARNER_PIPELINE_CACHE_DIR` set in Windows win over the menu. `darner.exe config` prints the folders in use.
 - **Driver updates:** the compiled pipelines are kept per card and driver, so a driver update starts a fresh set; you can delete old ones to free disk space.

@@ -223,6 +223,8 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         if !made.status.success() {
             bail!("the game's Windows program was not made: {}", String::from_utf8_lossy(&made.stderr).trim());
         }
+        // (All it goes by is made. What the versions before it left can go.)
+        crate::left_over::tidy_beside(&config.cache_dir);
     }
     // (A game that runs already has read its settings, and may write them.)
     if !runs(&program)
