@@ -274,7 +274,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         } else {
             let mut other = job.command("native-prepare")?;
             around(&mut other)?;
-            match preload_ui::show(other, &PREPARING) {
+            match preload_ui::show_with_disk(other, &PREPARING, &config.cache_dir) {
                 Outcome::Finished(Ok(ended)) if ended.success() => later = first.then_some(true),
                 Outcome::Finished(ended) => {
                     let why = preload_ui::why().unwrap_or_else(|| ended.map_or_else(|e| e.to_string(), |ended| ended.to_string()));
@@ -587,7 +587,7 @@ fn put(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// The bytes free for this user on the disk of a folder that is there.
-fn free(folder: &Path) -> Option<u64> {
+pub(crate) fn free(folder: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
     let mut bytes = 0;
@@ -598,8 +598,16 @@ fn free(folder: &Path) -> Option<u64> {
     (known != 0).then_some(bytes)
 }
 
-fn gigabytes(bytes: u64) -> String {
+pub(crate) fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
+/// What the player knows the disk of `folder` by: its letter, else the folder.
+pub(crate) fn drive(folder: &Path) -> String {
+    match folder.components().next() {
+        Some(std::path::Component::Prefix(letter)) => letter.as_os_str().to_string_lossy().trim_start_matches(r"\\?\").to_owned(),
+        _ => folder.display().to_string(),
+    }
 }
 
 #[cfg(test)]

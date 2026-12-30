@@ -1318,6 +1318,7 @@
         "preload.play_now": "Jugar ahora",
         "preload.play_now_description": "Jugar ahora conserva lo creado; el resto se crea cuando el juego lo necesita.",
         "preload.quit": "Salir",
+        "preload.disk": "Libre en la unidad {1}: {0}",
         "preload.no_room": "La unidad {0} está demasiado llena para preparar los shaders: hacen falta {1} y hay {2} libres.\n\nSin ello, el juego los crea mientras juegas y puede congelarse muchos segundos cada vez. Es mejor liberar espacio primero y volver a iniciar.\n\n¿Iniciar el juego de todos modos?",
         "preload.start_when_done": "Iniciar el juego cuando termine la precarga",
         "preload.done": "Listo",

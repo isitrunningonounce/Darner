@@ -1363,6 +1363,7 @@
         "preload.play_now": "Play now",
         "preload.play_now_description": "Play now keeps what is built; the rest is made as the game needs it.",
         "preload.quit": "Quit",
+        "preload.disk": "Free on drive {1}: {0}",
         "preload.no_room": "Drive {0} is too full to prepare the shaders: that takes {1}, and {2} are free.\n\nWithout it the game makes them while you play and can freeze for many seconds at a time. It is better to free some space first and then start again.\n\nStart the game anyway?",
         "preload.start_when_done": "Start the game when the preload is done",
         "preload.done": "Done",

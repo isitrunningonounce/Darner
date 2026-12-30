@@ -1316,6 +1316,7 @@
         "preload.play_now": "Graj teraz",
         "preload.play_now_description": "Graj teraz zachowuje to, co utworzono; reszta powstaje, gdy gra jej potrzebuje.",
         "preload.quit": "Wyjdź",
+        "preload.disk": "Wolne na dysku {1}: {0}",
         "preload.no_room": "Dysk {0} jest zbyt pełny, aby przygotować shadery: potrzeba {1}, a wolne jest {2}.\n\nBez tego gra tworzy je podczas grania i może zawieszać się na wiele sekund. Lepiej najpierw zwolnić miejsce i uruchomić ponownie.\n\nUruchomić grę mimo to?",
         "preload.start_when_done": "Uruchom grę po zakończeniu przygotowania",
         "preload.done": "Gotowe",

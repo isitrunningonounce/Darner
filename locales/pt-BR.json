@@ -1316,6 +1316,7 @@
         "preload.play_now": "Jogar agora",
         "preload.play_now_description": "Mantém o que já foi compilado; o restante será criado durante o jogo.",
         "preload.quit": "Sair",
+        "preload.disk": "Livre na unidade {1}: {0}",
         "preload.no_room": "A unidade {0} está cheia demais para preparar os shaders: são necessários {1}, e há {2} livres.\n\nSem isso, o jogo os cria enquanto você joga e pode congelar por muitos segundos de cada vez. É melhor liberar espaço primeiro e iniciar de novo.\n\nIniciar o jogo mesmo assim?",
         "preload.start_when_done": "Abrir o jogo automaticamente ao terminar",
         "preload.done": "Concluído",

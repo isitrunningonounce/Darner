@@ -1320,6 +1320,7 @@
         "preload.play_now": "Jouer maintenant",
         "preload.play_now_description": "Jouer maintenant garde ce qui est créé ; le reste est créé quand le jeu en a besoin.",
         "preload.quit": "Quitter",
+        "preload.disk": "Libre sur le lecteur {1} : {0}",
         "preload.no_room": "Le lecteur {0} est trop plein pour préparer les shaders : il faut {1}, et {2} sont libres.\n\nSans cela, le jeu les crée pendant que vous jouez et peut se figer plusieurs secondes à chaque fois. Mieux vaut d'abord libérer de l'espace, puis relancer.\n\nLancer le jeu quand même ?",
         "preload.start_when_done": "Lancer le jeu à la fin du préchargement",
         "preload.done": "Terminé",

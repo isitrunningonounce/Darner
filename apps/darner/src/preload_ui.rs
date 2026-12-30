@@ -110,6 +110,8 @@ impl Progress {
 static PROGRESS: Mutex<Progress> = Mutex::new(Progress::NEW);
 /// The log file of this preload, for the window.
 static LOG_PATH: Mutex<String> = Mutex::new(String::new());
+/// Where the work puts what it makes: how much is free there is shown.
+static KEPT_IN: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// The preload's process ended by itself.
 static ENDED: AtomicBool = AtomicBool::new(false);
 /// 0: nothing chosen; 1: play now; 2: quit.
@@ -354,6 +356,21 @@ fn read_lines(from: impl std::io::Read, file: Option<&Mutex<std::fs::File>>, mut
             let _ = writeln!(darner_core::masked::Masked::new(&mut *lock(file)), "{line}");
         }
     }
+}
+
+/// The same as [`show`], with what is free on the disk of `folder`.
+pub(crate) fn show_with_disk(command: Command, look: &'static Look, folder: &Path) -> Outcome {
+    *lock(&KEPT_IN) = Some(folder.to_owned());
+    let outcome = show(command, look);
+    *lock(&KEPT_IN) = None;
+    outcome
+}
+
+/// What is free where the work puts what it makes, for the window.
+fn disk_line() -> Option<String> {
+    let folder = lock(&KEPT_IN).clone()?;
+    let free = crate::native::free(&folder)?;
+    Some(tr_format("preload.disk", &[&crate::native::gigabytes(free), &crate::native::drive(&folder)]))
 }
 
 /// Runs a process that prints [`step_line`]s and shows its window until it ends or the player chooses. Without a window (none could be made) it runs to
@@ -815,6 +832,8 @@ mod window {
     pub(super) struct View {
         pub(super) progress: Progress,
         pub(super) log: String,
+        /// [`disk_line`].
+        pub(super) disk: Option<String>,
         /// The button under the pointer ([`button_at`]).
         pub(super) hover: u8,
         pub(super) start_when_done: bool,
@@ -826,6 +845,7 @@ mod window {
             View {
                 progress: progress(),
                 log: super::lock(&super::LOG_PATH).clone(),
+                disk: super::disk_line(),
                 hover: HOVER.load(Ordering::Relaxed),
                 start_when_done: START_WHEN_DONE.load(Ordering::Relaxed),
                 now: Instant::now(),
@@ -874,6 +894,9 @@ mod window {
             text(dc, &activity, [MARGIN, 140, right, 160], 13, false, theme().amber, DT_LEFT, 0);
             text(dc, super::tr(look().about), [MARGIN, 172, right, 192], 13, false, theme().muted, DT_LEFT, 0);
             text(dc, super::tr(look().kept), [MARGIN, 192, right, 212], 13, false, theme().muted, DT_LEFT, 0);
+            if let Some(disk) = &v.disk {
+                text(dc, disk, [MARGIN, 209, right, 226], 13, false, theme().muted, DT_LEFT, 0);
+            }
             if look().check {
                 check(dc, v.start_when_done, hover == 8);
             }
