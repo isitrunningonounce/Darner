@@ -525,7 +525,17 @@ fn only_what_is_read_is_gathered() {
     assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
 }
 
-/// The player takes the light by probes off, or a frame's probes are not answered: from that frame on the light over the picture is what it is where it
+/// The lists of a frame are recorded by several threads: the one that resolves the light may come before the one with the rays.
+#[test]
+fn a_frame_without_answers_leaves_the_engine_its_light() {
+    assert!(makes_its_own(100, 100) && makes_its_own(99, 100) && makes_its_own(91, 100));
+    // (Another thread may have ended the frame meanwhile.)
+    assert!(makes_its_own(101, 100));
+    assert!(!makes_its_own(100, 161), "nobody answers any more");
+    assert!(!makes_its_own(u64::MAX, 100) && !makes_its_own(u64::MAX, 0), "nobody ever did");
+}
+
+/// The player takes the light by probes off, or the probes are not answered any more: from that frame on the light over the picture is what it is where it
 /// was there all along, though the camera went elsewhere since the surfaces beside the points were last gathered.
 #[test]
 fn the_light_over_the_picture_is_whole_in_the_first_frame() {

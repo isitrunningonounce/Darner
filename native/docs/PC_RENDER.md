@@ -887,8 +887,9 @@ of it is looked at anew from its new place, or the road seen from below would st
 something, as behind the wall beside a door, does not end there but gets the light of the room it goes into. Reflections find in the same directions what is
 where they go. The camera for this is in the constants of the engine's programs.
 
-Where that program did not run, or something it reads is not what we know, the light is put over the picture instead, as before. `probe_light` (on) at off
-does that everywhere, to compare the two.
+Where that program did not run for 60 frames, or something it reads is not what we know, the light is put over the picture instead, as before. `probe_light`
+(on) at off does that everywhere, to compare the two. A frame or a few without answers change nothing: the lists are recorded by several threads, so the one
+that resolves the light may come first, and what no lamp lights went dark at night for as long as that was so. The line of counts says how often it was.
 
 The gathering is the dear part: each of the 160x90 points goes through all cells, and so do up to three other surfaces beside each. Those three
 (`gather_more`) are for the light over the picture alone, so they are only gathered in front of it. The points' own surfaces are always gathered: the air,
