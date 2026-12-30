@@ -561,7 +561,7 @@
         "look.section.sound": "Dźwięk",
         "look.section.television": "Telewizory",
         "look.start.steam_game_tv.label": "GRA ZE STEAM W TELEWIZORZE",
-        "look.start.steam_game_tv.about": "Pokazuje wybraną grę ze Steam na telewizorach w grze. Domyślnie: WYŁ.",
+        "look.start.steam_game_tv.about": "Pokazuje wybraną grę ze Steam na telewizorach w grze. Wybierz lekką grę: wymagająca może zabrać dużo FPS. Domyślnie: WYŁ.",
         "look.tv_game.label": "WYBIERZ GRĘ ZE STEAM DO TELEWIZORA",
         "look.tv_game.value": "Przeglądaj…",
         "look.tv_game.about": "Wskaż plik .exe własnej gry, zainstalowanej w Steam na tym PC. W grze włącz telewizor lub konsolę i przytrzymaj oba drążki (albo Ctrl+T), aby grać. Przytrzymaj ponownie, aby wrócić, lub 3 sekundy, aby ją zamknąć. Ustaw grę w oknie, 1280x720.",

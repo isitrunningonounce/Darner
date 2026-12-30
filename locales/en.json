@@ -598,7 +598,7 @@
         "look.section.sound": "Sound",
         "look.section.television": "Televisions",
         "look.start.steam_game_tv.label": "STEAM GAME ON THE TV",
-        "look.start.steam_game_tv.about": "Shows the selected Steam game on the TVs in the game. Default OFF.",
+        "look.start.steam_game_tv.about": "Shows the selected Steam game on the TVs in the game. Choose a light game: a heavy one can cost a lot of FPS. Default OFF.",
         "look.tv_game.label": "SELECT STEAM GAME FOR TV",
         "look.tv_game.value": "Browse…",
         "look.tv_game.about": "Pick the .exe of a game you own, installed in Steam on this PC. In the game, turn on a TV or console, then hold both sticks (or Ctrl+T) to play. Hold again to switch back, or 3 seconds to close it. Set the game to a window, 1280x720.",

@@ -561,7 +561,7 @@
         "look.section.sound": "Zvuk",
         "look.section.television": "Televize",
         "look.start.steam_game_tv.label": "HRA ZE STEAMU V TELEVIZI",
-        "look.start.steam_game_tv.about": "Ukazuje vybranou hru ze Steamu na televizích ve hře. Výchozí: VYP.",
+        "look.start.steam_game_tv.about": "Ukazuje vybranou hru ze Steamu na televizích ve hře. Vyberte nenáročnou hru: náročná může stát hodně FPS. Výchozí: VYP.",
         "look.tv_game.label": "VYBRAT HRU ZE STEAMU PRO TELEVIZI",
         "look.tv_game.value": "Procházet…",
         "look.tv_game.about": "Vyberte .exe vlastní hry nainstalované ve Steamu na tomto PC. Ve hře zapněte televizi nebo konzoli a podržte obě páčky (nebo Ctrl+T) a hrajte. Dalším podržením se vrátíte, 3 sekundy ji zavřou. Nastavte hru do okna, 1280x720.",

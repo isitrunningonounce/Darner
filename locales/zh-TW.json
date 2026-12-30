@@ -564,7 +564,7 @@
         "look.section.sound": "音效",
         "look.section.television": "電視",
         "look.start.steam_game_tv.label": "在電視上玩 STEAM 遊戲",
-        "look.start.steam_game_tv.about": "在遊戲內的電視上顯示所選的 Steam 遊戲。預設關。",
+        "look.start.steam_game_tv.about": "在遊戲內的電視上顯示所選的 Steam 遊戲。請選擇較輕量的遊戲：大型遊戲可能會大幅降低 FPS。預設關。",
         "look.tv_game.label": "選擇電視上的 STEAM 遊戲",
         "look.tv_game.value": "瀏覽…",
         "look.tv_game.about": "選擇您擁有並已在本機 Steam 中安裝的遊戲的 .exe。在遊戲中打開電視或主機，然後按住兩個搖桿（或 Ctrl+T）即可遊玩。再次按住可切換回來，按住 3 秒可關閉。請將該遊戲設為視窗模式，1280x720。",

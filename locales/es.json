@@ -563,7 +563,7 @@
         "look.section.sound": "Sonido",
         "look.section.television": "Televisores",
         "look.start.steam_game_tv.label": "JUEGO DE STEAM EN LA TELE",
-        "look.start.steam_game_tv.about": "Muestra el juego de Steam elegido en los televisores del juego. Por defecto: NO.",
+        "look.start.steam_game_tv.about": "Muestra el juego de Steam elegido en los televisores del juego. Elige un juego ligero: uno exigente puede costar muchos FPS. Por defecto: NO.",
         "look.tv_game.label": "ELEGIR JUEGO DE STEAM PARA LA TELE",
         "look.tv_game.value": "Examinar…",
         "look.tv_game.about": "Elige el .exe de un juego tuyo, instalado en Steam en este PC. En el juego, enciende un televisor o una consola y mantén los dos sticks (o Ctrl+T) para jugar. Mantenlos otra vez para volver, o 3 segundos para cerrarlo. Pon el juego en ventana, 1280x720.",

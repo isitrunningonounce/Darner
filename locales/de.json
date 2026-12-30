@@ -565,7 +565,7 @@
         "look.section.sound": "Ton",
         "look.section.television": "Fernseher",
         "look.start.steam_game_tv.label": "STEAM-SPIEL IM FERNSEHER",
-        "look.start.steam_game_tv.about": "Zeigt das gewählte Steam-Spiel auf den Fernsehern im Spiel. Standard: AUS.",
+        "look.start.steam_game_tv.about": "Zeigt das gewählte Steam-Spiel auf den Fernsehern im Spiel. Nimm ein leichtes Spiel: Ein aufwendiges kann viele FPS kosten. Standard: AUS.",
         "look.tv_game.label": "STEAM-SPIEL FÜR DEN FERNSEHER WÄHLEN",
         "look.tv_game.value": "Durchsuchen…",
         "look.tv_game.about": "Wähle die .exe eines eigenen Spiels, das in Steam auf diesem PC installiert ist. Schalte im Spiel einen Fernseher oder eine Konsole ein und halte beide Sticks (oder Strg+T), um zu spielen. Noch einmal halten wechselt zurück, 3 Sekunden schließen es. Stelle das Spiel auf Fenster, 1280x720.",

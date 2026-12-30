@@ -562,7 +562,7 @@
         "look.section.sound": "Ses",
         "look.section.television": "Televizyonlar",
         "look.start.steam_game_tv.label": "TELEVİZYONDA STEAM OYUNU",
-        "look.start.steam_game_tv.about": "Seçilen Steam oyununu oyundaki televizyonlarda gösterir. Varsayılan: KAPALI.",
+        "look.start.steam_game_tv.about": "Seçilen Steam oyununu oyundaki televizyonlarda gösterir. Hafif bir oyun seçin: ağır bir oyun çok FPS kaybettirebilir. Varsayılan: KAPALI.",
         "look.tv_game.label": "TELEVİZYON İÇİN STEAM OYUNU SEÇ",
         "look.tv_game.value": "Gözat…",
         "look.tv_game.about": "Size ait, bu PC'de Steam'de kurulu bir oyunun .exe dosyasını seçin. Oyunda bir televizyonu ya da konsolu açın, sonra oynamak için iki çubuğu (ya da Ctrl+T) basılı tutun. Geri dönmek için yine basılı tutun, kapatmak için 3 saniye. Oyunu pencerede, 1280x720 yapın.",

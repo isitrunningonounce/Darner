@@ -443,6 +443,9 @@ close the other game, as its window's cross does. While it starts, Steam's and i
 when its own window is there. While the other one's window is in front, the pads are not this
 game's, and this game's window stays above it. The other game's sound goes where Windows sends it, not into the room.
 
+That game has to run in a window, 1280x720. It is a whole game beside this one, on the same card and processor: a light one is the choice, and a heavy one can
+cost much of the frame rate.
+
 ## Input
 
 `crates/darner-input`. Ten functions of the engine's, one level above the console's library, are ours: they give it one pad, which all pads, keys and
