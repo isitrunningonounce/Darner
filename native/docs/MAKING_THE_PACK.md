@@ -200,6 +200,15 @@ program then discards. That one discard kept the word from 674 programs that not
 depth. Now it does not count (`lean_writes_outputs_alone`). `stops.rs` of `darner-pack` names them, for those who have a pack already. What it gains is
 not measured.
 
+**The clean-up on AMD's RX 6000 cards too (version 7 there; the others' stay).** NVIDIA's programs go through a clean-up stage of their own since version 2 (`emit::set_lean`,
+`emit/bitcode/opt/lean.rs`); those of the RX 6000 kind do now too (`emit::set_tidy`), but for what else goes with it there: the slots looked up in the heap keep their bounds, our
+own programs stay ours, mesh programs keep their groups, and nothing asks for the early depth test. Most of what it saves is the console's rule that 0 times
+anything is 0, for which AMD's driver has no instruction from DXIL: two compares, an `or` and a select for each product. The stage writes `c ? false : true` as
+a negation, and AMD's driver can take the wrong side of a branch on one: in `CS_ShadowTileClassify` (`9991e29feaa26e3e`) that put out the sun. So each branch is
+put on the plain condition once more behind it (`clean_up_for`). Every program of these cards is made again for this version, and none is taken from the pack
+before (`open_before`). Later Radeons keep the programs they had: nobody has seen the shorter ones there yet. `DARNER_AMD_CLEAN_UP=1` makes them, in a pack of its
+own word, `amd-64-later-cleaned`.
+
 **What a new version costs.** `make` takes the pack of the version before (`--before`), and only what has changed is converted. Version 4 of the last
 release was for NVIDIA's cards alone; the next one (5 there, 4 elsewhere) changes some sixty programs for everybody.
 

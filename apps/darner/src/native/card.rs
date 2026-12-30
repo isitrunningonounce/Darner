@@ -126,10 +126,16 @@ fn kind_of(maker: u32, number: u32, device: &ID3D12Device, rays: bool) -> darner
     let mut waves = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
     // SAFETY: a structure of the size the query writes. Where the device does not know it, it stays at nought.
     let known = unsafe { device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut waves).cast(), size_of_val(&waves) as u32) }.is_ok();
+    kind_by(maker, number, if known { waves.WaveLaneCountMax } else { 32 }, rays, |name| std::env::var(name).is_ok_and(|on| on.trim() == "1"))
+}
+
+/// `asked`: whether the player turned that variable on.
+fn kind_by(maker: u32, number: u32, lanes: u32, rays: bool, asked: impl Fn(&str) -> bool) -> darner_pack::Card {
     let amd = maker == 0x1002;
     let rdna2 = amd && darner_pack::is_rdna2(number);
-    let going_on = rdna2 && std::env::var("DARNER_KILLS_GO_ON").is_ok_and(|on| on.trim() == "1");
-    darner_pack::Card { nvidia: maker == 0x10de, amd, rdna2, going_on, lanes: if known { waves.WaveLaneCountMax } else { 32 }, rays }
+    let going_on = rdna2 && asked("DARNER_KILLS_GO_ON");
+    let cleaned = amd && !rdna2 && asked("DARNER_AMD_CLEAN_UP");
+    darner_pack::Card { nvidia: maker == 0x10de, amd, rdna2, going_on, cleaned, lanes, rays }
 }
 
 fn read(said: &str) -> Option<Result<String>> {
@@ -327,6 +333,15 @@ mod tests {
             assert_eq!([nvidia, amd].map(|name| without_resizable_bar(&of(name, ""), asked)), [None; 2]);
         }
         assert_eq!(kind(&of(amd, BY_COPIES)), "other-32");
+    }
+
+    #[test]
+    fn a_kind_of_card_is_as_the_player_asked() {
+        // RX 6600, RX 7900 XTX, RTX 4090, Arc A770.
+        let words = |asked: &str| [(0x1002, 0x73ff, 64), (0x1002, 0x744c, 64), (0x10de, 0x2684, 32), (0x8086, 0x56a0, 32)].map(|(maker, number, lanes)| kind_by(maker, number, lanes, true, |name| name == asked).to_string());
+        assert_eq!(words(""), ["amd-64-rdna2", "amd-64-later", "nvidia-32", "other-32"]);
+        assert_eq!(words("DARNER_AMD_CLEAN_UP"), ["amd-64-rdna2", "amd-64-later-cleaned", "nvidia-32", "other-32"]);
+        assert_eq!(words("DARNER_KILLS_GO_ON"), ["amd-64-rdna2-going-on", "amd-64-later", "nvidia-32", "other-32"]);
     }
 
     #[test]

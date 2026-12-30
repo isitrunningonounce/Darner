@@ -18466,6 +18466,32 @@ mod int_image_load_tests {
         assert!(!early(&[&round[..], &kill, &export]));
     }
 
+    /// The clean-up stage alone takes the zero rule off products that cannot need it, and nothing [`super::super::lean`] does beside it:
+    /// the depth test isn't asked for early. A program made without the clean-up is as before.
+    #[test]
+    fn the_clean_up_alone_shortens_legacy_products() {
+        const EARLY: u64 = super::super::shader::flags::EARLY_DEPTH;
+        // v_cmp_class_f32 vcc_lo, v1, v1 (a program that asks for a class keeps the rule at first), v_mul_legacy_f32 v0, v0, v1 and an export of it.
+        let code = [
+            0x7C00_0000 | 0x88 << 17 | 1 << 9 | 257,
+            0x0E00_0000 | 1 << 9 | 256,
+            0xF800_180F,
+            0,
+            S_ENDPGM,
+        ];
+        let compares = |dxil: &[u8]| {
+            let mut n = 0;
+            dxil_records(dxil, |blk, code, _| n += usize::from(blk == Some(12) && code == 28));
+            n
+        };
+        let made = |tidy: bool| super::super::with_lean(false, || super::super::with_tidy(tidy, || (emit_plain_ps(&code), super::super::shader::TEST_FLAGS.get() & EARLY)));
+        let ((plain, _), (tidied, early)) = (made(false), made(true));
+        assert!(compares(&plain) > 0, "nothing to take off");
+        assert!(compares(&tidied) < compares(&plain), "{} of {}", compares(&tidied), compares(&plain));
+        assert_eq!(early, 0);
+        assert!(super::super::without_lean(|| made(true)).0 == plain);
+    }
+
     /// The integer constants of the emitted module (CONSTANTS_BLOCK `CST_CODE_INTEGER`
     /// records, signed VBR), as their low 32 bits.
     fn dxil_int_constants(dxil: &[u8]) -> Vec<u32> {
