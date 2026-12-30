@@ -84,16 +84,22 @@ fn blocks_of(at: u64, bytes: u64) -> std::ops::Range<usize> {
 }
 
 impl Books {
-    /// Addresses for a piece: the first place that is long enough and has memory already, else the first one.
-    fn addresses(&mut self, bytes: u64) -> Option<u64> {
+    /// Addresses for a piece: the first place that is long enough and has memory already, else the first one. `behind`: the end
+    /// of the last one that is long enough. (Not where there is memory already: that is among those that go soon.)
+    fn addresses(&mut self, bytes: u64, behind: bool) -> Option<u64> {
+        let within = |at: u64, len: u64| if behind { at + len - bytes } else { at };
         let fits = |(_, len): &(&u64, &u64)| **len >= bytes;
         let ready = |(at, _): &(&u64, &u64)| self.blocks.get(blocks_of(**at, bytes)).is_some_and(|b| b.iter().all(|b| b.heap.is_some()));
         // (Some thousands at the most, and few are taken in a frame.)
-        let found = self.free.iter().filter(fits).find(ready).or_else(|| self.free.iter().find(fits));
-        let (&at, &len) = found?;
-        self.free.remove(&at);
-        if len > bytes {
-            self.free.insert(at + bytes, len - bytes);
+        let all = || self.free.iter().filter(fits);
+        let found = if behind { all().next_back() } else { all().find(ready).or_else(|| all().next()) };
+        let (&from, &len) = found?;
+        let at = within(from, len);
+        self.free.remove(&from);
+        for (from, to) in [(from, at), (at + bytes, from + len)] {
+            if to > from {
+                self.free.insert(from, to - from);
+            }
         }
         self.taken += bytes;
         Some(at)
@@ -154,16 +160,25 @@ impl Field {
 
     /// A piece of the addresses, without memory. `None`: there is none that long.
     pub(super) fn take_bare(&self, bytes: u64) -> Option<u64> {
-        self.lock().addresses(Self::whole(bytes))
+        self.lock().addresses(Self::whole(bytes), false)
     }
 
     /// A piece with memory behind it.
     pub(super) fn take(&self, bytes: u64) -> Result<u64, String> {
+        self.with_memory(bytes, false)
+    }
+
+    fn with_memory(&self, bytes: u64, behind: bool) -> Result<u64, String> {
         let bytes = Self::whole(bytes);
         let mut b = self.lock();
-        let at = b.addresses(bytes).ok_or("a field has no piece that long")?;
+        let at = b.addresses(bytes, behind).ok_or("a field has no piece that long")?;
         self.put_memory(&mut b, at, bytes).inspect_err(|_| b.join(at, bytes))?;
         Ok(at)
+    }
+
+    /// The same at the other end of the addresses, for pieces that stay long: they lie together there.
+    pub(super) fn take_behind(&self, bytes: u64) -> Result<u64, String> {
+        self.with_memory(bytes, true)
     }
 
     /// Memory stands behind these bytes until it is given back ([`Self::leave_memory`], once for each time).
@@ -366,6 +381,25 @@ mod tests {
         f.frame(2500 + FRAMES);
         f.frame(2500 + FRAMES + KEPT);
         assert_eq!(f.bytes(), (BLOCK - 256 + 4096, 2 * BLOCK));
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[test]
+    fn pieces_that_stay_lie_together_at_the_other_end() {
+        let Some(gpu) = Gpu::get() else { return };
+        let f = Field::new(&gpu.device, &Mapper::new(&gpu.device).unwrap(), 64 << 20, false).expect("a field");
+        let end = (64 << 20) - TILE;
+        let front = f.take(4096).unwrap();
+        let [a, b, c] = [300, 4096, BLOCK].map(|bytes| f.take_behind(bytes).unwrap());
+        assert_eq!((front, a, b, c), (0, end - 512, end - 512 - 4096, end - 512 - 4096 - BLOCK));
+        assert_eq!(f.bytes(), (4096 + 512 + 4096 + BLOCK, 3 * BLOCK));
+        gpu.write_buffer(f.resource(), b, &[7; 8]);
+        assert_eq!(gpu.read_buffer(f.resource(), b, 8), [7; 8]);
+        // What is free between them is used first, and by its end.
+        f.leave(b, 4096, 1);
+        f.frame(1 + FRAMES);
+        assert_eq!((f.take_behind(1024).unwrap(), f.take(8192).unwrap()), (b + 3072, 4096));
         let said = gpu.complaints();
         assert!(said.is_empty(), "{said:?}");
     }
