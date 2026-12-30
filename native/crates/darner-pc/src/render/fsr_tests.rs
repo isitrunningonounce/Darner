@@ -101,6 +101,17 @@ fn the_engine_s_calls_go_on_with_our_device_list_and_textures() {
 }
 
 #[test]
+fn a_version_is_chosen_by_how_its_name_begins() {
+    let all = [(9u64, "4.1.2"), (7, "3.1.6"), (5, "3.1.5"), (3, "2.3.4")].map(|(id, name)| (id, name.to_owned()));
+    for (said, id) in [("3.1.6", Some(7)), ("3", Some(7)), (" 3.1 ", Some(7)), ("3.1.5", Some(5)), ("2", Some(3)), ("4", Some(9)), ("3.1.", None), ("31", None), ("", None), ("fsr", None)] {
+        assert_eq!(chosen(&all, said).map(|(id, _)| id), id, "{said:?}");
+    }
+    // (One from the driver has a star behind its name.)
+    assert_eq!(chosen(&[(1 << 31, "4.1.2 *".to_owned())], "4.1.2").map(|(id, _)| id), Some(1 << 31));
+    assert_eq!(chosen(&[(1, "3.10.0".to_owned())], "3.1"), None);
+}
+
+#[test]
 fn the_player_s_upscaler_takes_the_place_of_amd_s_in_a_copy() {
     let root = std::env::temp_dir().join(format!("hustler-fsr-own-{}", std::process::id()));
     let (home, amd) = (root.join("home"), root.join("fsr"));

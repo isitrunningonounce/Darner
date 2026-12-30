@@ -77,6 +77,7 @@ fn with_own(home: &Path, amd: &Path) -> Result<PathBuf, String> {
 }
 
 const VERSIONS: u64 = 4;
+const CHOSEN: u64 = 5;
 const PROVIDER: u64 = 6;
 const BACKEND: u64 = 2;
 const CREATE: u64 = 0x1_0000;
@@ -114,6 +115,13 @@ struct Versions {
     count: *mut u64,
     ids: *mut u64,
     names: *mut *const i8,
+}
+
+/// Which of [`Versions`] it is to be. Without it the library takes the newest.
+#[repr(C)]
+struct Chosen {
+    header: Header,
+    id: u64,
 }
 
 #[repr(C)]
@@ -253,6 +261,11 @@ fn text(name: *const i8) -> String {
 
 /// What it has for this card of the kind that `of` makes, the newest first.
 fn versions(fsr: &Library, device: &ID3D12Device, of: u64) -> Vec<String> {
+    offered(fsr, device, of).into_iter().map(|(_, name)| name).collect()
+}
+
+/// The same with the numbers it goes by, both from one answer (another one may have them in another order).
+fn offered(fsr: &Library, device: &ID3D12Device, of: u64) -> Vec<(u64, String)> {
     let mut count = 0u64;
     let mut ask = Versions { header: alone(VERSIONS), of, device: device.as_raw(), count: &mut count, ids: std::ptr::null_mut(), names: std::ptr::null_mut() };
     // SAFETY: a question without a context, and a place for the number.
@@ -265,7 +278,30 @@ fn versions(fsr: &Library, device: &ID3D12Device, of: u64) -> Vec<String> {
     if unsafe { (fsr.query)(std::ptr::null_mut(), &mut ask.header) } != 0 {
         return Vec::new();
     }
-    names.into_iter().map(text).collect()
+    ids.into_iter().zip(names.into_iter().map(text)).collect()
+}
+
+/// The version the player asked for (`DARNER_FSR_VERSION`: how its name begins, as `3.1`), if the library has one: the newest of those.
+fn chosen<'a>(offered: &'a [(u64, String)], said: &str) -> Option<(u64, &'a str)> {
+    let said = said.trim();
+    // (`3.1` is not 3.10, and `4` not 40.)
+    let is = |name: &str| name.strip_prefix(said).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()));
+    if said.is_empty() { None } else { offered.iter().find(|(_, name)| is(name)).map(|(id, name)| (*id, name.as_str())) }
+}
+
+/// [`chosen`] of what `library` has for an upscaler.
+fn asked_for(library: &Library, device: &ID3D12Device) -> Option<u64> {
+    let said = std::env::var("DARNER_FSR_VERSION").ok().filter(|said| !said.trim().is_empty())?;
+    let all = offered(library, device, CREATE);
+    let found = chosen(&all, &said);
+    match found {
+        Some((_, name)) => tracing::info!("FSR: version {name} is taken (DARNER_FSR_VERSION={})", said.trim()),
+        None => {
+            let has = all.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", ");
+            tracing::warn!("FSR: there is no version {} (DARNER_FSR_VERSION) among {has}: the newest is taken", said.trim());
+        }
+    }
+    found.map(|(id, _)| id)
 }
 
 /// Gets FSR ready if there is a folder with it ([`files`]).
@@ -358,8 +394,13 @@ impl Context {
         }
         let mut version = version.map(|version| Version { header: alone(VERSION), version });
         let mut backend = Backend { header: alone(BACKEND), device: device.as_raw() };
+        let mut chosen = asked_for(library, device).map(|id| Chosen { header: alone(CHOSEN), id });
         if let Some(version) = &mut version {
             backend.header.next = &mut version.header;
+        }
+        if let Some(chosen) = &mut chosen {
+            chosen.header.next = backend.header.next;
+            backend.header.next = &mut chosen.header;
         }
         let mut create = Create { header: Header { kind: CREATE, next: &mut backend.header }, message: Some(message), ..engine };
         let mut made = std::ptr::null_mut();
