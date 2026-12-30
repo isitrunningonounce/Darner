@@ -218,14 +218,33 @@ impl Kind {
     }
 }
 
-/// Windows PowerShell running a fetcher `script` into `to`. Without the caller's
+/// Windows' own folder of programs.
+fn system32() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32")
+}
+
+/// Windows PowerShell where Windows has it. (By its name alone it is found through `PATH` only, and on some PCs that no longer names its folder.)
+/// `None`: this PC has none there.
+fn powershell_in(system32: &Path) -> Option<PathBuf> {
+    Some(system32.join(r"WindowsPowerShell\v1.0\powershell.exe")).filter(|exe| exe.is_file())
+}
+
+/// `path` with `system32` in it: the fetchers call Windows' curl by its name.
+fn path_with(path: Option<&std::ffi::OsStr>, system32: &Path) -> std::ffi::OsString {
+    let mut all: Vec<PathBuf> = path.map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+    all.push(system32.to_owned());
+    std::env::join_paths(all).unwrap_or_else(|_| system32.into())
+}
+
+/// Windows PowerShell (`exe`) running a fetcher `script` into `to`. Without the caller's
 /// `PSModulePath`: started from PowerShell 7, it names 7's modules first, Windows PowerShell
 /// then loads 7's Microsoft.PowerShell.Utility, which it cannot use, and `Get-FileHash` and
 /// `Get-AuthenticodeSignature` are missing. Windows PowerShell rebuilds its own path when the
 /// variable is not set.
-fn run_fetcher(script: &Path, to: &Path) -> std::io::Result<std::process::ExitStatus> {
-    std::process::Command::new("powershell.exe")
+fn run_fetcher(exe: &Path, script: &Path, to: &Path) -> std::io::Result<std::process::ExitStatus> {
+    std::process::Command::new(exe)
         .env_remove("PSModulePath")
+        .env("PATH", path_with(std::env::var_os("PATH").as_deref(), &system32()))
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(script)
         .arg("-To")
@@ -245,7 +264,9 @@ fn on_wine() -> bool {
 
 /// Runs the fetcher of `kind` into `to`; Ok: the folder of the DLLs, every file there.
 fn fetch(kind: Kind, to: &Path) -> Result<PathBuf> {
-    if on_wine() {
+    // (A Windows without its PowerShell gets them as Wine does: the same files, each held against what it has to be.)
+    let powershell = powershell_in(&system32()).filter(|_| !on_wine());
+    let Some(powershell) = powershell else {
         let bin = portable_fetch::fetch(kind, to)?;
         let ready = match kind {
             Kind::Nvidia => fetched::fetched_nvidia(&bin),
@@ -254,7 +275,7 @@ fn fetch(kind: Kind, to: &Path) -> Result<PathBuf> {
         };
         anyhow::ensure!(ready, "SDK installation did not contain every required file");
         return Ok(bin);
-    }
+    };
     std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
     let (name, text) = match kind {
         Kind::Nvidia => ("get-nvidia-sdks.ps1", FETCH_NVIDIA),
@@ -263,7 +284,7 @@ fn fetch(kind: Kind, to: &Path) -> Result<PathBuf> {
     };
     let script = to.join(name);
     std::fs::write(&script, text).with_context(|| format!("writing {}", script.display()))?;
-    let status = run_fetcher(&script, to).context("starting Windows PowerShell");
+    let status = run_fetcher(&powershell, &script, to).context("starting Windows PowerShell");
     let _ = std::fs::remove_file(&script);
     let status = status?;
     let (bin, done, whose) = match kind {
@@ -569,6 +590,24 @@ mod tests {
         assert_eq!(box_answer(0), None);
         assert_eq!(box_answer(IDNO), Some(false));
         assert_eq!(box_answer(IDYES), Some(true));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn powershell_is_found_without_the_path_and_finds_windows_curl() {
+        let exe = powershell_in(&system32()).expect("this PC's");
+        assert!(exe.is_absolute() && powershell_in(&std::env::temp_dir()).is_none());
+        // (As on a PC whose PATH names none of Windows' folders.)
+        let lost = std::env::temp_dir();
+        for path in [None, Some(lost.as_os_str())] {
+            let out = std::process::Command::new(&exe)
+                .env("PATH", path_with(path, &system32()))
+                .args(["-NoProfile", "-Command", "(Get-Command curl.exe).Source"])
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            assert!(out.status.success() && said.trim().ends_with(r"system32\curl.exe"), "{said}");
+        }
     }
 
     #[test]
