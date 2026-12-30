@@ -918,7 +918,7 @@
         "look.start.lmb_melee.label": "Unarmed left click",
         "look.start.lmb_melee.about": "On foot and unarmed, B or X replaces the normal left-click trigger. X + RT sends both. Requires game build b99f876b.",
         "look.start.map_key_speed.label": "Map key speed",
-        "look.start.mfg_unlocker.about": "Unlocks more generated frames. An RTX 40 gets 3x and more from the built-in unlocker: it needs no file, and works with darner's own pacing (Frame generation pacing: auto or darner). Through Streamline it stays at 2x. The mfg folder is for RTX 20 and 30 only: the unlocker DLL in it is loaded while frame generation goes through Streamline, with Streamline's files in the streamline folder.",
+        "look.start.mfg_unlocker.about": "Unlocks more generated frames. An RTX 40 gets 3x and more from the built-in unlocker: it needs no file, and works with darner's own pacing (Frame generation pacing: auto or darner). Through Streamline it stays at 2x. The mfg folder is for RTX 20 and 30 only: the unlocker DLL in it is loaded while frame generation goes through Streamline, with Streamline's files in the streamline folder. On an RTX 40 these pictures come less evenly than at 2x: if turning the camera is not smooth, use 2x or turn this off.",
         "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30/40)",
         "look.start.aniso.about": "Keeps textures sharp when seen at a steep angle (roads, decals, floors). Off keeps the title's own filtering; 2x to 16x set the least strength used. Costs a little GPU time at 16x. Takes effect at once for the samplers made from then on.",
         "look.start.aniso.label": "Anisotropic filtering",

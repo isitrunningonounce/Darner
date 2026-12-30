@@ -881,7 +881,7 @@
         "look.start.lmb_melee.label": "Útok beze zbraně levým tlačítkem",
         "look.start.lmb_melee.about": "Když jste pěšky a beze zbraně, levé tlačítko myši odešle B nebo X místo běžného RT. Volba X + RT odešle obojí. Vyžaduje verzi hry b99f876b.",
         "look.start.map_key_speed.label": "Rychlost ovládání mapy klávesami",
-        "look.start.mfg_unlocker.about": "Odemkne více generovaných snímků. RTX 40 získá 3x a více díky vestavěnému unlockeru: nepotřebuje žádný soubor a funguje s vlastním časováním Darneru („Časování generovaných snímků“: automatické nebo darner). Přes Streamline zůstává 2x. Složka mfg je jen pro RTX 20 a 30: knihovna DLL unlockeru z ní se načte, když generování snímků běží přes Streamline a soubory Streamline jsou ve složce streamline.",
+        "look.start.mfg_unlocker.about": "Odemkne více generovaných snímků. RTX 40 získá 3x a více díky vestavěnému unlockeru: nepotřebuje žádný soubor a funguje s vlastním časováním Darneru („Časování generovaných snímků“: automatické nebo darner). Přes Streamline zůstává 2x. Složka mfg je jen pro RTX 20 a 30: knihovna DLL unlockeru z ní se načte, když generování snímků běží přes Streamline a soubory Streamline jsou ve složce streamline. Na RTX 40 přicházejí tyto snímky méně rovnoměrně než při 2x: pokud otáčení kamery není plynulé, zvolte 2x nebo tuto volbu vypněte.",
         "look.start.mfg_unlocker.label": "MFG UNLOCKER (MOD, RTX 20/30/40)",
         "look.start.aniso.about": "Udržuje textury ostré při pohledu pod ostrým úhlem (silnice, polepy, podlahy). Vypnuto ponechá filtrování hry; 2x až 16x nastaví nejnižší sílu. Při 16x stojí trochu výkonu GPU. Platí ihned pro nově vytvořené vzorkovače.",
         "look.start.aniso.label": "Anizotropní filtrování",

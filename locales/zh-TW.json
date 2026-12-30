@@ -884,7 +884,7 @@
         "look.start.lmb_melee.label": "徒手時滑鼠左鍵",
         "look.start.lmb_melee.about": "步行且未持武器時，B 或 X 取代滑鼠左鍵原本的扳機輸入。X + RT 會同時送出兩種輸入。需要遊戲版本 b99f876b。",
         "look.start.map_key_speed.label": "地圖按鍵移動速度",
-        "look.start.mfg_unlocker.about": "解鎖更多生成影格。RTX 40 透過內建的解鎖功能可達到 3x 或更高：不需要任何檔案，並搭配 darner 自帶的影格節奏運作（「影格生成節奏」：自動或 darner）。透過 Streamline 時仍為 2x。mfg 資料夾只用於 RTX 20 和 30：當影格生成透過 Streamline 運作，且 Streamline 的檔案位於 streamline 資料夾中時，才會載入其中的解鎖 DLL。",
+        "look.start.mfg_unlocker.about": "解鎖更多生成影格。RTX 40 透過內建的解鎖功能可達到 3x 或更高：不需要任何檔案，並搭配 darner 自帶的影格節奏運作（「影格生成節奏」：自動或 darner）。透過 Streamline 時仍為 2x。mfg 資料夾只用於 RTX 20 和 30：當影格生成透過 Streamline 運作，且 Streamline 的檔案位於 streamline 資料夾中時，才會載入其中的解鎖 DLL。在 RTX 40 上，這些畫面的間隔不如 2x 平均：如果轉動鏡頭不流暢，請改用 2x 或關閉此項。",
         "look.start.mfg_unlocker.label": "MFG UNLOCKER（模組，RTX 20/30/40）",
         "look.start.aniso.about": "在傾斜角度觀看時保持紋理清晰（道路、貼紙、地面）。關閉則保留遊戲自身的過濾；2x 到 16x 設定最低強度。16x 時會多占用少量 GPU。對之後建立的取樣器立即生效。",
         "look.start.aniso.label": "各向異性過濾",
