@@ -262,8 +262,29 @@ pub fn export(data: &Path, share: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(to)
 }
 
+/// The save in the folder `name` of `share`: what to copy, and where in an import it goes. The folder has `saves` in it, or in a folder of its own
+/// (another program's whole data folder), or is that `saves` itself (`storage` lies beside it then), or the player's in it.
+fn save_in(share: &Path, name: &str) -> Option<Vec<(PathBuf, PathBuf)>> {
+    let folder = share.join(name);
+    if !folder.is_dir() {
+        return None;
+    }
+    let parts = |of: &Path| PARTS.iter().map(|part| (of.join(part), PathBuf::from(part))).filter(|(from, _)| from.is_dir()).collect();
+    let has = |of: &Path| of.join(NEEDED).is_dir();
+    if has(&folder) {
+        return Some(parts(&folder));
+    }
+    if name.eq_ignore_ascii_case(NEEDED) {
+        return Some(parts(share));
+    }
+    if name.eq_ignore_ascii_case(USER) {
+        return Some(vec![(folder, Path::new(NEEDED).join(USER))]);
+    }
+    folders(&folder).ok()?.into_iter().find(|f| has(f)).map(|f| parts(&f))
+}
+
 /// What `share` holds to import, newest first: its zip files, and save
-/// folders (with a `saves` folder) put there as they are.
+/// folders put there as they are ([`save_in`]).
 pub fn exports(share: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(share) else { return Vec::new() };
     let mut found: Vec<(std::time::SystemTime, String)> = entries
@@ -271,7 +292,7 @@ pub fn exports(share: &Path) -> Vec<String> {
         .filter(|e| {
             let path = e.path();
             if path.is_dir() {
-                path.join(NEEDED).is_dir()
+                e.file_name().to_str().is_some_and(|name| save_in(share, name).is_some())
             } else {
                 path.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"))
             }
@@ -337,21 +358,19 @@ fn unzip(bytes: &[u8], to: &Path) -> io::Result<()> {
 /// place at the next start ([`start`]).
 pub fn stage(data: &Path, share: &Path, name: &str) -> io::Result<()> {
     let from = share.join(name);
-    let is_zip = from.is_file();
-    if !is_zip && !from.join(NEEDED).is_dir() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} has no save", from.display())));
-    }
+    let folder = match from.is_file() {
+        true => None,
+        false => Some(save_in(share, name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{} has no save", from.display())))?),
+    };
 
     // Prepare the replacement alongside the pending import so promotion can use a rename.
     std::fs::create_dir_all(data)?;
     let scratch = Scratch::new_in(data, "import-staging-")?;
     let replacement = scratch.path().join("replacement");
-    if is_zip {
-        unzip(&std::fs::read(&from)?, &replacement)?;
-    } else {
-        for part in PARTS {
-            let source = from.join(part);
-            if part == NEEDED || source.is_dir() {
+    match folder {
+        None => unzip(&std::fs::read(&from)?, &replacement)?,
+        Some(parts) => {
+            for (source, part) in parts {
                 copy_dir(&source, &replacement.join(part), false)?;
             }
         }
@@ -891,6 +910,43 @@ mod tests {
             assert_eq!(read(&data.join(SLOT)), text, "{name}");
             assert!(!data.join("readme.txt").exists() && !data.join("saves").join("readme.txt").exists());
         }
+        for f in [data, share] {
+            let _ = std::fs::remove_dir_all(f);
+        }
+    }
+
+    /// What players copy into `Saves` as it is: the `saves` folder itself with `storage` beside it, all of another program's data folder, the player's
+    /// own folder. The list stayed empty for these.
+    #[test]
+    fn folders_copied_as_they_are_can_be_imported() {
+        let (data, share) = (folder("as-is"), folder("share-as-is"));
+        let slot = SLOT.strip_prefix("saves/").unwrap();
+        for (name, at, storage) in [
+            ("saves", SLOT.to_owned(), Some("storage/photo")),
+            ("data", format!("data/7952987A/{SLOT}"), Some("data/7952987A/storage/photo")),
+            (USER, slot.to_owned(), None),
+            ("mine", format!("mine/{SLOT}"), Some("mine/storage/photo")),
+        ] {
+            put(&share.join(&at), name);
+            if let Some(photo) = storage {
+                put(&share.join(photo), name);
+            }
+            assert_eq!(exports(&share), [name], "{at}");
+            stage(&data, &share, name).unwrap();
+            apply(&data, &share, &format!("t {name}")).unwrap();
+            assert_eq!(read(&data.join(SLOT)), name);
+            if storage.is_some() {
+                assert_eq!(read(&data.join("storage/photo")), name);
+            }
+            // (With the backup the import made.)
+            std::fs::remove_dir_all(&share).unwrap();
+            std::fs::create_dir_all(&share).unwrap();
+        }
+        // Photos alone are no save, nor is a folder with anything else in it.
+        put(&share.join("storage/photo"), "photo");
+        put(&share.join("notes/readme.txt"), "hi");
+        assert!(exports(&share).is_empty());
+        assert!(stage(&data, &share, "notes").is_err());
         for f in [data, share] {
             let _ = std::fs::remove_dir_all(f);
         }
