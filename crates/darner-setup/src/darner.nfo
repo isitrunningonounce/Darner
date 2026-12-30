@@ -1,0 +1,107 @@
+
+                       ░▒▓██████████████████████████▓▒░
+
+               ████▄   ▄███▄   ████▄   ██  ██  ██████  ████▄
+               ██░░██  ██░░██  ██░░██  ███ ██░ ██░░░░░ ██░░██
+               ██░ ██░ ██████░ ████▀░░ ██████░ ████    ████▀░░
+               ██░ ██░ ██░░██░ ██░▀█▄  ██░███░ ██░░░   ██░▀█▄
+               ████▀░░ ██░ ██░ ██░ ██░ ██░ ██░ ██████  ██░ ██░
+                ░░░░░   ░░  ░░  ░░  ░░  ░░  ░░  ░░░░░░  ░░  ░░
+
+                        p r o u d l y   m a d e   b y
+
+       ██████  ████▄   ██  ██  ▄████▄  ██████  ██  ██  ▄████▄  ▄███
+        ░██░░░ ██░░██  ██░ ██░ ██░░░░░  ░██░░░ ███ ██░ ██░░██░  ░██░
+         ██░   ████▀░░ ██░ ██░ ▀████▄    ██░   ██████░ ██░ ██░   ██░
+         ██░   ██░▀█▄  ██░ ██░  ░░░██░   ██░   ██░███░ ██░ ██░   ██░
+         ██░   ██░ ██░ ▀████▀░ ▀████▀░   ██░   ██░ ██░ ▀████▀░ ██████
+          ░░    ░░  ░░  ░░░░░░  ░░░░░░    ░░    ░░  ░░  ░░░░░░  ░░░░░░
+
+              . . . and everybody whose work went into it . . .
+
+                       ░▒▓██████████████████████████▓▒░
+
+┌──────────────────────────────┤ RELEASE iNFO ├──────────────────────────────┐
+│                                                                            │
+│   PRODUCT .......... Darner                                                │
+│   PLATFORM ......... Windows 10 / 11, 64 bit, native                       │
+│   TYPE ............. Compatibility layer                                   │
+│   CRACKED BY ....... TrustNo1 Team                                         │
+│   SUPPLiER ......... NVIDIA, AMD, Intel and Microsoft                      │
+│   PROTECTiON ....... None. The source is open: GPL-3.0-or-later            │
+│   HOME ............. git.gtahub.st/TrustNo1/Darner                         │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌────────────────────────┤ WHAT THiS iNSTALLER GETS ├────────────────────────┐
+│                                                                            │
+│   Each file comes from the page of whoever makes it, and is checked        │
+│   before it is used.                                                       │
+│                                                                            │
+│   > NVIDIA DLSS, Ray Reconstruction, Frame Generation, Streamline, Reflex  │
+│       github.com/NVIDIA-RTX/Streamline                                     │
+│   > AMD FSR: upscaling and frame generation                                │
+│       github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK                   │
+│   > Intel XeSS: upscaling and frame generation                             │
+│       github.com/intel/xess                                                │
+│   > SDL3: 8BitDo, Switch and other pads                                    │
+│       github.com/libsdl-org/SDL                                            │
+│   > DirectX 12 runtime: Microsoft's, nothing to download                   │
+│   > DLSS 5 and Frame Warp: you bring the file, see the steps below         │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────┤ DLSS 5 AND FRAME WARP: STEP BY STEP ├───────────────────┐
+│                                                                            │
+│   NVIDIA has no public download for these two, so you bring the file.      │
+│   You need an RTX card. The game runs fine without them.                   │
+│                                                                            │
+│   FILES                                                                    │
+│     DLSS 5 ......... nvngx_dlssnr.dll     (about 276 MB)                   │
+│     Frame Warp ..... nvngx_latewarp.dll                                    │
+│                                                                            │
+│   GET THEM                                                                 │
+│     1. Look on your PC first: an older Darner folder may have them, in     │
+│        its dlss folder.                                                    │
+│     2. Not there? Ask in the Darner community.                             │
+│     3. Keep the file name as it is. If it came in a zip, unpack it.        │
+│                                                                            │
+│   INSTALL THEM HERE                                                        │
+│     1. Click the row DLSS 5 or Frame Warp in the list on the right.        │
+│     2. Pick the file and press Open. It is copied, yours stays put.        │
+│     3. The row says READY. That is all.                                    │
+│                                                                            │
+│   OR BY HAND                                                               │
+│     1. Close the game.                                                     │
+│     2. Make a folder called dlss beside darner.exe, if there is none.      │
+│     3. Copy the file into it.                                              │
+│                                                                            │
+│   SWITCH THEM ON                                                           │
+│     Start the game and press F1.                                           │
+│     DLSS 5 ......... pick DLSS as the upscaler, then Enable DLSS 5         │
+│     Frame Warp ..... Picture, then NVIDIA Frame Warp                       │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────┤ HOW TO ├─────────────────────────────────┐
+│                                                                            │
+│   1. Tick what you want         3. Wait for the bar                        │
+│   2. Press iNSTALL              4. Press PLAY                              │
+│                                                                            │
+│   KEYS   Enter install   M music   N this page   C credits   Esc close     │
+│                                                                            │
+│   Stuck, or a file missing? Ask in the Darner community.                   │
+│                                                                            │
+│   You need your own copy of the game.                                      │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌────────────────────────────────┤ CREDiTS ├─────────────────────────────────┐
+│                                                                            │
+│   Darner ........... TrustNo1 and the contributors named in NOTICE.md      │
+│   Music ............ made in code: 32 bars, no samples                     │
+│   Look ............. a bow to the intros and trackers of the nineties      │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+                      ░▒▓█  E N D   O F   F i L E  █▓▒░

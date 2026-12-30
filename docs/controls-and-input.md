@@ -216,7 +216,7 @@ Without SDL3, Darner's own generic reader picks up many such pads, but with no r
 
 PlayStation pads (DualSense, DualShock 4) stay with Darner's own reader, triggers and light bar included (see section 2).
 
-`darner.exe` can read those through **SDL3**'s gamepad API. It loads `SDL3.dll` at startup if the file is there; releases are `darner.exe` alone, so you add it yourself.
+`darner.exe` can read those through **SDL3**'s gamepad API. It loads `SDL3.dll` at startup if the file is there; releases are `darner.exe` alone, so `darner.exe setup` fetches it for you, or you add it yourself:
 
 1. Download the official Windows build from the [SDL releases](https://github.com/libsdl-org/SDL/releases): `SDL3-<version>-win32-x64.zip` (darner is built against SDL 3.4's headers; take a 3.4.x or newer release; only some wired Switch Pro controllers that speak a protocol of their own need SDL 3.5.0 or newer).
 2. Extract **`SDL3.dll`** only into the same folder as `darner.exe`. To keep it somewhere else, set `$env:DARNER_SDL_PATH` to that folder in PowerShell before starting `darner.exe` from the same window.

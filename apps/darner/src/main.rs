@@ -198,6 +198,10 @@ enum Command {
     /// Fetch Intel's XeSS frame generation files from Intel's GitHub (checked against the
     /// tested copies) to where darner looks for them (`<Darner folder>\intel-xess`).
     GetXess,
+    /// Open the window that shows which of NVIDIA's, AMD's and Intel's files are there and
+    /// fetches the others (the first start of the game shows it by itself).
+    #[cfg(windows)]
+    Setup,
     /// Inspect or set NVIDIA's shader heap (driver setting `0x001ABC0F`) to
     /// 1024 or 2048 MiB to prevent `0x887A0005` Device Lost crashes.
     #[cfg(windows)]
@@ -378,6 +382,8 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
         Command::GetDlss => sdk_offer::get_dlss(),
         Command::GetFsr => sdk_offer::get_fsr(),
         Command::GetXess => sdk_offer::get_xess(),
+        #[cfg(windows)]
+        Command::Setup => sdk_offer::setup(),
         #[cfg(windows)]
         Command::NvProfile { mb, remove, exes } => {
             if remove {

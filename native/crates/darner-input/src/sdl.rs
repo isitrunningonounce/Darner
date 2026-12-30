@@ -1,5 +1,5 @@
 //! All pads through SDL3's gamepad API, if there is an `SDL3.dll`: Xbox pads, Switch, 8BitDo, Stadia and generic ones, with their motors and the
-//! buttons no Xbox pad has. Looked for in `DARNER_SDL_PATH`'s folder, beside the program and in the folder above. Without it the pads come from
+//! buttons no Xbox pad has. Looked for in `DARNER_SDL_PATH`'s folder, beside the program, in the folder above and where `darner setup` puts it (`sdl3` in the Darner folder). Without it the pads come from
 //! [`crate::xinput`], [`crate::generic`] and [`crate::stadia`]. (Darner's `gameinput/sdl.rs`, GPL-3.0-or-later.)
 //!
 //! One thread owns SDL: every [`TICK`] it updates the pads, opens those that came and closes those that went, writes what each reads into a
@@ -219,13 +219,19 @@ fn left_out(kind: c_int, vendor: u16, product: u16, generic: bool, stadia: bool,
     (!generic && !(2..=6).contains(&kind)).then_some("DARNER_GENERIC_PADS=0")
 }
 
+/// Where `darner setup` puts `SDL3.dll`: `sdl3` in the Darner folder (`DARNER_HOME`, else `%LOCALAPPDATA%\darner`).
+fn fetched(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let of = |name| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    Some(of("DARNER_HOME").or_else(|| Some(of("LOCALAPPDATA")?.join("darner")))?.join("sdl3"))
+}
+
 impl Api {
     /// The first `SDL3.dll` there is ([`self`]), and its path.
     fn load() -> Result<(Api, PathBuf), String> {
         let named = std::env::var_os("DARNER_SDL_PATH").filter(|p| !p.is_empty()).map(PathBuf::from);
         let exe = std::env::current_exe().unwrap_or_default();
         let beside = exe.ancestors().skip(1).take(2).map(PathBuf::from);
-        let path = named.into_iter().chain(beside).map(|folder| folder.join("SDL3.dll")).find(|path| path.is_file());
+        let path = named.into_iter().chain(beside).chain(fetched(|name| std::env::var_os(name))).map(|folder| folder.join("SDL3.dll")).find(|path| path.is_file());
         let path = path.ok_or("there is no SDL3.dll beside the program")?;
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         // SAFETY: a terminated path.
@@ -815,6 +821,14 @@ mod tests {
         assert!(unknown(&[3], &[3], &mut named).is_empty());
         assert!(named.is_empty());
         assert_eq!(unknown(&[1], &[], &mut named), [1]);
+    }
+
+    #[test]
+    fn the_library_the_setup_window_fetched_is_looked_for_where_it_puts_it() {
+        let only = |name: &'static str, value: &'static str| fetched(move |asked| (asked == name).then(|| value.into()));
+        assert_eq!(only("DARNER_HOME", "D:/d"), Some(PathBuf::from("D:/d").join("sdl3")));
+        assert_eq!(only("LOCALAPPDATA", "C:/l"), Some(PathBuf::from("C:/l").join("darner").join("sdl3")));
+        assert_eq!(only("DARNER_HOME", ""), None);
     }
 
     /// With `DARNER_SDL_PATH` naming the folder of an `SDL3.dll`. Turns no motor.
