@@ -98,14 +98,18 @@ unsafe extern "system" fn create(
         let thread = CreateThread(security, stack, Some(begins), at.cast(), flags, number);
         if thread.is_null() {
             drop(Box::from_raw(at));
-        } else if HOLDS.load(Relaxed) {
+        } else if HOLDS.load(Relaxed) || one_step_up() {
             // (A number that was another thread's before is no longer that one's.)
-            let (which, draws) = (GetThreadId(thread), super::base() != 0 && draws(super::base(), routine.map_or(0, |r| r as usize), own as usize));
+            let (which, draws) = (GetThreadId(thread), super::base() != 0 && draws(super::base(), routine.map_or(0, |r| r as usize), own as usize, purposes()));
             let mut held = lock(&HELD);
             let held = held.get_or_insert_default();
             if draws && held.insert(which) {
-                SetThreadPriority(thread, at_most(THREAD_PRIORITY_HIGHEST, processors()));
-                tracing::info!("threads: one that draws ({which}) stands as high as the game's other workers");
+                let done = SetThreadPriority(thread, at_most(held_rank(THREAD_PRIORITY_NORMAL), processors())) != 0;
+                if one_step_up() {
+                    tracing::info!(done, rank = GetThreadPriority(thread), "threads: a key one ({which}) stands one step up (DARNER_TEST_KEY_THREADS_UP=1)");
+                } else {
+                    tracing::info!("threads: one that draws ({which}) stands as high as the game's other workers");
+                }
             } else if !draws {
                 held.remove(&which);
             }
@@ -123,17 +127,47 @@ pub(crate) fn hold_render_threads(on: bool) {
     HOLDS.store(on, Relaxed);
 }
 
+/// What the engine's threads that draw and record are for, and the one of the world's turn.
+const DRAWS: usize = 0x23C_EFB0;
+const RECORDS: usize = 0x43C_4140;
+const UPDATES: usize = 0x259_2C40;
+
+/// Measuring only (`DARNER_TEST_KEY_THREADS_UP=1`): the threads that draw, record and turn the world stand one step above normal, whatever else runs
+/// on the PC. Only these, never higher.
+fn one_step_up() -> bool {
+    static UP: OnceLock<bool> = OnceLock::new();
+    *UP.get_or_init(|| {
+        let up = std::env::var("DARNER_TEST_KEY_THREADS_UP").is_ok_and(|v| v.trim() == "1");
+        if up {
+            tracing::info!("threads: measuring: those that draw, record and turn the world stand one step above normal (DARNER_TEST_KEY_THREADS_UP=1)");
+        }
+        up
+    })
+}
+
+fn purposes() -> &'static [usize] {
+    if one_step_up() { &[DRAWS, RECORDS, UPDATES] } else { &[DRAWS, RECORDS] }
+}
+
+/// Where one of them stands when the engine wishes for `wish`.
+fn held_rank(wish: i32) -> i32 {
+    if one_step_up() { up(wish) } else { THREAD_PRIORITY_HIGHEST }
+}
+
+/// One step above normal at least. Who is to stand higher by the engine's own wish does.
+fn up(wish: i32) -> i32 {
+    wish.max(THREAD_PRIORITY_ABOVE_NORMAL)
+}
+
 /// Whether a thread that begins at `routine` with `own` is one of those: the engine begins all of its threads at one place, with a block whose first
 /// word is what the thread is for.
 ///
 /// # Safety
 /// `base`: the program of the build this is for; `own`: what it gives the thread.
-unsafe fn draws(base: usize, routine: usize, own: usize) -> bool {
+unsafe fn draws(base: usize, routine: usize, own: usize, purposes: &[usize]) -> bool {
     const BEGINS: usize = 0x221_5EA0;
-    const DRAWS: usize = 0x23C_EFB0;
-    const RECORDS: usize = 0x43C_4140;
     // SAFETY: by contract; what begins there reads the same word.
-    routine == base + BEGINS && own != 0 && [DRAWS, RECORDS].contains(&unsafe { (own as *const usize).read_unaligned() }.wrapping_sub(base))
+    routine == base + BEGINS && own != 0 && purposes.contains(&unsafe { (own as *const usize).read_unaligned() }.wrapping_sub(base))
 }
 
 fn processors() -> usize {
@@ -190,8 +224,8 @@ pub(super) fn behind() -> i32 {
 extern "system" fn priority(thread: HANDLE, wish: i32) -> i32 {
     // SAFETY: the engine's thread.
     unsafe {
-        let held = HOLDS.load(Relaxed) && lock(&HELD).as_ref().is_some_and(|held| held.contains(&GetThreadId(thread)));
-        let wish = if held { THREAD_PRIORITY_HIGHEST } else { at_least(wish, lowest()) };
+        let held = (HOLDS.load(Relaxed) || one_step_up()) && lock(&HELD).as_ref().is_some_and(|held| held.contains(&GetThreadId(thread)));
+        let wish = if held { held_rank(wish) } else { at_least(wish, lowest()) };
         SetThreadPriority(thread, at_most(wish, processors()))
     }
 }
@@ -240,11 +274,13 @@ mod tests {
     #[test]
     fn the_threads_that_draw_are_known_by_what_they_are_for() {
         const BASE: usize = 0x1_4000_0000;
-        let of = |begins: usize, what: usize| {
+        let is = |begins: usize, what: usize, purposes: &[usize]| {
             let own = [BASE + what, 0];
             // SAFETY: a block of the test's.
-            unsafe { draws(BASE, BASE + begins, own.as_ptr() as usize) }
+            unsafe { draws(BASE, BASE + begins, own.as_ptr() as usize, purposes) }
         };
+        let of = |begins, what| is(begins, what, &[DRAWS, RECORDS]);
+        assert!(is(0x221_5EA0, UPDATES, &[DRAWS, RECORDS, UPDATES]) && !of(0x221_5EA0, UPDATES));
         assert!(of(0x221_5EA0, 0x23C_EFB0) && of(0x221_5EA0, 0x43C_4140));
         assert!(!of(0x221_5EA0, 0x221_C1F0) && !of(0x1234, 0x23C_EFB0));
     }
@@ -254,6 +290,13 @@ mod tests {
         let all = [-15, -1, 0, 1, 2, 15];
         assert_eq!(all.map(|wish| at_most(wish, 8)), [-15, -1, 0, 1, 1, 15]);
         assert_eq!(all.map(|wish| at_most(wish, 16)), all);
+    }
+
+    #[test]
+    fn a_key_thread_stands_one_step_up_and_never_lower_than_it_asks() {
+        let all = [-15, -2, -1, 0, 1, 2, 15];
+        assert_eq!(all.map(up), [1, 1, 1, 1, 1, 2, 15]);
+        assert_eq!(all.map(|wish| at_most(up(wish), 12)), [1, 1, 1, 1, 1, 1, 15]);
     }
 
     #[test]
