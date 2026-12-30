@@ -45,6 +45,8 @@ const HELD_ON: Duration = Duration::from_millis(3_000);
 const COMES_UP: Duration = Duration::from_secs(90);
 const PATIENT: Duration = Duration::from_secs(45);
 const SETTLES: Duration = Duration::from_secs(10);
+/// So long until its window is brought to the front once more, if something kept it from there.
+const AGAIN: Duration = Duration::from_millis(500);
 const LOOKS: u32 = 50;
 const T: u32 = 0x54;
 
@@ -144,6 +146,8 @@ struct Starting {
     since: Instant,
     /// Its own window, and since when. (It makes a small one first, and another in its place.)
     there: Option<(Instant, isize)>,
+    /// The one of its windows that has been in front: until its newest was, it is brought there, whoever is in front meanwhile or keeps it from that.
+    had: Option<isize>,
 }
 
 /// What is in front while it starts.
@@ -164,11 +168,11 @@ enum Turn {
 
 impl Starting {
     fn new(now: Instant) -> Self {
-        Self { since: now, there: None }
+        Self { since: now, there: None, had: None }
     }
 
     fn is_over(&self, now: Instant) -> bool {
-        now.duration_since(self.since) >= COMES_UP || self.there.is_some_and(|(at, _)| now.duration_since(at) >= SETTLES)
+        now.duration_since(self.since) >= COMES_UP || self.there.is_some_and(|(at, window)| self.had == Some(window) && now.duration_since(at) >= SETTLES)
     }
 
     /// Whether the pad is nobody's: what its player presses to get on with the other game must not choose something here. Not for ever, should it never come.
@@ -179,9 +183,12 @@ impl Starting {
     /// Who comes to the front now, and whether our window stays above all others.
     fn turn(&mut self, front: Front, its: Option<isize>, now: Instant) -> (Turn, bool) {
         let there = its.is_some();
-        let first = there && self.there.map(|(_, window)| window) != its;
-        if let (true, Some(window)) = (first, its) {
+        if let Some(window) = its.filter(|&its| self.there.is_none_or(|(_, before)| before != its)) {
             self.there = Some((now, window));
+        }
+        let first = there && self.had != its;
+        if front == Front::Its {
+            self.had = its;
         }
         match front {
             Front::Ours if first => (Turn::ToIt, true),
@@ -234,6 +241,7 @@ fn watch() {
     let mut silence = Silence::new(Instant::now());
     let mut above = false;
     let mut starting: Option<Starting> = None;
+    let mut brought: Option<Instant> = None;
     let (mut its_turn, mut was_on) = (false, false);
     // They left the other game with the press that still lasts.
     let mut left = false;
@@ -264,7 +272,10 @@ fn watch() {
             held = above && starting.holds_the_pad(Instant::now());
             match (turn, ours, its) {
                 (Turn::ToUs, Some(ours), _) => _ = to_front(ours),
-                (Turn::ToIt, _, Some(its)) => _ = to_front(its),
+                (Turn::ToIt, _, Some(its)) if brought.is_none_or(|at| at.elapsed() >= AGAIN) => {
+                    brought = Some(Instant::now());
+                    _ = to_front(its);
+                }
                 _ => {}
             }
         }
@@ -504,12 +515,24 @@ mod tests {
         assert_eq!(starting.turn(Front::Ours, Some(1), after(20)), (Turn::ToIt, true));
         assert_eq!(starting.turn(Front::Launchers, Some(1), after(21)), (Turn::ToIt, true));
         assert_eq!(starting.turn(Front::Launchers, None, after(21)), (Turn::Nothing, true), "its window takes another size");
+        assert_eq!(starting.turn(Front::Its, Some(1), after(21)), (Turn::Nothing, true));
         assert_eq!(starting.turn(Front::Ours, Some(1), after(22)), (Turn::Nothing, true), "they went back themselves");
         // It closes that window and opens its real one, and has not had its turn with that.
         assert_eq!(starting.turn(Front::Ours, None, after(23)), (Turn::Nothing, true));
         assert_eq!(starting.turn(Front::Ours, Some(2), after(24)), (Turn::ToIt, true), "another window");
+        assert!(!starting.is_over(after(60)), "it was never in front, and what is pressed is not for this game");
+        assert_eq!(starting.turn(Front::Its, Some(2), after(25)), (Turn::Nothing, true));
         assert_eq!(starting.turn(Front::Ours, Some(2), after(25)), (Turn::Nothing, true));
         assert!(!starting.is_over(after(33)) && starting.is_over(after(34)), "counted from its real window");
+        // Another program is in front for a moment, just as the real window comes: that has its turn once ours is there again.
+        let mut starting = Starting::new(begins);
+        assert_eq!(starting.turn(Front::Its, Some(1), after(30)), (Turn::Nothing, true));
+        assert_eq!(starting.turn(Front::Others, None, after(31)), (Turn::Nothing, false));
+        assert_eq!(starting.turn(Front::Others, Some(2), after(31)), (Turn::Nothing, false));
+        assert_eq!(starting.turn(Front::Ours, Some(2), after(32)), (Turn::ToIt, true));
+        assert_eq!(starting.turn(Front::Ours, Some(2), after(33)), (Turn::ToIt, true), "Windows kept it from there");
+        assert_eq!(starting.turn(Front::Its, Some(2), after(34)), (Turn::Nothing, true));
+        assert_eq!(starting.turn(Front::Ours, Some(2), after(35)), (Turn::Nothing, true), "they went back themselves");
         let mut waits = Starting::new(begins);
         assert!(waits.holds_the_pad(begins) && !waits.holds_the_pad(begins + PATIENT), "it does not come, and the pad is needed");
         assert!(starting.holds_the_pad(begins + PATIENT), "it is there");
