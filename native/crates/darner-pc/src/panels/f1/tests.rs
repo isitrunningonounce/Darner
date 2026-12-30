@@ -547,6 +547,20 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     assert!(!menus().contains("fps_behind"), "{}", menus());
     extra::set(state().as_mut().unwrap(), few, 0);
     assert_eq!(state().as_ref().unwrap().menu.unsaved, None);
+    // The camera's flight after loading stays as long as the file says nothing of it; the row leaves it out, now and at the next start.
+    let flight = extra::start("skip_flight").unwrap();
+    assert!(!menus().contains("skip_flight"), "{}", menus());
+    crate::engine::arrival::leave_out(true);
+    base::begin::rows(&file);
+    assert!(base::ready::not_ready(state().as_ref().unwrap(), look::Item::Start(flight)).is_none() && !crate::engine::arrival::left_out());
+    extra::set(state().as_mut().unwrap(), flight, 1);
+    assert!(crate::engine::arrival::left_out() && menus().contains("skip_flight = 1"), "{}", menus());
+    crate::engine::arrival::leave_out(false);
+    base::begin::rows(&file);
+    assert!(crate::engine::arrival::left_out());
+    extra::set(state().as_mut().unwrap(), flight, 0);
+    base::begin::rows(&file);
+    assert!(!crate::engine::arrival::left_out());
     // And F10 alone.
     let switch = extra::start("f10_key").unwrap();
     let opens = || crate::panels::F10_OPENS.load(std::sync::atomic::Ordering::Relaxed);

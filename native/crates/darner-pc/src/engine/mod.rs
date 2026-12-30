@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicUsize;
 
 use darner_game::hooks::{Function, Hooks};
 
+pub mod arrival;
 pub mod budget;
 pub mod car_detail;
 pub mod crowds;
@@ -134,6 +135,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         shared_shader::install(base)?;
         water_order::install(base)?;
         hair_shadow::install(base)?;
+        arrival::install(base)?;
     }
     cutscene_bars::install(base);
     // SAFETY: by contract.

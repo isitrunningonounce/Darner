@@ -201,6 +201,17 @@ Darner is free software under the **GNU General Public License, version 3 or lat
 - **5.1 with loudspeakers at the back** (native `darner-sound`: `backs.rs`): that the title's side channels are to be handed over as back
   channels, and where, is the Coroq contributors', from VIctory-Bogdy's NVIDIA engine (branch `src/engine-nvidia-v1.0.2`, commit `a23ad57`,
   `bogdy-hle/src/modules/media/audio_endpoint.rs`, GPL-3.0-or-later). The code is written anew.
+- **The camera's flight after loading left out** (native `darner-pc`: `engine/arrival.rs`): from **Faster Startup** by Zlizz3R,
+  <https://github.com/Zlizz3R/faster-startup>, version 1.2.4 (MIT License, Copyright (c) 2026 Zlizz3R): which scene it is, how it is told
+  from others, and its length as the way out; written anew here for Darner's loader, by its author.
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files
+  (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge,
+  publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+  subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial
+  portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+  THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+  BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 - **Brazilian Portuguese texts** (`locales/pt-BR.json`): most of the wording is StonecatCollie's.
 
 Darner's own contributors are in the git history.

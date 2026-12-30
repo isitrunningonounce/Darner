@@ -1007,6 +1007,8 @@
         "look.start.skip_intro.label": "Přeskočit úvodní videa",
         "look.start.skip_start.about": "ZAPNUTO: ÚVODNÍ OBRAZOVKA SE POTVRDÍ AUTOMATICKY MÍSTO STISKU A (ENTER). VÝCHOZÍ STAV JE VYPNUTO.",
         "look.start.skip_start.label": "PŘESKOČIT ÚVODNÍ OBRAZOVKU",
+        "look.start.skip_flight.about": "ZAP: po načtení uložené hry se můžete hned pohybovat, bez přeletu kamery nad místem (asi 8 sekund). Hra dál čeká, než se místo načte. Mise a příběh si své scény ponechají. Platí od dalšího načtení. Výchozí: VYP.",
+        "look.start.skip_flight.label": "Přeskočit přelet kamery",
         "look.start.skip_title_asserts.about": "Zapnuto: pokud hra narazí na neúspěšnou interní kontrolu, po které může pokračovat, kontrola se přeskočí a zapíše do protokolu. Experimentální volba, ve výchozím stavu vypnutá. Projeví se při příštím spuštění.",
         "look.start.skip_title_asserts.label": "Přeskakovat interní kontroly hry",
         "look.start.dlc_owned.about": "Zapnuto: hra dostane informaci, že vlastníte její doplňky (DLC), takže použije další obsah, který už je v souborech hry. Pro hráče, kteří je vlastní na konzoli. Ve výchozím stavu vypnuto. Projeví se při příštím spuštění.",

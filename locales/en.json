@@ -1044,6 +1044,8 @@
         "look.start.skip_intro.label": "Skip intro videos",
         "look.start.skip_start.about": "ON: THE START SCREEN THAT WAITS FOR A (ENTER) IS ANSWERED FOR YOU. DEFAULT OFF.",
         "look.start.skip_start.label": "SKIP START SCREEN",
+        "look.start.skip_flight.about": "ON: once a saved game has loaded you can move at once, without the flight of the camera over the place (about 8 seconds). The game still waits for the place to load, as before. Missions and the story keep their scenes. Applies from the next loading on. Default OFF.",
+        "look.start.skip_flight.label": "Skip camera flight",
         "look.start.skip_title_asserts.about": "On: when the game stops at one of its own checks where it could go on, the check is stepped over and logged. A trial. Default off. Takes effect at the next start.",
         "look.start.skip_title_asserts.label": "Step over game checks",
         "look.start.dlc_owned.about": "On: the game is told you own its add-ons (DLC), so extra content that is already in your game files is used. Meant for players who own them on their console. Off by default. Takes effect at the next start.",

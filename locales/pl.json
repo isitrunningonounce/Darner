@@ -1007,6 +1007,8 @@
         "look.start.skip_intro.label": "Pomijaj filmy wprowadzające",
         "look.start.skip_start.about": "WŁ.: EKRAN STARTOWY CZEKAJĄCY NA A (ENTER) JEST ZATWIERDZANY ZA CIEBIE. DOMYŚLNIE WYŁ.",
         "look.start.skip_start.label": "POMIŃ EKRAN STARTOWY",
+        "look.start.skip_flight.about": "WŁ.: po wczytaniu zapisu możesz od razu się ruszyć, bez przelotu kamery nad miejscem (około 8 sekund). Gra nadal czeka, aż miejsce się wczyta. Misje i fabuła zachowują swoje sceny. Działa od następnego wczytania. Domyślnie WYŁ.",
+        "look.start.skip_flight.label": "Pomiń przelot kamery",
         "look.start.skip_title_asserts.about": "Wł.: gdy gra zatrzyma się na jednej ze swoich kontroli, po której mogłaby działać dalej, kontrola jest pomijana i zapisywana w logu. Próba. Domyślnie wył. Działa od następnego uruchomienia.",
         "look.start.skip_title_asserts.label": "Pomijanie kontroli gry",
         "look.start.dlc_owned.about": "Wł.: gra otrzymuje informację, że masz jej dodatki (DLC), więc używa dodatkowej zawartości, która już jest w plikach gry. Dla graczy, którzy mają je na konsoli. Domyślnie wył. Działa od następnego uruchomienia.",

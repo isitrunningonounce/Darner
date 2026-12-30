@@ -1007,6 +1007,8 @@
         "look.start.skip_intro.label": "Pular vídeos de introdução",
         "look.start.skip_start.about": "Ligado: passa automaticamente pela tela inicial de “Pressione A / Enter”. Padrão: Desligado.",
         "look.start.skip_start.label": "Pular tela inicial",
+        "look.start.skip_flight.about": "LIGADO: ao carregar um jogo salvo, você já pode se mover, sem o voo da câmera sobre o lugar (cerca de 8 segundos). O jogo continua esperando o lugar carregar. As missões e a história mantêm suas cenas. Vale a partir do próximo carregamento. Padrão: DESLIGADO.",
+        "look.start.skip_flight.label": "Pular voo da câmera",
         "look.start.skip_title_asserts.about": "Ligado: ignora verificações internas do jogo que o fariam fechar mesmo podendo continuar, registrando no log (modo de teste). Padrão: Desligado. Requer reiniciar.",
         "look.start.skip_title_asserts.label": "Ignorar travas de erro do jogo",
         "look.start.dlc_owned.about": "Ligado: informa ao jogo que você possui as DLCs, liberando conteúdos extras já presentes nos arquivos (para quem os possui no console). Padrão: Desligado. Requer reiniciar.",

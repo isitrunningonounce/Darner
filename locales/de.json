@@ -1011,6 +1011,8 @@
         "look.start.skip_intro.label": "Intro-Videos überspringen",
         "look.start.skip_start.about": "AN: DER STARTBILDSCHIRM, DER AUF A (ENTER) WARTET, WIRD FÜR DICH BESTÄTIGT. STANDARD AUS.",
         "look.start.skip_start.label": "STARTBILDSCHIRM ÜBERSPRINGEN",
+        "look.start.skip_flight.about": "AN: Nach dem Laden eines Spielstands kannst du sofort loslaufen, ohne den Kameraflug über den Ort (etwa 8 Sekunden). Das Spiel wartet wie bisher auf das Laden des Ortes. Missionen und Story behalten ihre Szenen. Gilt ab dem nächsten Laden. Standard: AUS.",
+        "look.start.skip_flight.label": "Kameraflug überspringen",
         "look.start.skip_title_asserts.about": "An: Hält das Spiel an einer eigenen Prüfung an, nach der es weiterlaufen könnte, wird sie übersprungen und protokolliert. Ein Versuch. Standard aus. Gilt ab dem nächsten Start.",
         "look.start.skip_title_asserts.label": "Spielprüfungen überspringen",
         "look.start.dlc_owned.about": "An: Dem Spiel wird gemeldet, dass du seine Add-ons (DLC) besitzt; zusätzliche Inhalte, die schon in deinen Spieldateien sind, werden dann benutzt. Gedacht für alle, die sie auf der Konsole besitzen. Standard: aus. Wirkt beim nächsten Start.",

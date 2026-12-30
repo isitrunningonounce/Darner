@@ -1009,6 +1009,8 @@
         "look.start.skip_intro.label": "Saltar vídeos de introducción",
         "look.start.skip_start.about": "SÍ: LA PANTALLA DE INICIO QUE ESPERA A (ENTER) SE RESPONDE POR TI. PREDETERMINADO NO.",
         "look.start.skip_start.label": "SALTAR PANTALLA DE INICIO",
+        "look.start.skip_flight.about": "SÍ: al cargar una partida puedes moverte enseguida, sin el vuelo de la cámara sobre el lugar (unos 8 segundos). El juego sigue esperando a que el lugar esté cargado. Las misiones y la historia conservan sus escenas. Se aplica desde la próxima carga. Por defecto: NO.",
+        "look.start.skip_flight.label": "Saltar vuelo de cámara",
         "look.start.skip_title_asserts.about": "Sí: cuando el juego se para en una de sus comprobaciones donde podría seguir, se salta y se anota en el registro. Una prueba. Por defecto no. Se aplica en el próximo inicio.",
         "look.start.skip_title_asserts.label": "Saltar comprobaciones del juego",
         "look.start.dlc_owned.about": "Activado: se le indica al juego que tienes sus complementos (DLC), así que se usa el contenido adicional que ya está en los archivos del juego. Pensado para quien los tiene en la consola. Desactivado por defecto. Se aplica en el próximo inicio.",

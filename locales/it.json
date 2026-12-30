@@ -1008,6 +1008,8 @@
         "look.start.skip_intro.label": "Salta i video introduttivi",
         "look.start.skip_start.about": "ON: ALLA SCHERMATA INIZIALE CHE ATTENDE A (INVIO) SI RISPONDE PER TE. PREDEFINITO OFF.",
         "look.start.skip_start.label": "SALTA LA SCHERMATA INIZIALE",
+        "look.start.skip_flight.about": "SÌ: caricata una partita puoi muoverti subito, senza il volo della telecamera sul luogo (circa 8 secondi). Il gioco aspetta comunque che il luogo sia caricato. Le missioni e la storia mantengono le loro scene. Vale dal prossimo caricamento. Predefinito: NO.",
+        "look.start.skip_flight.label": "Salta il volo della telecamera",
         "look.start.skip_title_asserts.about": "Attivo: quando il gioco si ferma su un suo controllo dove potrebbe proseguire, il controllo viene saltato e annotato nel log. Una prova. Predefinito disattivo. Ha effetto al prossimo avvio.",
         "look.start.skip_title_asserts.label": "Salta i controlli del gioco",
         "look.start.dlc_owned.about": "Attivo: al gioco viene detto che possiedi i suoi contenuti aggiuntivi (DLC), quindi vengono usati quelli già presenti nei file di gioco. Pensato per chi li possiede su console. Disattivo per impostazione predefinita. Ha effetto dal prossimo avvio.",

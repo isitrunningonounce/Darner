@@ -1011,6 +1011,8 @@
         "look.start.skip_intro.label": "跳过片头视频",
         "look.start.skip_start.about": "开启后，自动应答等待 A（回车）的开始画面。 默认关闭。",
         "look.start.skip_start.label": "跳过开始画面",
+        "look.start.skip_flight.about": "开：读取存档后即可立刻行动，不再播放镜头飞越当地的画面（约 8 秒）。游戏仍会等待该地点加载完成。任务和剧情的场景保持不变。从下次读取起生效。默认关。",
+        "look.start.skip_flight.label": "跳过镜头飞行",
         "look.start.skip_title_asserts.about": "开：当游戏停在自身某个本可继续的检查上时，跳过该检查并记录到日志。试验功能。默认关闭。下次启动时生效。",
         "look.start.skip_title_asserts.label": "跳过游戏检查",
         "look.start.dlc_owned.about": "开启：告知游戏你拥有其追加内容（DLC），从而使用游戏文件中已有的额外内容。适用于在主机上拥有这些内容的玩家。默认关闭。下次启动时生效。",
