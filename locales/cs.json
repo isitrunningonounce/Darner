@@ -451,6 +451,8 @@
         "look.start.menu_mouse.about": "V rozložení Darner můžete myší vybírat položky v nabídkách hry, klikat na ně a pohybovat mapou.",
         "look.start.menu_layout.label": "Rozložení menu",
         "look.start.menu_layout.about": "Střed: menu jako okno, které lze posouvat (Ctrl + šipky). Levý sloupec: úzký sloupec u levého okraje obrazovky, hra viditelná vedle.",
+        "look.start.menu_scale.about": "Jak velká je tato nabídka a její písmo. Nikdy není větší než obrazovka. Platí ihned.",
+        "look.start.menu_scale.label": "Velikost nabídky",
         "look.menu_layout.middle": "Střed",
         "look.menu_layout.left": "Levý sloupec",
         "look.menu_layout.right": "Pravý sloupec",

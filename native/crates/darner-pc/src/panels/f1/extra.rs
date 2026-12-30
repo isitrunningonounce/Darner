@@ -803,6 +803,7 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "menu_mouse", store: Store::Menu, values: ON_OFF, first: Some("DARNER_MENU_MOUSE") },
     // F1 as a box in the middle, or a column down the left edge (anth_iv, 12-17).
     Start { key: "menu_layout", store: Store::Menu, values: &[("middle", "look.menu_layout.middle"), ("left", "look.menu_layout.left"), ("right", "look.menu_layout.right")], first: Some("DARNER_MENU_LAYOUT") },
+    Start { key: "menu_scale", store: Store::Menu, values: &[("80", "80%"), ("85", "85%"), ("90", "90%"), ("95", "95%"), ("100", "100%"), ("105", "105%"), ("110", "110%"), ("115", "115%"), ("120", "120%"), ("125", "125%"), ("130", "130%"), ("135", "135%"), ("140", "140%"), ("145", "145%"), ("150", "150%"), ("155", "155%"), ("160", "160%")], first: None },
     Start { key: "menu_graphs", store: Store::Menu, values: ON_OFF, first: Some("DARNER_MENU_GRAPHS") },
     Start { key: "bindings_only", store: Store::Menu, values: OFF_ON, first: Some("DARNER_BINDINGS_ONLY") },
     Start { key: "wheel_hold", store: Store::Menu, values: OFF_ON, first: Some("DARNER_WHEEL_HOLD") },
@@ -1126,12 +1127,12 @@ fn nearest(o: &Start, now: f32) -> usize {
         .map_or(0, |(i, _)| i)
 }
 
-/// The value an option has when the file has none: the first, but for the panels' size, whose
+/// The value an option has when the file has none: the first, but for the panels' and the menu's size, whose
 /// default (100 %) is in the middle so that smaller sizes come before it.
 pub(super) fn default_of(o: &Start) -> usize {
     if let Some(default) = darner_input::vibration::strength_default(o.key) {
         nearest(o, default)
-    } else if o.key == "panel_scale" {
+    } else if matches!(o.key, "panel_scale" | "menu_scale") {
         o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0)
     } else {
         0
@@ -1469,6 +1470,11 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     }
     if super::lighting::set_live(o.key, value) {
         tracing::info!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
+        return;
+    }
+    if o.key == "menu_scale" {
+        super::look::studio::sized(s, value.parse().unwrap_or(100));
+        tracing::info!("settings       menu: menu_scale -> {}", name(o.values[to].1));
         return;
     }
     if o.key.starts_with("panel_") {

@@ -208,6 +208,15 @@ fn key(s: &State, item: Item) -> String {
         _ => String::new(),
     }
 }
+/// The menu's size in percent goes from here to there. (One that is too large for the screen is painted as large as it takes.)
+const LEAST: u32 = 80;
+const MOST: u32 = 160;
+
+/// The menu is so large from now on, in percent (F1's row "Menu size"; [`act`]'s own keeps it as well).
+pub(in crate::panels::f1) fn sized(s: &mut State, to: u32) {
+    edit(s).scale = to.clamp(LEAST, MOST);
+}
+
 pub(in crate::panels::f1) fn opened(s: &mut State) {
     let snap = snapshot(s);
     if ui(s).initial.is_empty() {
@@ -220,7 +229,7 @@ pub(in crate::panels::f1) fn opened(s: &mut State) {
         let scale = menu::value(s, "menu_scale")
             .and_then(|x| x.parse().ok())
             .unwrap_or(100u32)
-            .clamp(80, 125);
+            .clamp(LEAST, MOST);
         let u = edit(s);
         u.initial = snap.clone();
         u.pins = pins;
@@ -1106,9 +1115,9 @@ pub(super) fn act(s: &mut State, a: u32) {
             8 => {
                 let scale = ui(s).scale;
                 let next = if a & LEFT != 0 {
-                    if scale <= 80 { 125 } else { scale - 5 }
-                } else if scale >= 125 {
-                    80
+                    if scale <= LEAST { MOST } else { scale - 5 }
+                } else if scale >= MOST {
+                    LEAST
                 } else {
                     scale + 5
                 };

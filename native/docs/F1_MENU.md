@@ -592,6 +592,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | Menu background transparency | menu `see` | nat-menu |
 | Interface text size | menu `text` | nat-menu |
 | Menu layout | menu `menu_layout` | nat-menu |
+| Menu size | menu `menu_scale` | works: 80 to 160 %, at once; never larger than the screen. Also under Tools ("Menu scale") |
 | Graphs | menu `menu_graphs` | nat-menu |
 
 ### Folders

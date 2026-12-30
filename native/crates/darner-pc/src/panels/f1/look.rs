@@ -459,7 +459,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         // What the menu does (profiles, export, preload, save...) is on the action bar under
         // every tab ([`entries`]), not here.
         &[
-            ("look.section.menu", &["*benchmark", "*see", "*text", "+menu_layout", "+menu_graphs"]),
+            ("look.section.menu", &["*benchmark", "*see", "*text", "+menu_scale", "+menu_layout", "+menu_graphs"]),
             ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs", "*bug_bundle", "*phone_photos"]),
             ("look.section.screenshots", &["+screenshot_folder", "*shot_name"]),
             ("look.section.shaders", &["+preload_workers"]),
@@ -1285,7 +1285,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                         "picture_preset"|"aspect_ratio"|"ultrawide"|"ultrawide_scale"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
                         // The menu's own layout: never only in Expert, or a column with its
                         // switch out of reach leaves no way back (anth_iv, 12-17).
-                        |"menu_layout"|"menu_graphs")
+                        |"menu_layout"|"menu_scale"|"menu_graphs")
                         // (Without it such a card makes no DLSS frames, or 2x at the most.)
                         || super::extra::STARTS[n].key == "mfg_unlocker" && crate::render::mfg::is_for_this_card(),
                     Item::Neural(_)=>true,

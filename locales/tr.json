@@ -453,6 +453,8 @@
         "look.start.menu_mouse.about": "Darner düzeni: oyun menülerinde fareyle işaretleyip tıklayın ve dünya haritasını fareyle kullanın.",
         "look.start.menu_layout.label": "Menü düzeni",
         "look.start.menu_layout.about": "Orta: taşınabilen bir pencere olarak menü (Ctrl + ok tuşları). Sol sütun: ekranın sol kenarında dar bir sütun, oyun yanında görünür.",
+        "look.start.menu_scale.about": "Bu menünün ve yazılarının büyüklüğü. Hiçbir zaman ekrandan büyük olmaz. Hemen uygulanır.",
+        "look.start.menu_scale.label": "Menü boyutu",
         "look.menu_layout.middle": "Orta",
         "look.menu_layout.left": "Sol sütun",
         "look.menu_layout.right": "Sağ sütun",

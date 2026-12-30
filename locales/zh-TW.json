@@ -455,6 +455,8 @@
         "look.start.menu_mouse.about": "Darner 配置：用滑鼠指向、點選遊戲選單，並操作世界地圖。",
         "look.start.menu_layout.label": "選單版面",
         "look.start.menu_layout.about": "置中：選單為可移動的視窗（Ctrl + 方向鍵）。左側欄：螢幕左邊緣的窄欄，旁邊可以看到遊戲。",
+        "look.start.menu_scale.about": "此選單及其文字的大小。不會超出螢幕。立即生效。",
+        "look.start.menu_scale.label": "選單大小",
         "look.menu_layout.middle": "置中",
         "look.menu_layout.left": "左側欄",
         "look.menu_layout.right": "右側欄",

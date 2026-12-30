@@ -452,6 +452,8 @@
         "look.start.menu_mouse.about": "Perfil Darner: permite apontar e clicar nos menus do jogo e navegar no mapa com o mouse.",
         "look.start.menu_layout.label": "Layout do menu",
         "look.start.menu_layout.about": "Centro: janela solta que pode ser movida com Ctrl + setas. Coluna esquerda ou direita: painel lateral estreito deixando o jogo visível ao lado.",
+        "look.start.menu_scale.about": "O tamanho deste menu e das letras. Nunca fica maior que a tela. Aplicado na hora.",
+        "look.start.menu_scale.label": "Tamanho do menu",
         "look.menu_layout.middle": "Centro",
         "look.menu_layout.left": "Coluna esquerda",
         "look.menu_layout.right": "Coluna direita",

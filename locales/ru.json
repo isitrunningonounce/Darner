@@ -448,6 +448,8 @@
     "look.start.menu_mouse.about": "Раскладка Darner: наводите курсор и щёлкайте в меню игры, а также управляйте мышью на карте мира.",
     "look.start.menu_layout.label": "Расположение меню",
     "look.start.menu_layout.about": "По центру: меню в окне, которое можно двигать (Ctrl + стрелки). Колонка слева: узкая колонка у левого края экрана, рядом видна игра.",
+    "look.start.menu_scale.about": "Насколько крупны это меню и его текст. Больше экрана оно не становится. Применяется сразу.",
+    "look.start.menu_scale.label": "Размер меню",
     "look.menu_layout.middle": "По центру",
     "look.menu_layout.left": "Колонка слева",
     "look.menu_layout.right": "Колонка справа",

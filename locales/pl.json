@@ -452,6 +452,8 @@
         "look.start.menu_mouse.about": "Układ Darner: wskazuj i klikaj opcje w menu gry oraz korzystaj z myszy na mapie świata.",
         "look.start.menu_layout.label": "Układ menu",
         "look.start.menu_layout.about": "Środek: menu jako okno, które można przesuwać (Ctrl + strzałki). Lewa kolumna: wąska kolumna przy lewej krawędzi ekranu, gra widoczna obok.",
+        "look.start.menu_scale.about": "Jak duże są to menu i jego litery. Nigdy nie jest większe niż ekran. Działa od razu.",
+        "look.start.menu_scale.label": "Rozmiar menu",
         "look.menu_layout.middle": "Środek",
         "look.menu_layout.left": "Lewa kolumna",
         "look.menu_layout.right": "Prawa kolumna",

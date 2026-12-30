@@ -456,6 +456,8 @@
         "look.start.menu_mouse.about": "Darner-Belegung: Mit der Maus in den Spielmenüs auswählen und klicken sowie die Weltkarte bedienen.",
         "look.start.menu_layout.label": "Menü-Layout",
         "look.start.menu_layout.about": "Mitte: das Menü als verschiebbares Fenster (Strg + Pfeiltasten). Linke Spalte: eine schmale Spalte am linken Bildschirmrand, das Spiel daneben sichtbar.",
+        "look.start.menu_scale.about": "Wie groß dieses Menü und seine Schrift sind. Es wird nie größer als der Bildschirm. Gilt sofort.",
+        "look.start.menu_scale.label": "Menügröße",
         "look.menu_layout.middle": "Mitte",
         "look.menu_layout.left": "Linke Spalte",
         "look.menu_layout.right": "Rechte Spalte",

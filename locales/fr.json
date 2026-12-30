@@ -456,6 +456,8 @@
         "look.start.menu_mouse.about": "Profil Darner : survolez et cliquez dans les menus du jeu et utilisez la souris sur la carte du monde.",
         "look.start.menu_layout.label": "Disposition du menu",
         "look.start.menu_layout.about": "Centre : le menu dans une fenêtre déplaçable (Ctrl + flèches). Colonne gauche : une colonne étroite sur le bord gauche de l'écran, le jeu visible à côté.",
+        "look.start.menu_scale.about": "La taille de ce menu et de son texte. Il ne dépasse jamais l’écran. Appliqué aussitôt.",
+        "look.start.menu_scale.label": "Taille du menu",
         "look.menu_layout.middle": "Centre",
         "look.menu_layout.left": "Colonne gauche",
         "look.menu_layout.right": "Colonne droite",

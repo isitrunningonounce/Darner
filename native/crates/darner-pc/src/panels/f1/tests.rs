@@ -322,6 +322,24 @@ fn the_mouse_finds_the_way_back_from_a_trainer_page(output: [u32; 2]) {
     click(Hit::Tab(before));
 }
 
+fn the_menu_is_as_large_as_picked(output: [u32; 2]) {
+    let row = extra::start("menu_scale").expect("the menu's size in F1");
+    let pick = |value: &str| {
+        let to = extra::STARTS[row].values.iter().position(|(v, _)| *v == value).unwrap();
+        extra::set(state().as_mut().unwrap(), row, to);
+        menu::show(state().as_ref().unwrap());
+        overlay::painted((output[0], output[1])).expect("the menu can be painted").size
+    };
+    let usual = pick("100");
+    assert_eq!(menu::value(state().as_ref().unwrap(), "menu_scale"), None, "the usual size is not kept");
+    let large = pick("130");
+    assert!(large[0] * 100 / usual[0] >= 128 && large[1] > usual[1], "{usual:?} {large:?}");
+    // As large as the screen takes, and no larger.
+    let most = pick("160");
+    assert!(most[0] > large[0] && most[0] <= output[0] && most[1] <= output[1], "{most:?}");
+    assert_eq!(pick("100"), usual);
+}
+
 /// (The menu and its settings are there once in a program, so all of it is one test.)
 #[test]
 fn the_menu_opens_changes_what_it_shows_and_closes() {
@@ -340,6 +358,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     assert!(press(TOGGLE) && menu_open());
 
     tools::list_clicks();
+    the_menu_is_as_large_as_picked(output);
 
     let pictures = std::env::var_os("DARNER_TEST_PICTURES").map(PathBuf::from);
     for page in 0..12 {

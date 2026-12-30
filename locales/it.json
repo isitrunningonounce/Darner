@@ -453,6 +453,8 @@
         "look.start.menu_mouse.about": "Profilo Darner: passa con il puntatore e fai clic nei menu di gioco e usa il mouse sulla mappa del mondo.",
         "look.start.menu_layout.label": "Disposizione del menu",
         "look.start.menu_layout.about": "Centro: il menu come una finestra spostabile (Ctrl + frecce). Colonna sinistra: una colonna stretta sul bordo sinistro dello schermo, con il gioco visibile accanto.",
+        "look.start.menu_scale.about": "Quanto sono grandi questo menu e il suo testo. Non supera mai lo schermo. Si applica subito.",
+        "look.start.menu_scale.label": "Dimensione del menu",
         "look.menu_layout.middle": "Centro",
         "look.menu_layout.left": "Colonna sinistra",
         "look.menu_layout.right": "Colonna destra",

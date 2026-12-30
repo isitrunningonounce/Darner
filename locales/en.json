@@ -423,6 +423,8 @@
         "look.start.menu_mouse.about": "Darner layout: hover and click in the game's menus and use the mouse on the world map.",
         "look.start.menu_layout.label": "Menu layout",
         "look.start.menu_layout.about": "Middle: the menu as a box you can move (Ctrl + arrows). Left column: a narrow column down the left edge of the screen, the game visible beside it.",
+        "look.start.menu_scale.about": "How large this menu and its letters are. It never gets larger than the screen. Applied at once.",
+        "look.start.menu_scale.label": "Menu size",
         "look.menu_layout.middle": "Middle",
         "look.menu_layout.left": "Left column",
         "look.menu_layout.right": "Right column",

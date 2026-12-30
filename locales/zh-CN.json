@@ -456,6 +456,8 @@
         "look.start.menu_mouse.about": "Darner 布局：用鼠标悬停、点击游戏菜单，并操作世界地图。",
         "look.start.menu_layout.label": "菜单布局",
         "look.start.menu_layout.about": "居中：菜单为可移动的窗口（Ctrl + 方向键）。左侧栏：屏幕左边缘的窄栏，旁边可以看到游戏。",
+        "look.start.menu_scale.about": "此菜单及其文字的大小。不会超出屏幕。立即生效。",
+        "look.start.menu_scale.label": "菜单大小",
         "look.menu_layout.middle": "居中",
         "look.menu_layout.left": "左侧栏",
         "look.menu_layout.right": "右侧栏",
