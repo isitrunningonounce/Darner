@@ -502,6 +502,15 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     extra::set(state().as_mut().unwrap(), few, 2);
     assert!(menus().contains("fps_behind = 30"), "{}", menus());
     extra::set(state().as_mut().unwrap(), few, 0);
+    // A preset that is only shown is meant too when the settings are saved. ("Custom" here, which sets no other row.)
+    let presets = extra::start("picture_preset").unwrap();
+    let max = extra::STARTS[presets].values.iter().position(|(v, _)| *v == "max").unwrap();
+    extra::set(state().as_mut().unwrap(), presets, max);
+    assert!(menus().contains("picture_preset = max"), "{}", menus());
+    picture::set_pending(Some(0));
+    assert!(menus().contains("picture_preset = max"), "shown only");
+    tools::save_now(state().as_mut().unwrap());
+    assert!(!menus().contains("picture_preset") && picture::pending().is_none(), "{}", menus());
     // A file that takes nothing: the menu says so, for the choice is gone at the next start.
     let own = folder.join("menu_style.ini");
     let lock = |on: bool| {
@@ -512,6 +521,8 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     lock(true);
     extra::set(state().as_mut().unwrap(), few, 2);
     let said = state().as_mut().unwrap().menu.unsaved.take();
+    picture::set_pending(Some(0));
+    assert!(!picture::apply_pending(state().as_mut().unwrap()), "a preset that is not kept says so");
     lock(false);
     assert!(said.as_ref().is_some_and(|why| why.contains("menu_style.ini")) && state().as_ref().unwrap().menu.note == said, "{said:?}");
     assert!(!menus().contains("fps_behind"), "{}", menus());

@@ -206,26 +206,35 @@ pub(super) fn step_preset(s: &mut State, i: usize, back: bool) {
     s.menu.note = Some(crate::panels::f1::base::core::i18n::text("look.start.picture_preset.ask").to_owned());
 }
 
+/// Before the settings are saved or the game starts again: a preset that is shown and not applied yet is meant too. (It was dropped without a word,
+/// under "Saved. Applies at the next start.") `false`: it could not be kept, and the note says why.
+pub(super) fn apply_pending(s: &mut State) -> bool {
+    let (Some(at), Some(i)) = (pending(), extra::start(PRESET)) else { return true };
+    apply_preset(s, i, at)
+}
+
 /// Enter on PRESETS: the preset shown is applied (CUSTOM: nothing changes).
-pub(super) fn apply_preset(s: &mut State, i: usize, at: usize) {
+/// `false`: it could not be kept.
+pub(super) fn apply_preset(s: &mut State, i: usize, at: usize) -> bool {
     set_pending(None);
-    let Some(&(name, _)) = STARTS[i].values.get(at) else { return };
+    let Some(&(name, _)) = STARTS[i].values.get(at) else { return true };
     s.menu.unsaved = None;
     extra::set(s, i, at);
-    let Some((_, preset)) = PRESETS.iter().find(|(n, _)| *n == name) else {
-        return;
-    };
-    for set in preset.sets() {
+    let preset = PRESETS.iter().find(|(n, _)| *n == name);
+    for set in preset.iter().flat_map(|(_, preset)| preset.sets()) {
         apply(s, &set);
     }
     if let Some(why) = s.menu.unsaved.take() {
         // (It would be the old one again at the next start.)
         tracing::warn!("settings       menu: preset {name} is not kept: {why}");
         s.menu.note = Some(why);
-        return;
+        return false;
     }
-    tracing::info!("settings       menu: preset {name} applied");
-    s.menu.note = Some(crate::panels::f1::base::core::i18n::text("look.start.picture_preset.done").to_owned());
+    if preset.is_some() {
+        tracing::info!("settings       menu: preset {name} applied");
+        s.menu.note = Some(crate::panels::f1::base::core::i18n::text("look.start.picture_preset.done").to_owned());
+    }
+    true
 }
 
 /// Space on PRESETS: the preset shown goes back to the one in use.

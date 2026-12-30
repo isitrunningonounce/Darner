@@ -591,8 +591,10 @@ fn import_save(s: &mut State, name: &str) {
 /// SAVE FOR NEXT START: every setting written to its files now (they are also written as they
 /// change).
 pub(super) fn save_now(s: &mut State) {
-    // (Every change is kept as it is made.)
-    say(s, t("look.save_now.done"));
+    // (Every change is kept as it is made, but for a preset that is only shown yet.)
+    if super::picture::apply_pending(s) {
+        say(s, t("look.save_now.done"));
+    }
 }
 
 /// SAVE AND CLOSE GAME: the settings are saved (they are, as they change), and the game ends

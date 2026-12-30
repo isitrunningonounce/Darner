@@ -2001,7 +2001,10 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
                     super::tools::save_now(s);
                     super::extra::restart()
                 }
-                _ => super::extra::restart(),
+                _ => {
+                    super::picture::apply_pending(s);
+                    super::extra::restart()
+                }
             };
             if !done {
                 s.menu.note = Some(t(&format!("{key}.failed")).to_owned());
