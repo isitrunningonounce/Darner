@@ -617,7 +617,7 @@ impl Set {
 }
 
 #[derive(Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     Constants,
     Shader,
     Unordered,
@@ -682,6 +682,8 @@ pub(crate) struct Recorder {
     frame: u64,
     /// Constants copied for this list, by the title's address and size: their places in the tables' buffer.
     beside: Map<(u64, u32), (u64, u64)>,
+    /// Materials of glass seen in this list, by the title's address, and what draws take in their place ([`super::glass`]).
+    pub(super) glass: Map<u64, Option<u64>>,
     /// Queries that have begun in this list.
     asking: Vec<Asking>,
     /// Mesh draws of this list that may be under way ([`super::drain`]).
@@ -761,6 +763,7 @@ impl Recorder {
             went: 0,
             frame: 0,
             beside: Map::default(),
+            glass: Map::default(),
             asking: Vec::new(),
             meshes: super::drain::UNKNOWN,
             piece: (0, PIECE),
@@ -921,6 +924,7 @@ impl Recorder {
         self.state = 0;
         self.targets_of = None;
         self.beside.clear();
+        self.glass.clear();
         // What is left of a piece or a block goes with its frame: some frames on it is another recorder's. (Each of the engine's: a copy shows what a
         // view was then.)
         let frame = r.ends.all();
@@ -1975,11 +1979,15 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.stage(list, pipe, n, &roots, plan, stage_no as u32, stage, quad) };
         }
+        if n == 0 && super::glass::on() {
+            // SAFETY: the caller's.
+            unsafe { self.whole_glass(list, plan) };
+        }
         true
     }
 
     #[inline]
-    fn set(&mut self, list: &ID3D12GraphicsCommandList7, n: usize, param: u32, kind: Kind, value: u64) {
+    pub(super) fn set(&mut self, list: &ID3D12GraphicsCommandList7, n: usize, param: u32, kind: Kind, value: u64) {
         let bit = 1u64 << param;
         let set = &mut self.sets[n];
         if set.valid & bit != 0 && set.values[param as usize] == value {
@@ -2334,7 +2342,7 @@ impl Recorder {
     }
 
     /// Room in the tables' buffer: its place there and where to write.
-    fn room(&mut self, bytes: u64, align: u64) -> (u64, *mut u32) {
+    pub(super) fn room(&mut self, bytes: u64, align: u64) -> (u64, *mut u32) {
         debug_assert!(bytes <= PIECE);
         let mut at = self.piece.1.next_multiple_of(align);
         if at + bytes > PIECE {

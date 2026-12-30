@@ -459,6 +459,8 @@
         "look.start.bindings_only.about": "Darner 布局：仅使用已绑定的按键。关闭后，未被绑定占用的原始模拟手柄按键也可使用。",
         "look.start.steady_light.about": "开启：视角静止时，暗处的间接光会在更多帧上取平均，因而不再闪烁。光照变化的响应稍慢一些。仅适用于 Windows 下的 NVIDIA 显卡。会明显降低帧率。默认关闭。下次启动时生效。",
         "look.start.steady_light.label": "稳定间接光",
+        "look.start.glass_color.about": "开启：游戏中显示为灰色并且闪烁的棕色啤酒瓶会恢复棕色：透过玻璃的光带上玻璃的颜色。其他薄的物体仍可能闪烁。几乎不影响性能。默认关闭。立即生效。",
+        "look.start.glass_color.label": "棕色啤酒瓶",
         "look.start.supersampling.about": "将作品的输出提高到高于窗口的尺寸，再由 Darner 用自己的滤波器缩放回窗口大小（每个窗口像素取其所覆盖像素的平均值），画面更清晰稳定。分辨率 2560x1440 下 1.5x 渲染为 3840x2160，分辨率 1920x1080 下 2x 渲染为 3840x2160。作品不会输出分辨率与该尺寸之间的任何尺寸：更小的倍率（如 1920x1080 下的 1.5x）不起作用。开销与直接以该较大尺寸运行大致相当。需要 16:9 的分辨率（画面比例也需为 16:9）。最高不超过作品的最大输出 3840x2160（Series S 为 2560x1440，对应 8 GB 显卡的配置文件）：2560x1440 下 2x 得到 3840x2160。可与 DLSS 和 DLAA（它们在较大输出下工作）搭配，也可在超分辨率关闭时、开启 HDR 时以及帧生成（Darner 的和 Streamline 的）开启时使用。F3 显示输出和窗口尺寸。下次启动时生效。",
         "look.start.supersampling.label": "超采样",
         "look.start.wheel_hold.label": "驾驶时保持电台轮盘打开",

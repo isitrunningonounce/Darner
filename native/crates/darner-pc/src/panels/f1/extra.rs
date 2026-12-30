@@ -910,6 +910,8 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "rr_raw", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RR_RAW") },
     // What water mirrors gathered from its rays (`crate::render::smooth`): off by default, at once.
     Start { key: "water_filter", store: Store::Menu, values: OFF_ON, first: Some("DARNER_WATER_FILTER") },
+    // The glass of one beer bottle gets the numbers its material lacks (`crate::render::glass`): off by default, at once.
+    Start { key: "glass_color", store: Store::Menu, values: OFF_ON, first: Some("DARNER_GLASS_COLOR") },
     Start {
         key: "weather",
         store: Store::Menu,

@@ -76,6 +76,7 @@ pub mod generate;
 pub(crate) mod hair;
 mod handed;
 mod given_back;
+pub(crate) mod glass;
 mod groups;
 pub(crate) mod files;
 pub(crate) mod host_cache;

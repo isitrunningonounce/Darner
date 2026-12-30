@@ -458,6 +458,8 @@
         "look.start.bindings_only.about": "Darner 配置：僅使用已綁定的按鍵。關閉時，未被綁定占用的原始模擬控制器按鍵也能使用。",
         "look.start.steady_light.about": "開啟：視角靜止時，暗處的間接光會在更多畫格上取平均，因此不再閃爍。光線變化的反應稍慢一些。僅適用於 Windows 下的 NVIDIA 顯示卡。會明顯降低幀率。預設關閉。下次啟動時生效。",
         "look.start.steady_light.label": "穩定間接光",
+        "look.start.glass_color.about": "開啟：遊戲中顯示為灰色並且閃爍的棕色啤酒瓶會恢復棕色：透過玻璃的光帶上玻璃的顏色。其他薄的物體仍可能閃爍。幾乎不影響效能。預設關閉。立即生效。",
+        "look.start.glass_color.label": "棕色啤酒瓶",
         "look.start.supersampling.about": "Renders the title's output above the window's size, then Darner scales it down to the window with its own filter (each window pixel is the average of the pixels it covers), for a sharper and calmer picture. 1.5x at a 2560x1440 Resolution renders 3840x2160; 2x at 1920x1080 renders 3840x2160. The title makes nothing between the Resolution and that: a smaller factor, such as 1.5x at 1920x1080, does nothing. It costs about as much as running at that larger output. Needs a 16:9 Resolution (and Aspect ratio 16:9). Capped at 3840x2160, the title's largest output (2560x1440 with Series S, the profile of 8 GB cards): 2x at 2560x1440 gives 3840x2160. Works with DLSS and DLAA (they work at the larger output), with Upscaler off, with HDR and with darner's frame generation; left out with Streamline's frame generation. F3 shows the output and window sizes. Takes effect at the next start.",
         "look.start.supersampling.label": "Supersampling",
         "look.start.wheel_hold.label": "駕駛時保持電台轉盤開啟",
