@@ -827,6 +827,11 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   (with the other's hardly ever, and then for seconds), while something behind glass came and went from frame to frame. That this list was the
   reason is likely, not proven. One function says how many fit (the tables are made by it as well); it says 16384 for both now. The log's line on
   structures tells how full the lists were (`State::how_full`).
+* **As much room for structures as on the larger console.** The engine also counts how much memory the structures of a frame take, and leaves out what goes
+  past 250 MiB with the smaller console's settings. In an apartment with a view it asked for about 252: two large structures of files took turns, one
+  given back and one built anew nearly every frame, for as long as the player stood there. That took 1.5 ms of the card's time, and 50 MiB more memory
+  than with room for both. Now it is 500 MiB, the engine's own number for the larger console. That is a limit, not memory: only what is dealt
+  out has some. (On the way to the same room up to 327 MiB were asked for.)
 * **Lists of instances are cleaned** all the same, as a guard: a card's builder may never come back from an instance whose address is no structure.
   The build takes a copy of the list, in which `instances` of `rays.hlsl` has struck out (address 0) every instance whose structure is not a
   built one of ours or that lies nowhere. The list of places tells: `all ones` is "no structure here", one less is "a structure without
