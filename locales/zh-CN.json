@@ -170,6 +170,7 @@
         "look.bind.show_panels": "性能面板",
         "look.bind.show_stats": "统计面板",
         "look.bind.trigger_strength_up": "提高扳机按键力度",
+        "look.draw_distance.kept": "以下项已手动设置，不受此项缩放：{0}。改回默认即可一起缩放。",
         "look.keybinds.about": "将按键绑定以名称保存、重新载入并分享。预设是 Darner 文件夹中 keybinds 文件夹里的 .ini 文件：把别人分享的文件放进去，它就会出现在列表中。",
         "look.keybinds.auto_name": "我的按键 {0}",
         "look.keybinds.broken": "无法载入此预设，未做任何更改：{0}",

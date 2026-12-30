@@ -167,6 +167,7 @@
         "look.bind.show_panels": "Performans paneli",
         "look.bind.show_stats": "İstatistik paneli",
         "look.bind.trigger_strength_up": "Tetik gücünü artır",
+        "look.draw_distance.kept": "Elle ayarlandığı için bununla ölçeklenmez: {0}. Dahil etmek için varsayılana alın.",
         "look.keybinds.about": "Tuş atamalarınızı bir adla kaydedin, yeniden yükleyin ve paylaşın. Ön ayarlar, Darner klasörünüzdeki keybinds klasöründe bulunan .ini dosyalarıdır: birinin paylaştığı dosyayı oraya koyun, listede görünür.",
         "look.keybinds.auto_name": "Tuşlarım {0}",
         "look.keybinds.broken": "Bu ön ayar yüklenemiyor, hiçbir şey değişmedi: {0}",

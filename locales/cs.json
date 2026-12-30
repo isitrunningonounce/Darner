@@ -166,6 +166,7 @@
         "look.bind.show_panels": "Panel výkonu",
         "look.bind.show_stats": "Panel statistik",
         "look.bind.trigger_strength_up": "Trigger strength up",
+        "look.draw_distance.kept": "Nastaveno ručně, proto se tím nemění: {0}. Pro zahrnutí vraťte na výchozí.",
         "look.keybinds.about": "Uložte si klávesy pod názvem, načtěte je znovu a sdílejte je. Předvolby jsou soubory .ini ve složce keybinds ve složce Darneru: vložte tam sdílený soubor a objeví se v seznamu.",
         "look.keybinds.auto_name": "Moje klávesy {0}",
         "look.keybinds.broken": "Tuto předvolbu nelze načíst, nic se nezměnilo: {0}",

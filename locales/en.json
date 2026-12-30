@@ -167,6 +167,7 @@
         "look.bind.show_panels": "Performance panel",
         "look.bind.show_stats": "Stats panel",
         "look.bind.trigger_strength_up": "Trigger strength up",
+        "look.draw_distance.kept": "Set by hand, so not scaled by this: {0}. Put on Default to include.",
         "look.keybinds.about": "Save your key bindings under a name, load them back, and share them. Presets are .ini files in the keybinds folder of your Darner folder: put a file someone shared there and it shows up in the list.",
         "look.keybinds.auto_name": "My keys {0}",
         "look.keybinds.broken": "This preset can’t be loaded, nothing changed: {0}",

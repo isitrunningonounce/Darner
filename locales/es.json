@@ -168,6 +168,7 @@
         "look.bind.show_panels": "Panel de rendimiento",
         "look.bind.show_stats": "Panel de estadísticas",
         "look.bind.trigger_strength_up": "Trigger strength up",
+        "look.draw_distance.kept": "Ajustado a mano, por eso esto no lo escala: {0}. Ponlo en el valor predeterminado para incluirlo.",
         "look.keybinds.about": "Guarda tus teclas con un nombre, vuelve a cargarlas y compártelas. Los preajustes son archivos .ini en la carpeta keybinds de tu carpeta de Darner: pon ahí un archivo compartido y aparecerá en la lista.",
         "look.keybinds.auto_name": "Mis teclas {0}",
         "look.keybinds.broken": "Este preajuste no se puede cargar, no cambió nada: {0}",

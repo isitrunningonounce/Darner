@@ -169,6 +169,7 @@
         "look.bind.show_panels": "效能面板",
         "look.bind.show_stats": "統計面板",
         "look.bind.trigger_strength_up": "Trigger strength up",
+        "look.draw_distance.kept": "以下項目已手動設定，不受此項縮放：{0}。改回預設即可一起縮放。",
         "look.keybinds.about": "將按鍵綁定以名稱儲存、重新載入並分享。預設是 Darner 資料夾中 keybinds 資料夾裡的 .ini 檔案：把別人分享的檔案放進去，它就會出現在清單中。",
         "look.keybinds.auto_name": "我的按鍵 {0}",
         "look.keybinds.broken": "無法載入此預設，未做任何變更：{0}",

@@ -170,6 +170,7 @@
         "look.bind.show_panels": "Leistungs-Panel",
         "look.bind.show_stats": "Statistik-Panel",
         "look.bind.trigger_strength_up": "Trigger strength up",
+        "look.draw_distance.kept": "Von Hand gesetzt und daher hiervon nicht skaliert: {0}. Zum Einbeziehen auf Standard stellen.",
         "look.keybinds.about": "Speichere deine Tastenbelegung unter einem Namen, lade sie wieder und teile sie. Presets sind .ini-Dateien im Ordner keybinds deines Darner-Ordners: Lege eine geteilte Datei dort ab, dann erscheint sie in der Liste.",
         "look.keybinds.auto_name": "Meine Tasten {0}",
         "look.keybinds.broken": "Dieses Preset lässt sich nicht laden, nichts wurde geändert: {0}",

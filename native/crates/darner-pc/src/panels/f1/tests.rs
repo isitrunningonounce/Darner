@@ -579,6 +579,26 @@ fn the_memory_limit_has_a_step_just_below_every_card() {
     }
 }
 
+/// "Draw distance" says which of its rows it does not reach, and only while both are picked.
+#[test]
+fn draw_distance_names_the_rows_set_by_hand() {
+    let said = |picked: &[(&str, &str)], key: &str| {
+        let opts = SETTINGS.iter().map(|def| {
+            let text = picked.iter().find(|p| p.0 == def.key).map(|p| p.1);
+            let wanted = text.map(|text| def.choices.iter().position(|c| c.text == text).expect("a value of the row"));
+            Opt { def, wanted, running: wanted, title: None, env: None, ready: true }
+        });
+        let s = State { file: file::File::parse(""), path: PathBuf::new(), opts: opts.collect(), menu: menu::Menu::default(), live: true };
+        look::kept_from_draw_distance(&s, key)
+    };
+    let near = ("object_detail_distance", "1");
+    let label = |key: &str| menu::setting_label(SETTINGS.iter().find(|d| d.key == key).unwrap()).to_owned();
+    assert_eq!(said(&[("draw_distance", "150%"), near], "draw_distance"), Some(label("object_detail_distance")));
+    assert_eq!(said(&[("draw_distance", "150%")], "draw_distance"), None);
+    assert_eq!(said(&[near], "draw_distance"), None);
+    assert_eq!(said(&[("draw_distance", "150%"), near], "object_detail_distance"), None);
+}
+
 /// Nothing here reads `DARNER_CONTROLS`: a launcher from before that still sets it must not lock the rows.
 #[test]
 fn a_launcher_from_before_leaves_the_input_mode_to_the_menu() {

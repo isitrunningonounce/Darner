@@ -166,6 +166,7 @@
         "look.bind.show_panels": "Panel wydajności",
         "look.bind.show_stats": "Panel statystyk",
         "look.bind.trigger_strength_up": "Trigger strength up",
+        "look.draw_distance.kept": "Ustawione ręcznie, więc to ich nie skaluje: {0}. Przywróć wartość domyślną, aby je objąć.",
         "look.keybinds.about": "Zapisz swoje klawisze pod nazwą, wczytaj je ponownie i udostępnij. Zestawy to pliki .ini w folderze keybinds w folderze Darnera: wrzuć tam udostępniony plik, a pojawi się na liście.",
         "look.keybinds.auto_name": "Moje klawisze {0}",
         "look.keybinds.broken": "Tego zestawu nie da się wczytać, nic nie zmieniono: {0}",

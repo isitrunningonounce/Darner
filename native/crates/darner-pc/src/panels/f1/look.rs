@@ -1090,6 +1090,16 @@ fn untested_tab(key: &str) -> usize {
     }
 }
 
+/// The rows "Draw distance" does not reach while it is picked, for they were set by hand: their names, for its help. A player had
+/// 150 % and "Object detail distance" at 1, and the trees changed as near as ever.
+pub(super) fn kept_from_draw_distance(s: &State, key: &str) -> Option<String> {
+    let picked = |key: &str| s.opts.iter().find(|o| o.def.key == key).filter(|o| o.wanted.is_some() || o.env.is_some());
+    picked(key).filter(|o| o.def.key == "draw_distance")?;
+    let own: Vec<&str> =
+        crate::panels::f1::base::settings::DRAW_DISTANCE_KEYS.iter().filter_map(|k| picked(k)).map(|o| menu::setting_label(o.def)).collect();
+    (!own.is_empty()).then(|| own.join(", "))
+}
+
 /// The tabs with the options there are, every option in one of them.
 fn tabs(s: &State) -> Vec<Tab> {
     let find = |key: &str| s.opts.iter().position(|o| o.def.key == key);
@@ -3959,6 +3969,9 @@ fn view(s: &State) -> View {
             let mut notes = Vec::new();
             if opt.def.key == "upscaler" {
                 notes.push(t("look.basic.dlss5_note").to_owned());
+            }
+            if let Some(own) = kept_from_draw_distance(s, opt.def.key) {
+                notes.push(crate::panels::f1::base::core::i18n::format("look.draw_distance.kept", &[&own]));
             }
             if matches!(opt.def.key, "scaling_mode" | "upscaler_mode") {
                 let (w, h) = output_size(s);

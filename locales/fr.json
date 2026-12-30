@@ -170,6 +170,7 @@
         "look.bind.show_panels": "Panneau de performances",
         "look.bind.show_stats": "Panneau des statistiques",
         "look.bind.trigger_strength_up": "Trigger strength up",
+        "look.draw_distance.kept": "Réglé à la main, donc non modifié par ceci : {0}. Remettez la valeur par défaut pour l’inclure.",
         "look.keybinds.about": "Enregistrez vos touches sous un nom, rechargez-les et partagez-les. Les préréglages sont des fichiers .ini dans le dossier keybinds de votre dossier Darner : déposez-y un fichier partagé et il apparaît dans la liste.",
         "look.keybinds.auto_name": "Mes touches {0}",
         "look.keybinds.broken": "Ce préréglage ne peut pas être chargé, rien n’a changé : {0}",

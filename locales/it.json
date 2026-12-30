@@ -167,6 +167,7 @@
         "look.bind.show_panels": "Pannello prestazioni",
         "look.bind.show_stats": "Pannello statistiche",
         "look.bind.trigger_strength_up": "Trigger strength up",
+        "look.draw_distance.kept": "Impostato a mano, quindi non scalato da questo: {0}. Rimettilo sul valore predefinito per includerlo.",
         "look.keybinds.about": "Salva i tuoi tasti con un nome, ricaricali e condividili. I preset sono file .ini nella cartella keybinds della tua cartella Darner: mettici un file condiviso e comparirà nell’elenco.",
         "look.keybinds.auto_name": "I miei tasti {0}",
         "look.keybinds.broken": "Questo preset non si può caricare, non è cambiato nulla: {0}",
