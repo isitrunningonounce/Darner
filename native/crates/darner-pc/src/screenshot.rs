@@ -174,7 +174,9 @@ fn begin() -> Option<PathBuf> {
         let path = path.clone();
         move || match taken(&path) {
             Ok(()) => {
-                panels::notice("Screenshot", path.file_name().unwrap_or_default().to_string_lossy());
+                // (Briefly, and never one after the other: whoever takes several wants to see the picture. Its name is in the log.)
+                tracing::info!("screenshot: {} is there", path.file_name().unwrap_or_default().to_string_lossy());
+                panels::brief_notice("Screenshot saved");
                 UNDER_WAY.store(false, Relaxed);
             }
             Err(why) => failed(why),

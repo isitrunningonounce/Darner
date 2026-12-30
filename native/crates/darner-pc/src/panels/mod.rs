@@ -167,6 +167,11 @@ fn more_figures() {
 
 /// What an option of the trainer's did that a key or a pad's buttons asked for, over the picture.
 pub(crate) fn trainer_ran(what: &str) {
+    brief_notice(what);
+}
+
+/// What a key just did, over the picture: at once and for less than two seconds.
+pub(crate) fn brief_notice(what: &str) {
     notice::brief(what);
 }
 
