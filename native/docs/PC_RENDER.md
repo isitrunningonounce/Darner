@@ -1019,12 +1019,13 @@ programs of 5 ms each, or of `HUSTLER_DLSSG_LONG`. On an NVIDIA card at 6x with 
 
 The log says it every ten seconds (`even.rs`), and for how many pictures the card was not through when their time came.
 
-DLSS makes its pictures on a compute queue of its own (`Beside`), and Frame Warp turns the picture they are made from there too. On the engine's queue the next
+From 3x on DLSS makes its pictures on a compute queue of its own (`Beside`), and Frame Warp turns the picture they are made from there too. On the engine's queue the next
 frame's drawing waited for both. The engine's queue copies the picture, depth and movements for it and goes on; it waits only where the pictures of the frame
 before are not made yet. They are made while the card draws, so they are there later and at less even times: up to four frames wait instead of three, and a frame's
-pictures may wait a whole step for the last ones to have had their time, not half a step (with that, 14 of 100 came too close at 2x in the test above, and none
-do now). The log says "frame generation: DLSS makes its pictures on a queue of its own". If DLSS fails there, that is said, and they are made on the engine's queue until the next start.
-FSR's are made there always, and so are DLSS's under Wine, where the other was not tried.
+pictures may wait a whole step for the last ones to have had their time, not half a step. The log says "frame generation: DLSS makes its pictures on a queue of its own". If DLSS fails there, that is said, and they are made on the engine's queue until the next start.
+FSR's are made there always, and so are DLSS's under Wine, where the other was not tried, and DLSS's at 2x: the queue gave 4.1 % more frames a second at 3x and
+nothing that could be measured at 2x (RTX 5070 Ti, 3840x2160). It is made when the player goes to 3x and goes when they go back; the frames that wait are over
+first (`the_number_of_generated_pictures_changes_while_some_are_on_their_way`: needs the card and the library).
 
 `a_compute_queue_makes_the_same_generated_pictures` (needs the card and `DARNER_DLSS_PATH`) compares twelve pictures at 3840x2160 from both kinds of queue: the
 same to the last bit on an RTX 5070 Ti.

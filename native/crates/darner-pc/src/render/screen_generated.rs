@@ -87,6 +87,16 @@ impl Beside {
         &self.air
     }
 
+    /// A list that does nothing until the card has come to `gate`: pictures that take their time. (Who has the queue keeps it: one that goes waits by itself.)
+    #[cfg(test)]
+    pub(super) fn held_up(&mut self, device: &ID3D12Device, gate: &ID3D12Fence) -> ID3D12CommandQueue {
+        // SAFETY: a fence of the test's, which lives longer.
+        unsafe { self.queue.Wait(gate, 1) }.unwrap();
+        let i = self.air.open(device).unwrap();
+        self.air.fly(i, &self.queue).unwrap();
+        self.queue.clone()
+    }
+
     /// Until the card is through with all of it.
     pub(super) fn settle(&mut self) -> Result<(), String> {
         self.air.settle(&self.queue)
@@ -154,6 +164,11 @@ impl Generated {
     #[cfg(test)]
     pub(super) fn gaps(&self) -> Vec<f64> {
         self.even.iter().flatten().flat_map(|even| even.gaps().to_vec()).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn waits_longer(&self) -> bool {
+        self.pace.later
     }
 
     #[cfg(test)]
@@ -241,19 +256,28 @@ impl State {
         self.beside.as_ref().map_or(&self.air, |beside| &beside.air)
     }
 
-    /// DLSS's pictures are made on a queue of their own, if it takes one. FSR's are not.
-    fn has_beside(&mut self, by: Generator) -> Result<(), String> {
+    /// Whether the card is still at pictures.
+    #[cfg(test)]
+    pub(super) fn makes(&self) -> bool {
+        // SAFETY: a plain query.
+        unsafe { self.maker().fence.GetCompletedValue() < self.maker().n }
+    }
+
+    /// DLSS's pictures are made on a queue of their own from two to a frame on, if it takes one. (One to a frame gains nothing by it that could be measured: 39.1
+    /// frames a second instead of 39.0, where two gain 4 %.) FSR's are not.
+    pub(super) fn has_beside(&mut self, by: Generator, each: u32) -> Result<(), String> {
         // (Not tried under Wine.)
-        let wanted = by == Generator::Dlss && !self.generated.not_beside && !crate::panels::on_wine();
+        let wanted = by == Generator::Dlss && each > 1 && !self.generated.not_beside && !crate::panels::on_wine();
         if wanted == self.beside.is_some() {
             return Ok(());
         }
         // (Frames that wait have numbers of the other lists'.)
         self.catch_up()?;
         self.generated.feature = None;
-        self.generated.pace.later = wanted;
-        if let Some(mut beside) = self.beside.take() {
+        if let Some(beside) = &mut self.beside {
+            // (Its last pictures may still be on their way.)
             beside.settle()?;
+            self.beside = None;
         }
         if wanted {
             match Beside::new(&self.device) {
@@ -264,6 +288,7 @@ impl State {
                 Err(why) => self.leaves_beside(&why),
             }
         }
+        self.generated.pace.later = self.beside.is_some();
         Ok(())
     }
 
@@ -361,7 +386,7 @@ impl State {
             generate::refused(true);
             return Ok(false);
         }
-        self.has_beside(by)?;
+        self.has_beside(by, each)?;
         let pictures = match self.pictures(of, each) {
             Ok(pictures) => pictures,
             Err(why) => {
