@@ -271,7 +271,7 @@ impl Window {
         }
         if let Some(done) = self.done {
             let left = (STAYS - done.elapsed().as_secs_f32()).max(0.0).ceil();
-            let second = if self.game { darner_core::i18n::format("setup.starts", &[&left]) } else { String::new() };
+            let second = if self.game && self.page == Page::Art { darner_core::i18n::format("setup.starts", &[&left]) } else { String::new() };
             return [darner_core::i18n::text("setup.set").into(), second];
         }
         if next == Go::Install {
@@ -288,11 +288,12 @@ impl Window {
         let next = go(&items, busy);
         // (Only what was fetched here lets the window go by itself, never a list that was full from the start.)
         let all = next == Go::Play && items.iter().any(|i| i.state == State::Done);
-        // (The good news is told on the picture, whatever page was read meanwhile.)
-        if all && self.done.is_none() {
-            self.page = Page::Art;
-        }
-        self.done = if all { self.done.or(Some(Instant::now())) } else { None };
+        // (Who reads the NFO or the credits reads them to the end: the time runs from when they are back at the picture.)
+        self.done = match self.page {
+            _ if !all => None,
+            Page::Art => self.done.or(Some(Instant::now())),
+            _ => Some(Instant::now()),
+        };
         if self.game && self.done.is_some_and(|d| d.elapsed().as_secs_f32() >= STAYS) {
             self.end = self.end.or(Some(End::Done));
         }
@@ -531,6 +532,26 @@ mod tests {
     }
 
     #[test]
+    fn the_credits_roll_on_when_all_is_there_and_the_game_waits_for_them() {
+        let long_ago = || Instant::now().checked_sub(Duration::from_secs_f32(STAYS + 1.0));
+        let mut window = Window::open(vec![item(State::Done, true)], Arc::new(|_, _| Ok(())), false, true).expect("a picture in memory");
+        window.press(Hit::About);
+        for _ in 0..2 {
+            window.draw(1.0);
+            assert!(window.page == Page::About && window.end.is_none());
+            window.done = long_ago();
+        }
+        // Back at the picture the whole time runs, and only then the game starts.
+        window.draw(1.0);
+        window.press(Hit::About);
+        window.draw(1.0);
+        assert!(window.page == Page::Art && window.end.is_none());
+        window.done = long_ago();
+        window.draw(1.0);
+        assert_eq!(window.end, Some(End::Done));
+    }
+
+    #[test]
     fn only_what_is_missing_and_picked_is_fetched_and_a_failure_does_not_stop_the_rest() {
         let s = shared(vec![item(State::Ready, true), item(State::Missing, true), item(State::Missing, false), item(State::ByHand, true), item(State::Missing, true)]);
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -628,7 +649,6 @@ mod tests {
         darner_core::i18n::initialize(None);
         let window = |state, game| Window::open(vec![item(state, true)], Arc::new(|_, _| Ok(())), false, game).unwrap();
         let mut w = window(State::Done, true);
-        w.page = Page::Nfo;
         w.draw(0.0);
         assert!(w.done.is_some() && w.end.is_none() && w.page == Page::Art);
         w.done = Some(Instant::now() - Duration::from_secs_f32(STAYS));
