@@ -873,6 +873,12 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   given back and one built anew nearly every frame, for as long as the player stood there. That took 1.5 ms of the card's time, and 50 MiB more memory
   than with room for both. Now it is 500 MiB, the engine's own number for the larger console. That is a limit, not memory: only what is dealt
   out has some. (On the way to the same room up to 327 MiB were asked for.)
+* **Fewer new structures of files in a frame.** The engine lets 256 be new in a frame, and 512 while a place loads. Ours are built at their full size
+  and made smaller some frames later, so with a place's 2,000 within a few frames nearly all of them were there at full size together. Now it is 32
+  with the smaller console's settings and 64 with the larger one's, and twice as many while a place loads. With 32 structures took 590 MiB at the most
+  on the way into an apartment instead of 990 to 1,050, and the last of them was there about 1.3 s later. What finds no turn is asked for again in the
+  next frame, in the order the engine comes to things, not the nearest first; until then rays do not hit it, and nothing coarser stands in for it. The
+  log's line on structures tells how many were new in a frame and in how many frames there were as many as may be. Where a mod changed the number, it stays.
 * **Lists of instances are cleaned** all the same, as a guard: a card's builder may never come back from an instance whose address is no structure.
   The build takes a copy of the list, in which `instances` of `rays.hlsl` has struck out (address 0) every instance whose structure is not a
   built one of ours or that lies nowhere. The list of places tells: `all ones` is "no structure here", one less is "a structure without

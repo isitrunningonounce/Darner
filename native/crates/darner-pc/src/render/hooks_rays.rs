@@ -1,6 +1,7 @@
 //! The engine's functions around structures for rays ([`super::super::rays`]): their memory, their sizes, those of the game's files, and what
 //! builds, copies and unpacks them.
 use super::super::rays::Inputs;
+use crate::panels::console::{self, Console};
 use super::*;
 
 /// What is known of the engine here.
@@ -33,6 +34,13 @@ pub(super) mod place {
     pub(crate) const ROOM: usize = 0x325_E7E1;
     pub(crate) const ROOM_SMALL: [u8; 5] = [0xB8, 0x00, 0x00, 0xA0, 0x0F];
     pub(crate) const ROOM_LARGE: [u8; 5] = [0xB8, 0x00, 0x00, 0x40, 0x1F];
+    /// How many structures of files may be new in a frame: 256, and twice as many while a place loads (`shl eax, 8`, `add eax, 256`, with `eax` 0 or 1).
+    /// Each is built at its full size and made smaller some frames later, so what is new at once decides how much memory they take at the most.
+    pub(crate) const FILES_NEW_FIT: usize = 0x16E_F80F;
+    pub(crate) const FILES_NEW_FIT_MANY: [u8; 8] = [0xC1, 0xE0, 0x08, 0x05, 0x00, 0x01, 0x00, 0x00];
+    /// 32 with the smaller console's settings, 64 with the larger one's, and twice as many while a place loads.
+    pub(crate) const FILES_NEW_FIT_SMALL: [u8; 8] = [0xC1, 0xE0, 0x05, 0x05, 0x20, 0x00, 0x00, 0x00];
+    pub(crate) const FILES_NEW_FIT_LARGE: [u8; 8] = [0xC1, 0xE0, 0x06, 0x05, 0x40, 0x00, 0x00, 0x00];
     /// Of this frame: how many there are (16 bits), how many structures of files are new and how many may be, and the bytes of the engine's own.
     pub(crate) const MATERIALS_USED: usize = 0x840_D918;
     pub(crate) const FILES_NEW: usize = 0x840_D8E8;
@@ -285,6 +293,26 @@ pub(super) fn hooks() -> Vec<Hook> {
     }
 }
 
+/// Fewer structures of files may be new in a frame ([`place::FILES_NEW_FIT`]). Where a mod changed that already, its number stays.
+///
+/// # Safety
+/// `at`: eight bytes of code nobody runs meanwhile.
+unsafe fn fewer_new_files(at: usize, console: Console) -> bool {
+    let (code, most) = match console {
+        Console::SeriesS => (&place::FILES_NEW_FIT_SMALL, 32),
+        Console::SeriesX => (&place::FILES_NEW_FIT_LARGE, 64),
+    };
+    // SAFETY: the caller's.
+    match unsafe { darner_loader::patch(at, &place::FILES_NEW_FIT_MANY, code) } {
+        Ok(()) => tracing::info!("PC renderer: at most {most} structures of files are new in a frame, {} while a place loads", 2 * most),
+        Err(e) => {
+            tracing::warn!("how many structures of files may be new in a frame: {e}: a mod changed it, and its number stays");
+            return false;
+        }
+    }
+    true
+}
+
 /// What is changed besides whole functions: the import, the one copy, and the one request for memory.
 ///
 /// # Safety
@@ -301,6 +329,7 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
         darner_loader::patch(base + place::ROOM_LEAST, &place::ROOM_LEAST_SMALL, &place::ROOM_LEAST_LARGE)
             .and_then(|()| darner_loader::patch(base + place::ROOM, &place::ROOM_SMALL, &place::ROOM_LARGE))
             .map_err(|e| format!("how much memory structures may take: {e}"))?;
+        fewer_new_files(base + place::FILES_NEW_FIT, console::current());
         darner_loader::call_site(base + place::BYTES_COPIED, &place::BYTES_COPIED_CALL, bytes_copied as *const () as usize)
             .map_err(|e| format!("the copy of a file's structure: {e}"))
     }
@@ -311,6 +340,31 @@ const _: () = assert!(size_of::<Inputs>() == 24);
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// The code as it is behind the change, and what it answers while the player plays and while a place loads.
+    fn new_files(mut code: [u8; 8], console: Console) -> (bool, [u8; 8]) {
+        // SAFETY: bytes of the test's own, which are no code to anybody.
+        let changed = unsafe { fewer_new_files(code.as_mut_ptr() as usize, console) };
+        (changed, code)
+    }
+
+    #[test]
+    fn each_console_has_its_number_of_new_structures_of_files() {
+        let fit = |console| {
+            let (changed, code) = new_files(place::FILES_NEW_FIT_MANY, console);
+            assert!(changed && code[..2] == [0xC1, 0xE0] && code[3] == 0x05);
+            [0u32, 1].map(|loads| (loads << code[2]) + u32::from_le_bytes(code[4..].try_into().unwrap()))
+        };
+        assert_eq!([Console::SeriesS, Console::SeriesX].map(fit), [[32, 64], [64, 128]]);
+    }
+
+    #[test]
+    fn a_number_of_new_structures_somebody_else_changed_stays() {
+        let theirs = [0xC1, 0xE0, 0x07, 0x05, 0x80, 0x00, 0x00, 0x00];
+        assert_eq!(new_files(theirs, Console::SeriesS), (false, theirs));
+    }
+
     #[test]
     fn memory_the_engine_insists_on_is_never_nothing_with_ray_tracing_off() {
         assert_eq!(super::at_least(0, false, 512), 512);
