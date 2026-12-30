@@ -388,6 +388,39 @@ impl Copies {
     }
 }
 
+impl Copies {
+    /// Two more like these, at home.
+    pub(super) fn another(&self, device: &ID3D12Device) -> Result<Copies, String> {
+        // SAFETY: plain questions about live textures.
+        let descs = [&self.depth, &self.vectors].map(|t| unsafe { t.GetDesc() });
+        Ok(Copies { depth: texture(device, &like(&descs[0]))?, vectors: texture(device, &like(&descs[1]))?, of: self.of })
+    }
+
+    /// Records a copy of both into those of `into`.
+    ///
+    /// # Safety
+    /// An open list; all four are alike, at home, and live until it has run.
+    pub(super) unsafe fn copy_into(&self, list: &ID3D12GraphicsCommandList7, into: &Copies) {
+        let theirs = [&into.depth, &into.vectors];
+        // SAFETY: the caller's.
+        unsafe {
+            turn(list, &theirs, Lie::Home, Lie::CopiedInto);
+            list.CopyResource(&into.depth, &self.depth);
+            list.CopyResource(&into.vectors, &self.vectors);
+            turn(list, &theirs, Lie::CopiedInto, Lie::Home);
+        }
+    }
+}
+
+/// A texture of ours like the engine's.
+fn like(d: &D3D12_RESOURCE_DESC) -> D3D12_RESOURCE_DESC1 {
+    D3D12_RESOURCE_DESC1 {
+        DepthOrArraySize: d.DepthOrArraySize,
+        MipLevels: d.MipLevels,
+        ..plain([d.Width as u32, d.Height], d.Format, d.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+    }
+}
+
 pub(super) struct Inputs {
     pub(super) copies: Arc<Copies>,
     pub(super) said: Said,
@@ -479,11 +512,6 @@ fn copies(device: &ID3D12Device, depth: &ID3D12Resource, vectors: &ID3D12Resourc
     if let Some(copies) = now.as_ref().filter(|c| c.of == of) {
         return Ok(copies.clone());
     }
-    let like = |d: &D3D12_RESOURCE_DESC| D3D12_RESOURCE_DESC1 {
-        DepthOrArraySize: d.DepthOrArraySize,
-        MipLevels: d.MipLevels,
-        ..plain([d.Width as u32, d.Height], d.Format, d.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
-    };
     let made = Arc::new(Copies { depth: texture(device, &like(&descs[0]))?, vectors: texture(device, &like(&descs[1]))?, of });
     tracing::info!("copies of a frame's depth and movement (width, height, format): {of:?}");
     held(&LEFT).extend(now.replace(made.clone()).map(|old| (Instant::now(), old)));
@@ -638,6 +666,8 @@ struct Turn<T> {
 /// The frames whose pictures wait for their time. The steps begin when the card has made them, not when the engine shows the frame: with all it can do it is
 /// frames behind, and what was sent to it at even steps would come out all at once.
 pub(super) struct Pace<T> {
+    /// The pictures are made beside the next frame: they are there later, and at less even times. One frame more may wait, or the engine's own were left out.
+    pub(super) later: bool,
     turns: VecDeque<Turn<T>>,
     /// When the card was through with the last frame, and how long one takes it lately.
     last: Option<Instant>,
@@ -648,7 +678,7 @@ pub(super) struct Pace<T> {
 
 impl<T> Default for Pace<T> {
     fn default() -> Self {
-        Pace { turns: VecDeque::new(), last: None, every: Duration::ZERO, free: None }
+        Pace { later: false, turns: VecDeque::new(), last: None, every: Duration::ZERO, free: None }
     }
 }
 
@@ -659,7 +689,7 @@ impl<T: Clone> Pace<T> {
     /// A frame with `each` pictures and its own; the card has made them at signal `made`. Where too many wait, the oldest is left out.
     pub(super) fn plan(&mut self, of: T, each: u32, made: u64) {
         self.turns.push_back(Turn { of, each, made, ready: None, from: None, next: 0 });
-        while self.turns.len() > Self::MOST {
+        while self.turns.len() > Self::MOST + usize::from(self.later) {
             self.turns.pop_front();
         }
     }
@@ -688,8 +718,10 @@ impl<T: Clone> Pace<T> {
         let Some(ready) = turn.ready else { return Next::Card };
         let (from, step) = *turn.from.get_or_insert_with(|| {
             let step = self.every / (turn.each + 1);
-            // (Where the last frame's steps end, if that is no more than half a step from now: frames do not come as evenly as they are shown.)
-            let from = self.free.map_or(ready, |free| free.clamp(ready, ready + step / 2));
+            // (Where the last frame's steps end, if that is no more than half a step from now: frames do not come as evenly as they are shown. Those made beside
+            // the next frame come less evenly still, and may wait for a whole one.)
+            let room = if self.later { step } else { step / 2 };
+            let from = self.free.map_or(ready, |free| free.clamp(ready, ready + room));
             (from.max(now), step)
         });
         let at = from + step * turn.next;

@@ -87,6 +87,48 @@ fn too_many_frames_that_wait_leave_the_oldest_out_and_the_last_is_shown_when_it_
 }
 
 #[test]
+fn a_frame_more_may_wait_while_pictures_are_made_beside_the_next_frame() {
+    let waiting = |pace: &Pace<u64>| pace.waiting().copied().collect::<Vec<_>>();
+    let mut pace = Pace { later: true, ..Pace::default() };
+    (1..=4).for_each(|n| pace.plan(n, 1, n));
+    assert_eq!(waiting(&pace), [1, 2, 3, 4], "none of the engine's own is left out");
+    // The oldest is still the first that is shown, and one more leaves it out.
+    let now = Instant::now();
+    assert!(matches!(pace.next(0, now), Next::Card));
+    pace.plan(5, 1, 5);
+    assert_eq!(waiting(&pace), [2, 3, 4, 5]);
+    // On the engine's queue again, as after a failure: as few as before, from the next frame on.
+    pace.later = false;
+    pace.plan(6, 1, 6);
+    assert_eq!(waiting(&pace), [4, 5, 6]);
+}
+
+#[test]
+fn pictures_made_beside_the_next_frame_wait_for_the_last_ones_to_have_their_time() {
+    let start = Instant::now();
+    let begins = |later: bool| {
+        let mut pace = Pace { later, ..Pace::default() };
+        // The card takes 24 ms a frame, so pictures come every 12 ms: the last at 252 ms, and the next is due at 264.
+        // (Before the second nobody knows how long one takes.)
+        pace.plan(1, 0, 1);
+        assert_eq!(pace.next(1, start + ms(24)), Next::Show(1, One::Real));
+        for n in 2..=10 {
+            pace.plan(n, 1, n);
+            assert_eq!(pace.next(n, start + ms(24 * n)), Next::Show(n, One::Generated(0)));
+            assert_eq!(pace.next(n, start + ms(24 * n + 12)), Next::Show(n, One::Real));
+        }
+        // This frame's are there 10 ms early.
+        pace.plan(11, 1, 11);
+        match pace.next(11, start + ms(254)) {
+            Next::At(at) => at.duration_since(start),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(begins(true), ms(264));
+    assert!(begins(false) < ms(260), "half a step at the most on the engine's queue: {:?}", begins(false));
+}
+
+#[test]
 fn what_is_asked_for_is_what_the_card_offers_at_the_most() {
     let none = |why: &str| Err::<u32, _>(why.to_owned());
     assert_eq!(allowed(3, Generator::Dlss, 1, &[Ok(1), Ok(1), Ok(1)]), Ok(1));

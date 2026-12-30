@@ -839,6 +839,13 @@ fn a_library_makes_pictures_between_those_of_a_window() {
 #[ignore = "keeps the card busy for some seconds, on one with DLSS frame generation: by name, alone"]
 fn generated_pictures_come_evenly_on_a_busy_card() {
     use super::super::{dlss, nvidia_files};
+    // (As the program does: else Windows wakes the thread that shows them every 15.6 ms, and they are left out.)
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn timeBeginPeriod(period: u32) -> u32;
+    }
+    // SAFETY: a plain call.
+    assert_eq!(unsafe { timeBeginPeriod(1) }, 0);
     let number = |name: &str, or: u32| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
     let (each, load) = (number("HUSTLER_DLSSG_EACH", 2), f64::from(number("HUSTLER_DLSSG_LOAD", 26)));
     const AHEAD: usize = 2;
