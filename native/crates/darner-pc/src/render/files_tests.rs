@@ -152,9 +152,10 @@ fn a_texture_is_shown_when_its_last_byte_is_there() {
     // Its view is written before anything is there.
     assert!(matches!(f.view(handle, 40, 3, Some(&view_from(2))), Seen::Nothing));
     let bytes = &file.tiled[..file.layout.bytes_from(2) as usize];
+    assert!(f.line().contains("[left open: levels 2..") && f.line().contains("the engine never said"), "{}", f.line());
     let at = p.read_into(handle, 0, bytes.len() as u64) as usize;
     p.issued(handle);
-    assert!(p.reads_pending(handle));
+    assert!(p.reads_pending(handle) && f.line().contains("to be read: 1 reads not laid out]"), "{}", f.line());
     // Requests elsewhere are none of ours, and one past the end goes nowhere.
     assert!(matches!(p.landing(at - 4096, 16), Landing::There) && matches!(p.landing(at + bytes.len() - 8, 16), Landing::Across));
     b.land(at, bytes, true);
@@ -166,6 +167,7 @@ fn a_texture_is_shown_when_its_last_byte_is_there() {
     b.holds(handle, &file, 2);
     let Seen::Here { what: Some(now), coming: false } = f.view(handle, 42, 1, Some(&[0, 4, 0x1688, 0, 3, 2, 0, 0, 0, 0])) else { panic!("it is there") };
     assert_eq!([0, 4, 5].map(|n| now.words[n]), [98, 1, 2]);
+    assert!(!f.line().contains("left open"), "{}", f.line());
     println!("{}", f.line());
     b.quiet();
 }

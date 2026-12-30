@@ -794,6 +794,18 @@ fn under_pressure(room: u64, used: u64) -> bool {
     room.saturating_sub(used) < reserve(room) * 3 / 4
 }
 
+/// A change nothing is on its way for, for the log: what is asked of it and what it waits for.
+fn left_open(r: &Record, c: &Change) -> String {
+    let lacks = match (c.issued, c.open) {
+        (true, 0) => "the change before it".to_owned(),
+        (false, 0) => "the engine never said its reads are asked for".to_owned(),
+        (false, n) => format!("{n} reads not laid out, nor all asked for"),
+        (true, n) => format!("{n} reads not laid out"),
+    };
+    let from = if c.found { "on the card already" } else if c.host.is_some() { "kept beside the card" } else { "to be read" };
+    format!("levels {}.. of {:?} (had {}.., change {} of {}), {from}: {lacks}", c.first, r.layout.as_ref().map(|l| l.desc), r.latest.as_ref().map_or(0, |t| t.held), c.id, r.changed)
+}
+
 /// The levels a handle is to have next: from `first` on, of which `new` (from, up to) come with reads of their own.
 struct Change {
     id: u64,
@@ -2265,18 +2277,20 @@ impl Files {
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
         let n = |v: &AtomicU64| v.load(Relaxed);
-        let (there, slots, flying, open, kept, kept_bytes, plain, host) = {
+        let (there, slots, flying, open, kept, kept_bytes, plain, host, waiting) = {
             let b = self.books();
             let all = b.all.iter().filter_map(|(_, r)| r.as_ref());
             let (there, slots, flying, open) = all.fold((0, 0, 0, 0), |(t, s, f, o), r| (t + 1, s + r.slots.len(), f + r.flying, o + r.changes.len()));
-            (there, slots, flying, open, b.store.kept.len(), b.store.kept_bytes, b.plain.len(), b.store.host.line())
+            // (A world that stops loading leaves changes behind that nothing is on its way for: what they lack is said.)
+            let waiting: Vec<String> = b.all.iter().filter_map(|(_, r)| r.as_ref()).filter(|r| r.flying == 0).flat_map(|r| r.changes.iter().map(move |c| left_open(r, c))).take(4).collect();
+            (there, slots, flying, open, b.store.kept.len(), b.store.kept_bytes, b.plain.len(), b.store.host.line(), if waiting.is_empty() { String::new() } else { format!(" [left open: {}]", waiting.join("; ")) })
         };
         let host_restores = n(&c.host_restores);
         let host_errors = n(&c.host_errors);
         let odd: Vec<String> = lock(&self.odd).iter().map(|(k, n)| format!("{k} ({n})")).collect();
         let shown = n(&c.shown).max(1);
         format!(
-            "files: {there} handles in {slots} slots ({} whole, {} that grow, {} loaded so far; {} given up), {} times finer, {} coarser, {open} changes open, {flying} on their way; \
+            "files: {there} handles in {slots} slots ({} whole, {} that grow, {} loaded so far; {} given up), {} times finer, {} coarser, {open} changes open, {flying} on their way{waiting}; \
              {} reads with {} MiB ({} failed), {} answered from the card ({} MiB not read); {} MiB laid out in {:.0} ms; {} shown, {:.2} ms after their first bytes, {:.0} at the most; \
              {} came to nothing, {} patched; {kept} kept with {} MiB, {} let go; the processor looked into {}, took {} beginnings; {} objects; {} stale; in the title's own memory {plain}: written {} times, and {} without a word; {} read, {} the same as before, {} \
              forgotten; {}{}; host {host}, restores {host_restores}, errors {host_errors}",
