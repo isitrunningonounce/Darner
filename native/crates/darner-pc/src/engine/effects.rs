@@ -195,12 +195,14 @@ unsafe fn focus(kept: usize) {
             return;
         }
         let way = (object + focus::WAY) as *mut u32;
-        let wanted = match left_out(FOCUS) {
+        // (Read once: the player may switch it in between, and what was taken away would never come back.)
+        let without = left_out(FOCUS);
+        let wanted = match without {
             true => 0,
             false if TAKEN.load(Relaxed) => ((object + focus::MADE_FOR) as *const u32).read(),
             false => return,
         };
-        TAKEN.store(left_out(FOCUS), Relaxed);
+        TAKEN.store(without, Relaxed);
         if way.read() != wanted {
             way.write(wanted);
         }
@@ -356,5 +358,36 @@ mod tests {
         // There is none yet.
         // SAFETY: as above.
         unsafe { focus(&raw const *Box::new(0usize) as usize) };
+    }
+
+    /// Switched while the engine is at it, what was taken away still comes back.
+    #[test]
+    fn what_is_out_of_focus_comes_back_however_it_is_switched() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut object = vec![0u32; 0x2A0 / 4];
+        (object[focus::WAY / 4], object[focus::MADE_FOR / 4]) = (4, 4);
+        let kept = object.as_mut_ptr() as usize;
+        TAKEN.store(false, Relaxed);
+        let lost = std::thread::scope(|s| {
+            let switching = s.spawn(|| (0..2_000_000).for_each(|n| keep(ScreenEffect::DepthOfField, n % 2 == 1)));
+            let mut lost = 0;
+            while !switching.is_finished() {
+                // SAFETY: this test's own.
+                unsafe { focus(&raw const kept as usize) };
+                // SAFETY: as above.
+                let way = unsafe { ((kept + focus::WAY) as *const u32).read() };
+                if way == 0 && !TAKEN.load(Relaxed) {
+                    lost += 1;
+                    // SAFETY: as above.
+                    unsafe { ((kept + focus::WAY) as *mut u32).write(4) };
+                }
+            }
+            lost
+        });
+        // SAFETY: as above.
+        unsafe { focus(&raw const kept as usize) };
+        assert_eq!(lost, 0, "taken away, and nobody knows it was");
+        // SAFETY: as above.
+        assert_eq!(unsafe { ((kept + focus::WAY) as *const u32).read() }, 4);
     }
 }
