@@ -265,6 +265,11 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         }
         if let Some(why) = job.no_room() {
             println!("native         pipelines are not made before play: {why}");
+            // (Unsaid, it is a game that stands still for many seconds at a time. Where no box can be shown the game goes on as before.)
+            if crate::sdk_offer::answer_in_box(&job.no_room_text()) == Some(false) {
+                println!("native         the player makes room first");
+                return Ok(());
+            }
             skipped = why;
         } else {
             let mut other = job.command("native-prepare")?;

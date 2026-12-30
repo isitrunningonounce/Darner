@@ -1320,6 +1320,7 @@
         "preload.play_now": "Jetzt spielen",
         "preload.play_now_description": "Jetzt spielen behält, was erstellt ist; der Rest wird erstellt, wenn das Spiel ihn braucht.",
         "preload.quit": "Beenden",
+        "preload.no_room": "Laufwerk {0} ist zu voll, um die Shader vorzubereiten: Dafür werden {1} gebraucht, frei sind {2}.\n\nOhne die Vorbereitung erstellt das Spiel sie während du spielst und kann immer wieder viele Sekunden lang stehen bleiben. Besser ist es, erst Platz zu schaffen und dann neu zu starten.\n\nDas Spiel trotzdem starten?",
         "preload.start_when_done": "Spiel starten, wenn das Vorbereiten fertig ist",
         "preload.done": "Fertig",
         "preload.log": "Log: {0}",

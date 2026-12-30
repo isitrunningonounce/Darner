@@ -1317,6 +1317,7 @@
         "preload.play_now": "Şimdi oyna",
         "preload.play_now_description": "Şimdi oyna oluşturulanları korur; gerisi oyun ihtiyaç duydukça oluşturulur.",
         "preload.quit": "Çık",
+        "preload.no_room": "{0} sürücüsü gölgelendiricileri hazırlamak için çok dolu: {1} gerekiyor, {2} boş.\n\nHazırlık olmadan oyun bunları siz oynarken oluşturur ve her seferinde saniyelerce donabilir. Önce yer açıp sonra yeniden başlatmak daha iyidir.\n\nOyun yine de başlatılsın mı?",
         "preload.start_when_done": "Ön yükleme bitince oyunu başlat",
         "preload.done": "Bitti",
         "preload.log": "Günlük: {0}",

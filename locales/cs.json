@@ -1316,6 +1316,7 @@
         "preload.play_now": "Hrát hned",
         "preload.play_now_description": "Hotové výsledky zůstanou uložené. Zbytek vznikne podle potřeby během hraní.",
         "preload.quit": "Ukončit",
+        "preload.no_room": "Disk {0} je příliš plný na přípravu shaderů: je potřeba {1} a volných je {2}.\n\nBez přípravy je hra vytváří během hraní a může se opakovaně zaseknout na mnoho sekund. Lepší je nejdřív uvolnit místo a pak hru spustit znovu.\n\nPřesto hru spustit?",
         "preload.log": "Protokol: {0}",
         "preload.progress.count": "{2}: {0} z {1}  ({3} %)",
         "preload.progress.counting": "Počítám",

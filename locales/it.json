@@ -1317,6 +1317,7 @@
         "preload.play_now": "Gioca ora",
         "preload.play_now_description": "Gioca ora tiene ciò che è stato creato; il resto viene creato quando il gioco ne ha bisogno.",
         "preload.quit": "Esci",
+        "preload.no_room": "L'unità {0} è troppo piena per preparare gli shader: servono {1} e ne sono liberi {2}.\n\nSenza la preparazione il gioco li crea mentre giochi e può bloccarsi per molti secondi alla volta. È meglio liberare prima spazio e poi riavviare.\n\nAvviare comunque il gioco?",
         "preload.start_when_done": "Avvia il gioco al termine del precaricamento",
         "preload.done": "Fatto",
         "preload.log": "Log: {0}",

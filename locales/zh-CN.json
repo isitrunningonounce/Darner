@@ -1320,6 +1320,7 @@
         "preload.play_now": "立即游玩",
         "preload.play_now_description": "立即游玩会保留已经编译的内容，其余部分按需生成。",
         "preload.quit": "退出",
+        "preload.no_room": "驱动器 {0} 空间不足，无法预先准备着色器：需要 {1}，可用 {2}。\n\n如果不准备，游戏会在游玩时编译着色器，可能每次卡住很多秒。建议先释放空间，然后重新启动。\n\n仍要启动游戏吗？",
         "preload.start_when_done": "预编译完成后启动游戏",
         "preload.done": "完成",
         "preload.log": "日志：{0}",

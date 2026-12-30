@@ -47,6 +47,14 @@ const PATIENCE: Duration = Duration::from_secs(12);
 const SILENT: Duration = Duration::from_secs(120);
 const LOOK: Duration = Duration::from_millis(200);
 
+/// What the player knows the disk of `folder` by: its letter, else the folder.
+fn drive(folder: &Path) -> String {
+    match folder.components().next() {
+        Some(std::path::Component::Prefix(letter)) => letter.as_os_str().to_string_lossy().trim_start_matches(r"\\?\").to_owned(),
+        _ => folder.display().to_string(),
+    }
+}
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const IDLE_PRIORITY_CLASS: u32 = 0x40;
 
@@ -122,6 +130,12 @@ impl Job {
         std::fs::create_dir_all(&self.cache).ok()?;
         let free = super::free(&self.cache).filter(|free| *free < ROOM)?;
         Some(format!("that takes {} on the disk of {}, and {} are free", super::gigabytes(ROOM), self.cache.display(), super::gigabytes(free)))
+    }
+
+    /// The same for the player, with the question whether the game is to start all the same.
+    pub(super) fn no_room_text(&self) -> String {
+        let free = super::free(&self.cache).unwrap_or_default();
+        darner_core::i18n::format("preload.no_room", &[&drive(&self.cache), &super::gigabytes(ROOM), &super::gigabytes(free)])
     }
 
     /// `darner native-prepare`. Without a list of pipelines it has done its work when what needs none is made (`native/`'s `prepare.rs`); that is not
