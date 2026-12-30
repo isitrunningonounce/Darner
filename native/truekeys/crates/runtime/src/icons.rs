@@ -283,6 +283,15 @@ pub fn key_for_action(cfg: &Config, state: &str, action: &str) -> Option<u16> {
             }
         }
     }
+    // The key that grabs lets go again when it is pressed anew (MELEE_GRAPPLE_RELEASE): what hits or chokes is shown on the other one ([melee]'s left click).
+    if action.starts_with("MELEE_GRAPPLE_ATTACK") {
+        let frees = cfg.keybind.iter().find(|(n, _)| n == "MELEE_GRAPPLE_RELEASE").map(|&(_, k)| k);
+        let mut keys = deciding(cfg, &cfg.with_layer(cfg.chain(state, false), "melee"));
+        keys.retain(|&(code, ..)| Some(code) != frees);
+        if let Some(k) = hit(&keys, &|w| matches!(w, What::Key(k) if *k == native)) {
+            return Some(k);
+        }
+    }
     if !spare(native) {
         return Some(native);
     }
@@ -565,7 +574,9 @@ mod tests {
         assert_eq!(k("foot", "LB"), key_code("Tab"));
         assert_eq!(k("foot", "RB"), key_code("Q"));
         let a = |state: &str, action: &str| key_for_action(&c, state, action);
-        assert_eq!((a("foot", "MELEE_GRAPPLE_ATTACK"), a("foot", "PARACHUTE_SMOKE")), (key_code("R"), key_code("Space")));
+        // (R lets go of who is held.)
+        assert_eq!((a("foot", "MELEE_GRAPPLE_ATTACK"), a("foot", "PARACHUTE_SMOKE")), (key_code("Mouse1"), key_code("Space")));
+        assert_eq!(a("foot", "MELEE_GRAPPLE"), key_code("R"));
         assert_eq!(a("foot", "GAME_MENU_CANCEL"), key_code("LCtrl"));
         // Every accept prompt reads Space, in menus and in in-world screens (ATM, shops, pickers).
         for state in ["foot", "car", "menu"] {
