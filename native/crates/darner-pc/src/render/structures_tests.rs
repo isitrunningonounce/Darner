@@ -380,26 +380,145 @@ fn files_end_up_small() {
     s.d.quiet();
 }
 
+/// A structure of a file: 64 triangles behind each other from `z` on, built by a list that ran.
+fn file_of_many(s: &mut Scene, z: f32) -> u64 {
+    let plain = HIGH + 0x1000;
+    let many: Vec<u32> = (0..64).flat_map(|i| corners(0.0, z + i as f32)).flatten().map(f32::to_bits).collect();
+    s.d.write(plain, &many);
+    let own = s.geometry([0, 6], [0, 192], 0, 0, plain, 12);
+    let (record, unused) = s.record(4, &[own], 0);
+    s.d.r.rays.given_back(unused, "");
+    // SAFETY: a record of the test's.
+    let at = unsafe { s.d.r.rays.take_of_file(record + 0x28) }.expect("memory for a structure");
+    // SAFETY: as above.
+    unsafe { s.d.rec.unpack(&[at], &[record]) };
+    // (It reads the corners when its list runs.)
+    s.d.rec.end();
+    at
+}
+
+/// A structure of instances of two files, which have moved since, and what rays hit in it.
+fn top_from_before(s: &mut Scene) -> (Vec<u64>, u64, [Hit; 2]) {
+    let mut all = vec![file_of_many(s, 5.0), file_of_many(s, 5.0)];
+    let before = s.d.r.rays.lies(all[0]).unwrap();
+    let top = s.top(&[(0.0, 1, all[0]), (2.0, 2, all[1])]);
+    let want = [hit(10000, 5.0, 64, 0.0), hit(20000, 5.0, 64, 0.0)];
+    for n in 0..40 {
+        assert_eq!(s.hits()[..2], want, "frame {n}");
+        all.push(file_of_many(s, 30.0));
+        s.d.r.frame();
+    }
+    assert_ne!(s.d.r.rays.lies(all[0]).unwrap(), before, "it moved long ago");
+    (all, top, want)
+}
+
+/// The engine leaves off building one, but its programs go on reading it for a thousand frames: a game in play did so.
+#[test]
+fn a_structure_of_instances_that_is_read_keeps_the_places_it_names() {
+    let Some(mut s) = Scene::new() else { return };
+    let quiet = s.d.r.rays.used();
+    let (mut all, top, want) = top_from_before(&mut s);
+    for n in 0..1000 {
+        if n % 10 == 0 {
+            assert_eq!(s.hits()[..2], want, "frame {n}");
+        }
+        if n % 100 == 0 {
+            all.push(file_of_many(&mut s, 30.0));
+        }
+        s.d.r.frame();
+    }
+    s.d.quiet();
+    assert!(s.d.r.whys.lock().unwrap().is_empty());
+    s.d.rec.segment();
+    all.into_iter().chain([top]).for_each(|at| assert!(s.d.r.rays.given_back(at, "")));
+    (0..24).for_each(|_| s.d.r.frame());
+    assert_eq!(s.d.r.rays.used(), quiet);
+}
+
+/// One that is neither built nor read holds old places back for a while, as it may be read again, but not for good.
+#[test]
+fn a_forgotten_structure_of_instances_costs_no_memory_for_good() {
+    let Some(mut s) = Scene::new() else { return };
+    let (_, _, want) = top_from_before(&mut s);
+    let (held, waited) = (s.d.r.rays.used().0, s.d.r.rays.old_most().0);
+    assert!(waited > 0);
+    (0..500).for_each(|_| s.d.r.frame());
+    assert_eq!(s.hits()[..2], want, "read again");
+    (0..700).for_each(|_| s.d.r.frame());
+    s.d.quiet();
+    assert!(s.d.r.rays.used().0 + waited <= held, "{} and {waited} of {held}", s.d.r.rays.used().0);
+}
+
+/// Old places wait for one that is read, but not for any number of bytes.
+#[test]
+fn old_places_do_not_wait_when_they_are_too_many() {
+    let Some(mut s) = Scene::new() else { return };
+    s.d.r.rays.old_at_most(1);
+    let all = [file_of_many(&mut s, 5.0), file_of_many(&mut s, 5.0)];
+    s.top(&[(0.0, 1, all[0]), (2.0, 2, all[1])]);
+    for _ in 0..40 {
+        s.hits();
+        // (What moves goes along with what is built.)
+        file_of_many(&mut s, 30.0);
+        s.d.r.frame();
+    }
+    assert_eq!(s.hits()[..2], [MISS; 2]);
+    let whys = std::mem::take(&mut *s.d.r.whys.lock().unwrap());
+    assert_eq!(whys.into_keys().collect::<Vec<_>>(), ["a structure of instances from long ago"]);
+    assert!(s.d.r.rays.old_most().1 > 0, "nobody says that they did not wait");
+    s.d.quiet();
+}
+
+/// A town goes by while the engine's programs read one it no longer builds: a session in play had it empty 20,245 times, as all that had moved since
+/// waited for it, and that was too much.
+#[test]
+fn a_structure_of_instances_that_is_read_for_long_is_built_again_by_us() {
+    let Some(mut s) = Scene::new() else { return };
+    let quiet = s.d.r.rays.used();
+    let (mut all, top, want) = top_from_before(&mut s);
+    // (What moves in some 250 frames, and a quarter of what moves in all.)
+    s.d.r.rays.old_at_most(512 << 10);
+    for n in 0..1000 {
+        if n % 4 == 0 {
+            all.push(file_of_many(&mut s, 30.0));
+        }
+        assert_eq!(s.hits()[..2], want, "frame {n}");
+        s.d.r.frame();
+    }
+    s.d.quiet();
+    assert!(s.d.r.whys.lock().unwrap().is_empty());
+    assert_eq!(s.d.r.rays.old_most().1, 0, "bytes that did not wait");
+    // The engine has it built again, at any moment of ours: its own is shown at once.
+    for n in 0..90 {
+        all.push(file_of_many(&mut s, 30.0));
+        if n >= 60 && n % 3 == 0 {
+            let x = [0.0, 2.0][n % 2];
+            let (record, unused) = s.record_of(Inputs::new(TOP, 8, 1, INSTANCES), 0);
+            s.d.r.rays.given_back(unused, "");
+            s.top_at(record, top, &[(x, 7, all[0])]);
+        }
+        if n >= 60 {
+            let hits = s.hits();
+            assert_eq!(hits[..2], [[hit(70000, 5.0, 64, 0.0), MISS], [MISS, hit(70000, 5.0, 64, 0.0)]][(n - n % 3) % 2], "frame {n}");
+        } else {
+            assert_eq!(s.hits()[..2], want, "frame {n}");
+        }
+        s.d.r.frame();
+    }
+    // It goes while ours may be on its way, and nothing of it stays behind.
+    s.d.rec.segment();
+    all.into_iter().chain([top]).for_each(|at| assert!(s.d.r.rays.given_back(at, "")));
+    (0..24).for_each(|_| s.d.r.frame());
+    assert_eq!(s.d.r.rays.used(), quiet);
+    s.d.quiet();
+}
+
 /// While a world loads the engine shows a structure of instances for hundreds of frames without having it built again. What it names stays where it was
 /// then, or nothing of it is shown.
 #[test]
 fn a_structure_of_instances_finds_files_where_they_were_when_it_was_built() {
     let Some(mut s) = Scene::new() else { return };
-    let plain = HIGH + 0x1000;
-    let file = |s: &mut Scene, z: f32| {
-        let many: Vec<u32> = (0..64).flat_map(|i| corners(0.0, z + i as f32)).flatten().map(f32::to_bits).collect();
-        s.d.write(plain, &many);
-        let own = s.geometry([0, 6], [0, 192], 0, 0, plain, 12);
-        let (record, unused) = s.record(4, &[own], 0);
-        s.d.r.rays.given_back(unused, "");
-        // SAFETY: a record of the test's.
-        let at = unsafe { s.d.r.rays.take_of_file(record + 0x28) }.expect("memory for a structure");
-        // SAFETY: as above.
-        unsafe { s.d.rec.unpack(&[at], &[record]) };
-        // (It reads the corners when its list runs.)
-        s.d.rec.end();
-        at
-    };
+    let file = file_of_many;
     let quiet = s.d.r.rays.used();
     let all = [file(&mut s, 5.0), file(&mut s, 5.0)];
     let before = s.d.r.rays.lies(all[0]).unwrap();

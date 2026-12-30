@@ -798,9 +798,12 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   address the engine gets for one is a name: 512 bytes at the beginning of the buffer, with no memory. The structure is built at its full size at the
   front of the buffer; six frames later its smaller size is known, it is copied to the other end, where those that stay lie together, and six frames after
   that the list of places says so (the entry behind the name's own). The build of a structure of instances, which goes through that list anyway, puts
-  the place in for the name. One of instances that was built before still names the old place, and while a world loads the engine shows the same one
-  for hundreds of frames: an old place is kept until every one of instances was built again, for 600 frames at the most, and what is older than that shows
-  nothing. Structures that are brought up to date stay as they are.
+  the place in for the name. One of instances that was built before still names the old place, and the engine goes on reading some that it
+  no longer builds: for hundreds of frames while a world loads, and for the rays of shadows in play. So an old place is kept until each of instances that is
+  in use was built again; one that was neither built nor read for 600 frames does not count. One of at most 64
+  instances that is read, but was not built for 60 frames, is built again by us once something has moved, out of its descriptions, which are kept: into memory of
+  its own, and programs get it when the card is through with it. Else a town that goes by would wait for it. If more than 256 MiB wait, the oldest go anyway, and what is older than
+  that shows nothing until it is built again. The log says how many MiB waited at most, and how many did not. Structures that are brought up to date stay as they are.
   A size, a copy and a new structure of instances count only once their list was handed over (`handed.rs`): of a list that never runs nothing is there,
   so it is asked for or copied again. Frames count only when the card is through with the lists from before (`ends.rs`). Where there is no memory for the
   copy the structure stays as it is, rays hit it there, and it is tried again 60 frames later. `DARNER_PC_RENDER_SMALL_FILES=0` leaves all of them as big as they are built.

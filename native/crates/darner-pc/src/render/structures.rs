@@ -56,6 +56,8 @@ struct Build {
     at: u64,
     of: Inputs,
     again: bool,
+    /// The engine does not know of it ([`Recorder::again`]).
+    ours: bool,
     /// Instances, where they are on the card.
     instances: u64,
     geometries: Vec<D3D12_RAYTRACING_GEOMETRY_DESC>,
@@ -149,19 +151,22 @@ impl Recorder {
         }
     }
 
-    /// The structure an entry of a table names. One that was never built is one with nothing in it.
+    /// The structure an entry of a table names, and the one a program gets for it: the same, or one we built since. One that was never built is one with
+    /// nothing in it.
     ///
     /// # Safety
     /// As [`Recorder::begin`].
-    pub(super) unsafe fn structure_of(&mut self, n: usize, i: usize, entry: u32) -> u64 {
+    pub(super) unsafe fn structure_of(&mut self, n: usize, i: usize, entry: u32) -> [u64; 2] {
         let r = self.shared();
         // SAFETY: the caller's.
         match unsafe { self.structure_named(n, i, entry) } {
-            Some(at) if r.rays.is_too_old(at) => {
-                r.why("a structure of instances from long ago");
-                r.rays.nothing
-            }
-            Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some()) => at,
+            Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some()) => match r.rays.reads(at) {
+                Some(shown) => [at, shown],
+                None => {
+                    r.why("a structure of instances from long ago");
+                    [r.rays.nothing; 2]
+                }
+            },
             // (Nothing is shown there, or nobody built it. While a world loads the engine's programs name structures it has memory for and has never
             // had built: there is nothing in them.)
             other => {
@@ -174,7 +179,7 @@ impl Recorder {
                         r.why_of("a structure for rays where none has memory", || format!("{at:#x}"));
                     }
                 }
-                r.rays.nothing
+                [r.rays.nothing; 2]
             }
         }
     }
@@ -218,6 +223,7 @@ impl Recorder {
                     }
                 }
             }
+            self.again(&mut batch);
             self.finish(&mut batch);
             if listing::rays() {
                 for job in jobs.iter().filter(|j| j.of.kind == TOP) {
@@ -279,6 +285,39 @@ impl Recorder {
         rays::barrier(&list);
         self.tracker.memory();
         self.worked = true;
+    }
+
+    /// Structures of instances that programs read, but the engine no longer has built, are built again of what is kept of them: files have moved, and their
+    /// old places wait for these. Programs get the new one once the card is through with it.
+    ///
+    /// # Safety
+    /// As [`Recorder::begin`], behind it.
+    unsafe fn again(&mut self, batch: &mut Batch) {
+        let r = self.shared();
+        let all = &r.rays;
+        for stale in all.stale() {
+            let Some(of) = all.kept_of(stale) else { continue };
+            let [bytes, notes, _] = all.sizes(&of, &[]);
+            let descriptions = 64 * u64::from(of.count);
+            // SAFETY: the caller's. (Nothing else is built where this one goes.)
+            if unsafe { self.make_room(batch, notes + 512 + descriptions, 0) }.is_err() {
+                continue;
+            }
+            let Some((kept, to)) = all.again_at(stale, bytes, self.number) else { continue };
+            let instances = self.bench(descriptions);
+            batch.unpacking.push(self.descriptions(&kept.of, all.pool() + kept.place, NOWHERE, instances, true));
+            batch.builds.push(Build { to, at: to, of: kept.of, again: false, ours: true, instances, geometries: Vec::new(), notes: self.bench(notes), size: None });
+        }
+    }
+
+    /// Our program that copies descriptions of instances to `to`, without those of structures nobody built. `place`: where in the pool each one's triangles
+    /// are said to be. `there`: with where each structure lies, for a build, or else with its name.
+    fn descriptions(&self, of: &Inputs, from: u64, place: u32, to: u64, there: bool) -> Run {
+        let all = &self.shared().rays;
+        let (table, [low, high, entries, names]) = all.places();
+        let (from, at) = split(from);
+        let words = vec![of.count, at, place, low, high, entries, if there { names } else { 0 }];
+        Run { step: Step::Instances, words, from: [from, table], to: all.pool(), beside: to, groups: of.count.div_ceil(THREADS) }
     }
 
     /// The card's address of bytes of the engine's (0: they are nowhere).
@@ -355,11 +394,12 @@ impl Recorder {
         let needs = notes + 512 + descriptions + geometries.iter().map(|g| g.unpacked().iter().sum::<u64>()).sum::<u64>();
         // SAFETY: the caller's.
         unsafe { self.make_room(batch, needs, job.to) }?;
-        let mut build = Build { to: job.to, at: all.lies(job.to).map_or(job.to, |(at, _)| at), of: job.of, again, instances, geometries: Vec::with_capacity(geometries.len()), notes: 0, size: None };
+        let mut build = Build { to: job.to, at: all.lies(job.to).map_or(job.to, |(at, _)| at), of: job.of, again, ours: false, instances, geometries: Vec::with_capacity(geometries.len()), notes: 0, size: None };
         let triangles: u32 = geometries.iter().map(Geometry::triangles).sum();
         let kept = if top { 4 * u64::from(job.of.count) } else { 4 * (geometries.len() as u64 + 2) + 36 * u64::from(triangles) };
         let is = Built { flags: job.of.wanted(), sum, small: again && before.is_some_and(|b| b.small) };
-        let place = all.built(job.to, is, kept, top.then_some(self.number));
+        let descriptions_kept = all.keeps(&job.of);
+        let place = all.built(job.to, is, kept, top.then_some((self.number, descriptions_kept)));
 
         let mut first = 0;
         for (i, (g, &[mut numbers_at, mut corners_at])) in geometries.iter().zip(&places).enumerate() {
@@ -411,12 +451,11 @@ impl Recorder {
             first += g.triangles();
         }
         if top && job.of.count != 0 {
-            let (table, [low, high, entries, names]) = all.places();
-            let (from, at) = split(instances);
-            let words = vec![job.of.count, at, place, low, high, entries, names];
-            let beside = self.bench(descriptions);
-            build.instances = beside;
-            batch.unpacking.push(Run { step: Step::Instances, words, from: [from, table], to: all.pool(), beside, groups: job.of.count.div_ceil(THREADS) });
+            build.instances = self.bench(descriptions);
+            batch.unpacking.push(self.descriptions(&job.of, instances, place, build.instances, true));
+            if let Some(kept) = descriptions_kept {
+                batch.unpacking.push(self.descriptions(&job.of, instances, NOWHERE, all.pool() + kept.place, false));
+            }
         }
         build.notes = self.bench(notes);
         if job.size_to != 0 {
@@ -569,7 +608,7 @@ impl Recorder {
                 list.BuildRaytracingAccelerationStructure(&desc, size.as_ref().map(std::slice::from_ref));
             }
             rays::barrier(&list);
-            for b in batch.builds.iter().filter(|b| b.of.kind == TOP) {
+            for b in batch.builds.iter().filter(|b| b.of.kind == TOP && !b.ours) {
                 if self.take_instances(&list, b.to, b.instances, b.of.count) {
                     self.state = 0;
                     self.sets[1] = Set::default();
