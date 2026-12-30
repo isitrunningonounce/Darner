@@ -319,4 +319,6 @@ pub(crate) fn in_front() -> bool {
 }
 
 #[cfg(test)]
+mod all_settings;
+#[cfg(test)]
 mod tests;

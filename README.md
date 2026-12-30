@@ -20,6 +20,7 @@ Darner makes a Windows program from an Xbox Series title, on your PC, from files
 | [Achievements](docs/achievements.md) | Unlock notices, the pause menu's Achievements and Darner menu entries, saved progress |
 | [FAQ](docs/faq.md) | Common questions |
 | [Switches](docs/environment-variables.md) | Every `darner.exe` command and `DARNER_*` switch |
+| [All settings](docs/all_settings.ini) | The settings F1 keeps in files, with their values and defaults |
 
 ## Folders
 

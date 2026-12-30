@@ -260,6 +260,12 @@ fn keep_line(path: &Path, key: &str, value: &str, section: &str) -> std::io::Res
     write(path, before.as_deref(), &file.text())
 }
 
+/// The file as it is written where there is none.
+#[cfg(test)]
+pub(crate) fn usual_file() -> String {
+    file::default_text()
+}
+
 /// Reads the player's settings (a file with every option at its default is written if there is none) and tells everybody of ours. Once, before the
 /// engine is changed.
 pub fn load(path: PathBuf) {
