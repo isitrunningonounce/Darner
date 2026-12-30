@@ -36,14 +36,13 @@ float3 unpack9e5(uint v)
 }
 // Whether this pixel takes ours: by how much, 0 where the title's stays.
 uint edgeOf(uint width) { return uint(asfloat(world.Load(108)) * float(width)) & ~7u; }
-float share(uint2 id, uint2 full, out bool seam)
+float share(uint2 id, uint2 full)
 {
-    seam = false;
     uint2 f = world.Load2(16);
     float amount = asfloat(world.Load(104)), farFade = asfloat(world.Load(116));
     if (world.Load(4) != MAGIC || amount <= 0.0 || world.Load(OFF_PATH + 392u) == 0u || any(full != f.xy) || any(id >= f.xy) || f.x * f.y > PIXELS) return 0.0;
     uint edge = edgeOf(f.x);
-    if (id.x < edge) { seam = id.x + 2u > edge; return 0.0; }
+    if (id.x < edge) return 0.0;
     float z = asfloat(world.Load(OFF_FG + (id.y * f.x + id.x) * 16u));
     return z > 0.0 ? saturate((farFade - z) / (0.2 * farFade)) : 0.0;
 }
@@ -158,9 +157,8 @@ void putLight(uint3 id : SV_DispatchThreadID)
 {
     uint2 full = uint2(asfloat(cbMain_d[1].xy) + 0.5);
     if (all(id.xy == 0u)) { MARK(4u) world.Store2(OFF_PATH + 404u, full); }
-    bool line_; float part = share(id.xy, full, line_);
+    float part = share(id.xy, full);
     bool packed = cbMain_d[2].w != 0u;
-    if (line_) { if (packed) lightPacked[id.xy] = asfloat(pack9e5(8.0)).xxxx; else lightFloat[id.xy] = 8.0; }
     bool tight = cbTone_d[42].x != 0u, empty = (cut() & 4u) != 0u;
     if (empty && bare(id.xy, full))
     {
@@ -347,7 +345,7 @@ void putGleam(uint3 id : SV_DispatchThreadID)
     RWTexture2D<float4> gleamFloat = ResourceDescriptorHeap[slot], gleamPacked = ResourceDescriptorHeap[slot];
 #endif
 #endif
-    bool line_; float part = share(id.xy, full, line_);
+    float part = share(id.xy, full);
     if ((cut() & 2u) && bare(id.xy, full)) { if (packed) gleamPacked[id.xy] = asfloat(pack9e5(0.0)).xxxx; else gleamFloat[id.xy] = 0.0; }
     if (part <= 0.0) return;
     float3 was = packed ? unpack9e5(asuint(gleamPacked[id.xy].x)) : gleamFloat[id.xy].rgb;
@@ -385,7 +383,7 @@ void wideCone(uint3 id : SV_DispatchThreadID)
         uint3 c = uint3(saturate(v.xyz) * 255.0 + 0.5);
         world.Store(OFF_FG + (id.y * f.x + id.x) * 16u + 12u, c.x | c.y << 8 | c.z << 16);
     }
-    bool line_; float part = share(id.xy, full, line_);
+    float part = share(id.xy, full);
     if (part <= 0.0) return;
     float3 way = v.xyz * 2.0 - 1.0;
     float size = length(way);

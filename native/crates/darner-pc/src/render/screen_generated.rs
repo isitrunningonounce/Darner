@@ -66,6 +66,7 @@ struct Frame {
     /// The signal behind the list that makes them ([`State::air`]).
     made: u64,
     canvas: Canvas,
+    divider: u32,
     bright: bool,
     over_bright: bool,
     panes: Vec<Arc<Pane>>,
@@ -131,6 +132,7 @@ pub(super) struct Engines<'a> {
     pub(super) size: [u32; 2],
     /// Where it lies in the window.
     pub(super) canvas: Canvas,
+    pub(super) divider: u32,
     pub(super) format: DXGI_FORMAT,
     pub(super) panes: &'a [Arc<Pane>],
     pub(super) bundle: bool,
@@ -367,7 +369,7 @@ impl State {
             Err(_) => g.refused = Some(made_for),
         }
         generate::refused(g.refused == Some(made_for));
-        let frame = Arc::new(Frame { pictures, made: self.air.n, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), panes: of.panes.to_vec() });
+        let frame = Arc::new(Frame { pictures, made: self.air.n, canvas: of.canvas, divider: of.divider, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), panes: of.panes.to_vec() });
         if let Err(why) = done {
             ends_if_gone(&self.device, &format!("a generated frame: {why}"));
             if field.is_some() {
@@ -474,7 +476,7 @@ impl State {
         // SAFETY: a plain query.
         let (buffer, view) = &chain.targets[unsafe { chain.swap.GetCurrentBackBufferIndex() } as usize];
         let over = pictures.over.as_ref().zip(pictures.of.3).map(|(t, (_, format))| Part { texture: t, format, bright: frame.over_bright });
-        let laid = Laid { under: Part { texture, format: pictures.of.1, bright: frame.bright }, over, white: chain.white };
+        let laid = Laid { divider: frame.divider, under: Part { texture, format: pictures.of.1, bright: frame.bright }, over, white: chain.white };
         // SAFETY: an open list of ours; the buffer, our pictures (kept with the list) and the panels' sheets live until it has run.
         unsafe {
             barrier(&list, buffer, Use::Shown, Use::Target);

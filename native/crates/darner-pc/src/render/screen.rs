@@ -301,7 +301,8 @@ impl State {
         let through = self.chain.as_ref().is_some_and(|c| c.through);
         let panes = (self.over)(size);
         let bundled = self.bundle.due();
-        let engines = Engines { picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size: picture_is, canvas, format, panes: &panes, bundle: bundled };
+        let divider = super::vipt::divider(canvas.picture[0]);
+        let engines = Engines { divider, picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size: picture_is, canvas, format, panes: &panes, bundle: bundled };
         // (Intel's makes and shows them itself, at the present.)
         let each = if intels { self.each() } else { 0 };
         if !through && !intels && self.generates(&engines, self.shots.wants(frame))? {
@@ -315,7 +316,7 @@ impl State {
         let gathers = through && self.gathers();
         let inputs = if gathers || each > 0 { generate::take() } else { None };
         // (Apart from it, if there is something apart. Intel's wants it in any case.)
-        let apart = inputs.is_some() && (intels || over.is_some() || !panes.is_empty());
+        let apart = inputs.is_some() && (intels || divider != 0 || over.is_some() || !panes.is_empty());
         // (A frame is not to be lost for it.)
         let plain = apart.then(|| self.plain(size, shown).map_err(|why| if intels { generate::give_up(generate::Generator::Xess, why) } else { streamline::retire(why) }).ok()).flatten();
         let chain = self.chain.as_ref().ok_or("there is no window")?;
@@ -373,7 +374,7 @@ impl State {
             }
             let under = || Part { texture: turned.as_ref().unwrap_or(texture), format: format_of_it, bright };
             if let Some((plain, view)) = &plain {
-                let laid = Laid { under: under(), over: None, white: chain.white };
+                let laid = Laid { under: under(), over: None, white: chain.white, divider: 0 };
                 target(&list, plain, true);
                 self.pass.draw(&self.device, &list, n as u32, *view, canvas, picture_is, shown, &laid, false)?;
                 target(&list, plain, false);
@@ -381,6 +382,7 @@ impl State {
             }
             barrier(&list, buffer, Use::Shown, Use::Target);
             let laid = Laid {
+                divider,
                 under: under(),
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
@@ -1160,10 +1162,31 @@ struct Part<'a> {
 
 /// What the window is to show.
 struct Laid<'a> {
+    /// A comparison line belongs to the interface. Do not send it to the generator as scene colour.
+    divider: u32,
     under: Part<'a>,
     over: Option<Part<'a>>,
     /// On a screen in HDR: how bright white is that nobody made for it (nits). 0: the screen is none.
     white: f32,
+}
+
+/// The line is two output pixels wide, within the picture even when the window has bars.
+/// In HDR use the same PQ white as the interface (screen.hlsl), not peak display brightness.
+fn comparison(canvas: Canvas, edge: u32, white: f32) -> Option<(RECT, [f32; 4])> {
+    let [width, height] = canvas.picture;
+    if edge == 0 || edge >= width || height == 0 {
+        return None;
+    }
+    let x = (canvas.at[0] + edge) as i32;
+    let top = canvas.at[1] as i32;
+    let rect = RECT { left: x - 1, right: x + 1, top, bottom: top + height as i32 };
+    let value = if white > 0.0 {
+        let p = (f64::from(white) / 10000.0).powf(0.1593017578125);
+        ((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p)).powf(78.84375) as f32
+    } else {
+        1.0
+    };
+    Some((rect, [value, value, value, 1.0]))
 }
 
 struct Pass {
@@ -1382,6 +1405,10 @@ impl Pass {
             list.RSSetScissorRects(&[RECT { right: canvas.size[0] as i32, bottom: canvas.size[1] as i32, ..Default::default() }]);
             list.OMSetRenderTargets(1, Some(&target), false, None);
             list.DrawInstanced(3, 1, 0, 0);
+            // Both real and generated pictures pass here, already reconstructed, with the buffer still a target.
+            if shown && let Some((rect, colour)) = comparison(canvas, laid.divider, laid.white) {
+                list.ClearRenderTargetView(target, &colour, Some(&[rect]));
+            }
         }
         Ok(())
     }

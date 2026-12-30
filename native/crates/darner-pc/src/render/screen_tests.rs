@@ -5,6 +5,22 @@ use windows::core::w;
 use super::super::testgpu::{Gpu, committed};
 use super::*;
 
+#[test]
+fn the_comparison_line_excludes_bars_and_has_interface_white() {
+    let canvas = Canvas { size: [3000, 1600], at: [220, 80], picture: [2560, 1440] };
+    assert!(comparison(canvas, 0, 0.0).is_none());
+    assert!(comparison(canvas, 2560, 0.0).is_none());
+    let (rect, sdr) = comparison(canvas, 1274, 0.0).unwrap();
+    assert_eq!([rect.left, rect.top, rect.right, rect.bottom], [1493, 80, 1495, 1520]);
+    assert_eq!(sdr, [1.0; 4]);
+    for white in [80.0, 150.0, 300.0] {
+        let (_, hdr) = comparison(canvas, 1274, white).unwrap();
+        assert_eq!(hdr[3], 1.0);
+        let rgb = light([hdr[0], hdr[1], hdr[2]].map(f64::from), f64::from(white));
+        assert!(rgb.into_iter().all(|v| (v - 1.0).abs() < 0.0001));
+    }
+}
+
 /// Keeps what the window shows of every frame.
 #[derive(Clone, Default)]
 struct Every(Arc<Mutex<Vec<Shot>>>);
@@ -393,11 +409,13 @@ fn a_window_whose_old_buffers_somebody_holds_shows_new_ones() {
 
 /// The present's draw into a target of the test's own, which is read back.
 fn drawn(gpu: &Gpu, pass: &mut Pass, size: [u32; 2], format: DXGI_FORMAT, white: f32, under: &Tex, bright: bool, over: Option<&Tex>) -> Shot {
-    drawn_on(gpu, pass, Canvas::of(size, None), format, white, under, bright, over)
+    drawn_on(gpu, pass, Canvas::of(size, None), format, white, under, bright, over, 0, true)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drawn_on(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, white: f32, under: &Tex, bright: bool, over: Option<&Tex>) -> Shot {
+fn drawn_on(
+    gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, white: f32, under: &Tex, bright: bool, over: Option<&Tex>, divider: u32, shown: bool,
+) -> Shot {
     let size = canvas.size;
     // SAFETY: a target of the test's with its view; lists run before anything goes.
     unsafe {
@@ -425,12 +443,13 @@ fn drawn_on(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, whi
         gpu.device.CreateRenderTargetView(&target, None, view);
         let mut read = None;
         let laid = Laid {
+            divider,
             under: Part { texture: &under.resource, format: DXGI_FORMAT(under.format as i32), bright },
             over: over.map(|o| Part { texture: &o.resource, format: DXGI_FORMAT(o.format as i32), bright: false }),
             white,
         };
         gpu.run(|l| {
-            pass.draw(&gpu.device, l, 0, view, canvas, [under.title.width as u32, under.title.height], format, &laid, true).unwrap();
+            pass.draw(&gpu.device, l, 0, view, canvas, [under.title.width as u32, under.title.height], format, &laid, shown).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());
         });
@@ -440,6 +459,30 @@ fn drawn_on(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, whi
 }
 
 const PLAIN: Wanted = Wanted { exposure: 0.0, warmth: 0.0, lift: 0.0, scale: 1.0, at_edge: false, radar: true };
+
+#[test]
+fn the_comparison_is_drawn_only_on_the_display_target() {
+    let Some(gpu) = Gpu::get() else { return };
+    let textures = Textures::new(&gpu.device).unwrap();
+    let canvas = Canvas { size: [24, 12], at: [4, 2], picture: [16, 8] };
+    let under = texture(&gpu, &textures, 0x100, canvas.picture, 28, |_, _| 0xff00_0000);
+    let mut pass = Pass::new(&gpu.device).unwrap();
+    pass.wanted = || PLAIN;
+    for (format, white) in [(DXGI_FORMAT_R8G8B8A8_UNORM, 0.0), (DXGI_FORMAT_R10G10B10A2_UNORM, 100.0)] {
+        for (edge, shown) in [(8, true), (8, false), (0, true)] {
+            let shot = drawn_on(&gpu, &mut pass, canvas, format, white, &under, false, None, edge, shown);
+            for y in 0..12 {
+                for x in 0..24 {
+                    let line = shown && edge == 8 && (11..13).contains(&x) && (2..10).contains(&y);
+                    let pixel = at(&shot, x, y);
+                    let (rgb, level) = if white > 0.0 { (ten(pixel), 520) } else { (eight(pixel), 255) };
+                    assert!(near(rgb, [if line { level } else { 0 }; 3], 1), "{x},{y} {rgb:?} edge={edge} shown={shown}");
+                }
+            }
+        }
+    }
+    assert!(gpu.complaints().is_empty());
+}
 
 /// The radar's corner gets smaller, larger or goes to the edge; the rest of the interface stays where it is.
 #[test]
@@ -502,7 +545,7 @@ fn a_canvas_has_black_around_the_picture() {
     let mut pass = Pass::new(&gpu.device).unwrap();
     pass.wanted = || PLAIN;
     let canvas = Canvas { size: [24, 12], at: [4, 2], picture: SIZE };
-    let shot = drawn_on(&gpu, &mut pass, canvas, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, &under, false, Some(&over));
+    let shot = drawn_on(&gpu, &mut pass, canvas, DXGI_FORMAT_R8G8B8A8_UNORM, 0.0, &under, false, Some(&over), 0, true);
     for (x, y) in (0..24).flat_map(|x| (0..12).map(move |y| (x, y))) {
         let want = match (x, y) {
             (7, 2..10) => 0xff30_60c0,
@@ -667,7 +710,7 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
             let part = |t: &'static ID3D12Resource, format: u32, bright| Part { texture: t, format: DXGI_FORMAT(format as i32), bright };
             // (They outlive the call.)
             let lent = |t: &Tex| std::mem::transmute::<&ID3D12Resource, &'static ID3D12Resource>(&t.resource);
-            let laid = Laid { under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), white };
+            let laid = Laid { divider: 0, under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), white };
             pass.draw(&gpu.device, l, 0, view, Canvas::of(SIZE, None), SIZE, FORMAT, &laid, true).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());

@@ -149,6 +149,8 @@ pub(super) struct Here {
     jumped: Mutex<Option<Jumped>>,
     /// The left half of this frame stays the engine's ([`settings::split`], looked at once a frame: what is left out and what the programs are told go together).
     split: AtomicBool,
+    /// Width before DLSS of a comparison RR just finished. Taken once by the window, never by a generated picture.
+    compared: AtomicU32,
     /// The last frame whose light was ours, plus one (0: the engine's is).
     ran: AtomicU64,
     /// The same for what water mirrors.
@@ -185,6 +187,11 @@ pub(super) fn frame(r: &Renderer) {
 /// DLSS made a picture larger, from this size; `denoised`: Ray Reconstruction did.
 pub(super) fn pictured(render: [u32; 2], frames: u64, denoised: bool) {
     HERE.pictured(render, frames, denoised);
+}
+
+/// Column in the displayed picture where the right side starts, or zero without a comparison.
+pub(super) fn divider(width: u32) -> u32 {
+    HERE.divider(width)
 }
 
 /// What the game's clock shows, after each update of its scripts once the player has wanted the light of paths: also while it is off then, so that time
@@ -234,6 +241,7 @@ impl Here {
             clock: AtomicU32::new(0),
             jumped: Mutex::new(None),
             split: AtomicBool::new(false),
+            compared: AtomicU32::new(0),
             ran: AtomicU64::new(0),
             water: AtomicU64::new(0),
             picture: AtomicU64::new(0),
@@ -282,6 +290,20 @@ impl Here {
     fn pictured(&self, render: [u32; 2], frames: u64, denoised: bool) {
         self.picture.store(u64::from(render[0]) << 32 | u64::from(render[1]), Relaxed);
         self.denoised.store(if denoised { frames + 1 } else { 0 }, Relaxed);
+        let compare = denoised && self.split() && self.runs(frames) && !render.contains(&0);
+        self.compared.store(if compare { render[0] } else { 0 }, Relaxed);
+    }
+    fn divider(&self, width: u32) -> u32 {
+        if self.compared.load(Relaxed) == 0 {
+            return 0;
+        }
+        let render = u64::from(self.compared.swap(0, Relaxed));
+        // edgeOf in instead.hlsl uses whole groups, before DLSS. Canvas coordinates exclude the bars.
+        let edge = (render / 2) & !7;
+        if edge == 0 {
+            return 0;
+        }
+        ((edge * u64::from(width) + render / 2) / render) as u32
     }
     fn picture(&self) -> Option<[u32; 2]> {
         let both = self.picture.load(Relaxed);
