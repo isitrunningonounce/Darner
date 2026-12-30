@@ -20,6 +20,7 @@ pub mod first_person;
 mod hair_shadow;
 mod instance_list;
 pub(crate) mod jobs;
+mod looks;
 pub mod map_cursor;
 pub(crate) mod job_room;
 pub(crate) mod object_room;
@@ -137,6 +138,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     cutscene_bars::install(base);
     // SAFETY: by contract.
     unsafe { cutscene_question::install(base) };
+    // SAFETY: as above.
+    unsafe { looks::install(base) };
     // SAFETY: by contract.
     unsafe { finer::install(base) };
     // (Ends of the game players met, kept from happening.)
