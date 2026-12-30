@@ -9,7 +9,7 @@ what Darner has of it, here and in `src/render/vipt` (30 December 2026).
 
 They are VIPT's files as they are, but for:
 
-- `instead.hlsl`: the comparison line is drawn by `screen.rs` after Ray Reconstruction, outside lighting and history. The split in the lighting stays on the same tile.
+- `instead.hlsl`: the comparison line is drawn as an interface panel by `screen.rs` after Ray Reconstruction, outside lighting and history. The split in the lighting stays on the same tile.
 
 - `trace.hlsl`: an instance without triangles is one whose place is `0xfffffffe` or `0xffffffff`. This renderer writes both, VIPT's host only the second.
 - `guides.hlsl`: the memory of the paths is `u0, space1`, where this renderer's passes have their buffers (VIPT: `u8`), and its includes are beside it.

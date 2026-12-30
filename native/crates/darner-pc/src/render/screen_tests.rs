@@ -6,19 +6,21 @@ use super::super::testgpu::{Gpu, committed};
 use super::*;
 
 #[test]
-fn the_comparison_line_excludes_bars_and_has_interface_white() {
+fn the_comparison_line_excludes_bars_and_reuses_the_sheet() {
     let canvas = Canvas { size: [3000, 1600], at: [220, 80], picture: [2560, 1440] };
-    assert!(comparison(canvas, 0, 0.0).is_none());
-    assert!(comparison(canvas, 2560, 0.0).is_none());
-    let (rect, sdr) = comparison(canvas, 1274, 0.0).unwrap();
-    assert_eq!([rect.left, rect.top, rect.right, rect.bottom], [1493, 80, 1495, 1520]);
-    assert_eq!(sdr, [1.0; 4]);
-    for white in [80.0, 150.0, 300.0] {
-        let (_, hdr) = comparison(canvas, 1274, white).unwrap();
-        assert_eq!(hdr[3], 1.0);
-        let rgb = light([hdr[0], hdr[1], hdr[2]].map(f64::from), f64::from(white));
-        assert!(rgb.into_iter().all(|v| (v - 1.0).abs() < 0.0001));
-    }
+    let mut kept = None;
+    assert!(comparison(&mut kept, canvas, 0).is_none());
+    assert!(comparison(&mut kept, canvas, 2560).is_none());
+    let first = comparison(&mut kept, canvas, 1274).unwrap();
+    assert_eq!(first.at, [1493, 80]);
+    assert_eq!(first.size, [2, 1440]);
+    assert_eq!(first.texels.len(), 2880);
+    assert!(Arc::ptr_eq(&first, &comparison(&mut kept, canvas, 1274).unwrap()));
+    let moved = comparison(&mut kept, Canvas::of([1920, 1080], None), 960).unwrap();
+    assert_eq!(moved.at, [959, 0]);
+    assert_eq!(moved.size, [2, 1080]);
+    assert_eq!(first.at, [1493, 80]); // A queued frame may still have the earlier one.
+    assert!(comparison(&mut kept, canvas, 0).is_none() && kept.is_none());
 }
 
 /// Keeps what the window shows of every frame.
@@ -442,14 +444,19 @@ fn drawn_on(
         let view = views.GetCPUDescriptorHandleForHeapStart();
         gpu.device.CreateRenderTargetView(&target, None, view);
         let mut read = None;
+        let mut sheets = Vec::new();
+        let line = comparison(&mut None, canvas, divider);
         let laid = Laid {
-            divider,
             under: Part { texture: &under.resource, format: DXGI_FORMAT(under.format as i32), bright },
             over: over.map(|o| Part { texture: &o.resource, format: DXGI_FORMAT(o.format as i32), bright: false }),
             white,
         };
         gpu.run(|l| {
             pass.draw(&gpu.device, l, 0, view, canvas, [under.title.width as u32, under.title.height], format, &laid, shown).unwrap();
+            if shown && let Some(pane) = &line {
+                let at = Sheet::of(&mut sheets, &gpu.device, pane, 0).unwrap();
+                pass.lay(&gpu.device, l, format, pane, at, white).unwrap();
+            }
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());
         });
@@ -481,7 +488,8 @@ fn the_comparison_is_drawn_only_on_the_display_target() {
             }
         }
     }
-    assert!(gpu.complaints().is_empty());
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
 }
 
 /// The radar's corner gets smaller, larger or goes to the edge; the rest of the interface stays where it is.
@@ -710,7 +718,7 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
             let part = |t: &'static ID3D12Resource, format: u32, bright| Part { texture: t, format: DXGI_FORMAT(format as i32), bright };
             // (They outlive the call.)
             let lent = |t: &Tex| std::mem::transmute::<&ID3D12Resource, &'static ID3D12Resource>(&t.resource);
-            let laid = Laid { divider: 0, under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), white };
+            let laid = Laid { under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), white };
             pass.draw(&gpu.device, l, 0, view, Canvas::of(SIZE, None), SIZE, FORMAT, &laid, true).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());
