@@ -248,6 +248,32 @@ fn the_middle_is_a_place_as_the_corners_are() {
     assert_eq!([End::Near, End::Middle, End::Far].map(|e| e.begins(0, 16)), [0; 3]);
 }
 
+#[test]
+fn a_place_of_its_own_goes_before_the_corner_each_way_for_itself() {
+    let mut overlay = Overlay::default();
+    let says = Says::All(facts().stats(&Look::default()));
+    let mut at = |set: &[(&str, &str)]| {
+        let mut look = Look::default();
+        assert!(set.iter().all(|(key, value)| look.set(key, value)));
+        let pane = overlay.painted(says.clone(), look, [1920, 1080], 1.0, false).unwrap();
+        (pane.at, pane.size)
+    };
+    let (left, size) = at(&[("panel_corner", "top-left")]);
+    let free = [1920 - size[0], 1080 - size[1]];
+    // The ends are the corners', and what is between lies evenly.
+    assert_eq!(at(&[("panel_across", "0%"), ("panel_down", "0")]).0, left);
+    assert_eq!(at(&[("panel_across", "100"), ("panel_down", "100")]).0, [free[0] - left[0], free[1] - left[1]]);
+    assert!(at(&[("panel_across", "50")]).0[0].abs_diff(free[0] / 2) <= 1);
+    // One alone leaves the other to the corner.
+    let (one, right) = (at(&[("panel_corner", "bottom-right"), ("panel_across", "25")]).0, at(&[("panel_corner", "bottom-right")]).0);
+    assert!(one[0] > left[0] && one[0] < free[0] / 2 && one[1] == right[1]);
+    // The word for the corner, and what is no number, take it back; too much is the other end.
+    assert_eq!(at(&[("panel_across", "25"), ("panel_across", "corner")]).0, left);
+    assert_eq!(at(&[("panel_across", "900")]).0[0], free[0] - left[0]);
+    // Nothing free: where the picture begins.
+    assert_eq!([0, 50, 100].map(|way| look::on_the_way(way, 0, 16)), [0; 3]);
+}
+
 /// Every size over a picture, as files to look at: in the folder `pictures` of the folder that was built in.
 #[test]
 fn pictures_of_every_size() {

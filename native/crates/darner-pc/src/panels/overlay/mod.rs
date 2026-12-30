@@ -540,7 +540,10 @@ impl Overlay {
                 stats::paint(&stats, percent, &ground)?
             }
         };
-        let at = std::array::from_fn(|i| corner[i].begins(picture[i].saturating_sub(size[i]), margin));
+        let at = std::array::from_fn(|i| {
+            let free = picture[i].saturating_sub(size[i]);
+            look.way[i].map_or_else(|| corner[i].begins(free, margin), |way| look::on_the_way(way, free, margin))
+        });
         let pane = Arc::new(Pane { at, size, texels });
         self.before = Some((says, look, picture, percent, pane.clone()));
         Ok(pane)

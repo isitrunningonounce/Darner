@@ -109,6 +109,8 @@ With the mod **DualSense PS5** (`dualsense-ps5.dll` in the `mods` folder) the na
 | `DARNER_FPS_LINE` | `0` | unset (on) | F1 > Display and info > FPS at the top. The frame-rate line (and the frames shown with frame generation) in the panels' corner, hidden while a performance panel shows. Changes at once in F1. |
 | `DARNER_HUD_SIDE` | `left`, `right`, `bottom-left`, `bottom-right` | `left` | Darner's name for the corner of the FPS line and the stats panels (F1 > Display and info > FPS and stats position, the `panel_corner` row). `DARNER_PANEL_CORNER` wins. |
 | `DARNER_PANEL_CORNER` | `top-left`, `top-center`, `top-right` (or `right`), `bottom-left`, `bottom-center`, `bottom-right` | `top-left` | F1 row FPS and stats position: where the FPS line and the stats panels lie. |
+| `DARNER_PANEL_ACROSS` | percent, `0` to `100`, or `corner` | `corner` | F1 row Panel place: across. How far from the left edge the FPS line and the stats panels lie; `corner` leaves it to `DARNER_PANEL_CORNER`. |
+| `DARNER_PANEL_DOWN` | percent, `0` to `100`, or `corner` | `corner` | F1 row Panel place: down. The same from the top edge. |
 | `DARNER_PANEL_SCALE` | percent, `50` to `200` (the menu offers `50` to `150`) | `100` | F1 row Panels size: how large the panels and their letters are. |
 | `DARNER_PANEL_OPACITY` | percent, `0` to `100` | `75` | F1 row Panel background: how solid the background behind the FPS line and the panels is. |
 | `DARNER_PANEL_COLOR` | `darner`, `black`, `plum`, `graphite`, `navy`, `petrol`, `forest`, `wine`, `violet`, `brown`, `midnight` | `darner` (the menu's) | F1 row Panel colour: the background's colour behind the panels. |

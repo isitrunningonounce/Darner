@@ -35,8 +35,10 @@ pub(super) enum Part {
 }
 
 /// The rest: variables and names.
-const OTHERS: [(&str, &str); 7] = [
+const OTHERS: [(&str, &str); 9] = [
     ("DARNER_PANEL_CORNER", "panel_corner"),
+    ("DARNER_PANEL_ACROSS", "panel_across"),
+    ("DARNER_PANEL_DOWN", "panel_down"),
     ("DARNER_PANEL_OPACITY", "panel_opacity"),
     ("DARNER_PANEL_COLOR", "panel_color"),
     ("DARNER_PANEL_FONT", "panel_font"),
@@ -59,6 +61,11 @@ const COLOURS: [(&str, [Colour; 4]); 11] = [
     ("brown", [[64, 40, 22], [104, 70, 42], [50, 30, 16], [72, 46, 26]]),
     ("midnight", [[10, 12, 30], [26, 30, 64], [6, 8, 22], [14, 16, 38]]),
 ];
+
+/// Where something begins that leaves `free` of the picture and lies `way` hundredths of the way between the two margins.
+pub(super) fn on_the_way(way: u32, free: u32, margin: u32) -> u32 {
+    margin.min(free) + (free.saturating_sub(2 * margin) * way + 50) / 100
+}
 
 /// Where they lie along one side of the picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,6 +92,8 @@ impl End {
 pub(super) struct Look {
     /// Where they lie across and down; none: `panel_side` of the settings says the side.
     pub(super) corner: Option<[End; 2]>,
+    /// How far they lie from the left and from the top, in hundredths of the way to the other side: in the place of the corner, each for itself.
+    pub(super) way: [Option<u32>; 2],
     /// How much of the ground covers (0 to 1), and how much one sees through that of the whole one if it has a say of its own.
     pub(super) opacity: f32,
     pub(super) see: Option<f32>,
@@ -100,7 +109,7 @@ pub(super) struct Look {
 
 impl Default for Look {
     fn default() -> Look {
-        Look { corner: None, opacity: 0.75, see: None, colour: 0, even: false, detail: true, percent: None, parts: PARTS.map(|p| p.2) }
+        Look { corner: None, way: [None; 2], opacity: 0.75, see: None, colour: 0, even: false, detail: true, percent: None, parts: PARTS.map(|p| p.2) }
     }
 }
 
@@ -133,6 +142,7 @@ impl Look {
                     _ => None,
                 }
             }
+            "panel_across" | "panel_down" => self.way[usize::from(key == "panel_down")] = value.trim_end_matches('%').parse().ok().map(|n: u32| n.min(100)),
             "panel_opacity" => self.opacity = part().unwrap_or(usual.opacity),
             "panel_color" => self.colour = COLOURS.iter().position(|c| c.0 == value).unwrap_or(0),
             "panel_font" => self.even = value == "consolas",
@@ -178,7 +188,7 @@ pub(super) fn now() -> Look {
     held().get_or_insert_with(from_start).clone()
 }
 
-/// The menu changes one of the options, by Darner's name for it (`panel_corner`, `panel_opacity`, `panel_color`, `panel_font`, `panel_small_detail`, `stats_*`): the
+/// The menu changes one of the options, by Darner's name for it (`panel_corner`, `panel_across`, `panel_down`, `panel_opacity`, `panel_color`, `panel_font`, `panel_small_detail`, `stats_*`): the
 /// panel follows with its next figures. `false`: it is none of these.
 #[allow(dead_code, reason = "for Darner's menu, which has these options")]
 pub(crate) fn set(key: &str, value: &str) -> bool {
