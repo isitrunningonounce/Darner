@@ -302,3 +302,33 @@ fn a_card_without_rays_has_room_for_what_nobody_builds() {
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
+
+/// All recorders for the graphics queue get the same buffer, until one needs more: then the next ones get that.
+#[test]
+fn builds_work_in_one_buffer_that_grows() {
+    let Some((_gpu, r)) = rays() else { return };
+    // (Numbers no list has: other tests run beside this one.)
+    let [early, late] = [u64::MAX - 10, u64::MAX - 11];
+    let (a, b) = (r.bench(1, early).unwrap(), r.bench(BENCH, late).unwrap());
+    assert_eq!((a.va, a.bytes, b.va), (b.va, BENCH, a.va));
+    let more = r.bench(BENCH + 1, late).unwrap();
+    assert!(more.va != a.va && more.bytes == 2 * BENCH);
+    assert_eq!(r.bench(1, late).unwrap().va, more.va);
+    assert_eq!((r.counts.benches.load(Relaxed), r.counts.bench_bytes.load(Relaxed)), (1, 2 * BENCH));
+    // One of a compute queue is its own.
+    let own = r.larger_bench(None, 1, vec![]).unwrap();
+    assert!(own.va != more.va && r.bench(1, late).unwrap().va == more.va);
+    assert_eq!((r.counts.benches.load(Relaxed), r.counts.bench_bytes.load(Relaxed)), (2, 3 * BENCH));
+
+    // The smaller one stays until every list that was given it was sent or thrown away, however long that takes, and some frames more.
+    let old = || r.old.lock().unwrap().len();
+    let frames = |n: u64| (0..n).for_each(|_| r.frame());
+    handed::lost(late);
+    frames(3 * super::super::field::FRAMES);
+    assert_eq!(old(), 1, "a list that was given it may still be sent");
+    handed::over(early);
+    frames(super::super::field::FRAMES - 1);
+    assert_eq!(old(), 1, "the card may still be at that list");
+    frames(2);
+    assert_eq!(old(), 0);
+}

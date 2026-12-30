@@ -598,3 +598,55 @@ fn structures_of_files_stay_as_they_are_built_if_that_is_wanted() {
     assert!(s.d.r.rays.at(at).unwrap().1.unwrap().flags & ALLOW_COMPACTION == 0);
     s.all_back(&[at, top], quiet);
 }
+
+/// Lists of several recorders run one after the other on the card, so their builds work in the same buffer, whichever was recorded first.
+#[test]
+fn recorders_build_in_one_buffer() {
+    two_recorders_build();
+}
+
+/// There no more than four builds of a batch run beside each other.
+#[test]
+fn recorders_build_in_one_buffer_on_a_card_of_amds() {
+    use super::super::super::card::{Radeon, TEST_RADEON};
+    TEST_RADEON.set(Some(Radeon::Rdna2));
+    two_recorders_build();
+}
+
+fn two_recorders_build() {
+    let Some(mut s) = Scene::new() else { return };
+    let mut other = Recorder::new(s.d.r.clone(), s.d.ctx, false, Arc::default()).unwrap();
+    let many: Vec<(f32, usize, u64)> = (0..12)
+        .map(|i| {
+            let (at, z) = (HIGH + 0x1000 * (i + 1), 5.0 + i as f32);
+            s.d.write(at, &corners(0.0, z).iter().flatten().map(|f| f.to_bits()).collect::<Vec<_>>());
+            let own = s.geometry([0, 6], [0, 3], 0, 0, at, 12);
+            let (record, to) = s.record(4, &[own], 0);
+            (z, record, to)
+        })
+        .collect();
+    let both = |of: &[(f32, usize, u64)]| -> (Vec<usize>, Vec<u64>) { of.iter().map(|&(_, record, to)| (record, to)).unzip() };
+    let (first, second) = (both(&many[..6]), both(&many[6..]));
+    // One list is still being recorded while the other is recorded and runs, and while somebody else needs a larger buffer.
+    // SAFETY: records of the test's.
+    unsafe {
+        s.d.rec.build(&first.0, &first.1, &[]);
+        other.build(&second.0, &second.1, &[]);
+    }
+    let counts = &s.d.r.rays.counts;
+    assert_eq!((counts.benches.load(Relaxed), counts.bench_bytes.load(Relaxed)), (1, 32 << 20));
+    other.end();
+    s.d.r.rays.bench((32 << 20) + 1, u64::MAX - 7).unwrap();
+    (0..20).for_each(|_| s.d.r.rays.frame());
+    s.d.rec.end();
+    for three in many.chunks(3) {
+        s.top(&[(0.0, 1, three[0].2), (2.0, 2, three[1].2), (4.0, 3, three[2].2)]);
+        let seen = s.hits();
+        for (i, &(z, ..)) in three.iter().enumerate() {
+            assert_eq!(seen[i], hit(10000 * (i as u32 + 1), z, 1, 0.0), "{z}");
+        }
+    }
+    other.segment();
+    s.d.rec.segment();
+    s.d.quiet();
+}

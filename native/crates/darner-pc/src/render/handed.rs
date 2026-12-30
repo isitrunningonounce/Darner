@@ -15,6 +15,11 @@ const LOST: u8 = 2;
 pub(super) struct Handed(Arc<AtomicU8>);
 
 impl Handed {
+    /// It may still be handed over.
+    pub(super) fn is_open(&self) -> bool {
+        self.0.load(Acquire) == OPEN
+    }
+
     /// It was handed over.
     pub(super) fn is_over(&self) -> bool {
         self.0.load(Acquire) == OVER
@@ -79,10 +84,10 @@ mod tests {
         // (Numbers no list has: other tests run beside this one.)
         let [a, b] = [u64::MAX, u64::MAX - 1];
         let (first, second, same) = (of(a), of(b), of(a));
-        assert!(![&first, &second].iter().any(|l| l.is_over() || l.is_lost()));
+        assert!([&first, &second].iter().all(|l| l.is_open() && !l.is_over() && !l.is_lost()));
         over(a);
         assert!(first.is_over() && same.is_over() && !second.is_over() && !second.is_lost());
         lost(b);
-        assert!(second.is_lost() && !second.is_over() && first.is_over());
+        assert!(second.is_lost() && !second.is_over() && first.is_over() && !first.is_open() && !second.is_open());
     }
 }
