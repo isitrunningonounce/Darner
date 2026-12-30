@@ -435,7 +435,7 @@ fn a_structure_of_instances_that_is_read_keeps_the_places_it_names() {
     assert_eq!(s.d.r.rays.used(), quiet);
 }
 
-/// One that is neither built nor read holds old places back for a while, as it may be read again, but not for good.
+/// One that is neither built nor read holds old places back until it is built again by us, which needs a list that builds something, but not for good.
 #[test]
 fn a_forgotten_structure_of_instances_costs_no_memory_for_good() {
     let Some(mut s) = Scene::new() else { return };
@@ -445,8 +445,46 @@ fn a_forgotten_structure_of_instances_costs_no_memory_for_good() {
     (0..500).for_each(|_| s.d.r.frame());
     assert_eq!(s.hits()[..2], want, "read again");
     (0..700).for_each(|_| s.d.r.frame());
+    let another = file_of_many(&mut s, 30.0);
+    (0..24).for_each(|_| s.d.r.frame());
+    s.d.rec.segment();
+    assert!(s.d.r.rays.given_back(another, ""));
+    (0..24).for_each(|_| s.d.r.frame());
     s.d.quiet();
     assert!(s.d.r.rays.used().0 + waited <= held, "{} and {waited} of {held}", s.d.r.rays.used().0);
+}
+
+/// The player stops at the map: nothing is built, nothing moves, and nobody reads it for longer than one is said to be in use. A session in play had it
+/// empty 71 times in the first frames after that.
+#[test]
+fn a_structure_of_instances_is_there_at_once_after_a_long_pause() {
+    let Some(mut s) = Scene::new() else { return };
+    let (_, _, want) = top_from_before(&mut s);
+    (0..2000).for_each(|_| s.d.r.frame());
+    for n in 0..200 {
+        assert_eq!(s.hits()[..2], want, "frame {n} after it");
+        file_of_many(&mut s, 30.0);
+        s.d.r.frame();
+    }
+    s.d.quiet();
+    assert!(s.d.r.whys.lock().unwrap().is_empty());
+}
+
+/// What did not wait for it is gone, and nothing has moved since: it is built again all the same.
+#[test]
+fn a_structure_of_instances_that_was_lost_comes_back_though_nothing_moves() {
+    let Some(mut s) = Scene::new() else { return };
+    let (_, _, want) = top_from_before(&mut s);
+    s.d.r.rays.old_at_most(1);
+    (0..100).for_each(|_| s.d.r.frame());
+    assert_eq!(s.hits()[..2], [MISS; 2]);
+    assert_eq!(std::mem::take(&mut *s.d.r.whys.lock().unwrap()).into_keys().collect::<Vec<_>>(), ["a structure of instances from long ago"]);
+    s.d.r.rays.old_at_most(256 << 20);
+    // (A list that builds something takes it along, and it is shown when the card is through with that.)
+    file_of_many(&mut s, 30.0);
+    (0..8).for_each(|_| s.d.r.frame());
+    assert_eq!(s.hits()[..2], want);
+    s.d.quiet();
 }
 
 /// Old places wait for one that is read, but not for any number of bytes.
@@ -531,11 +569,9 @@ fn a_structure_of_instances_finds_files_where_they_were_when_it_was_built() {
         s.d.r.frame();
     }
     assert_ne!(s.d.r.rays.lies(all[0]).unwrap(), before, "it moved long ago");
-    // Nobody waits for it for good.
     (0..700).for_each(|_| s.d.r.frame());
     s.d.quiet();
-    assert_eq!(s.hits()[..2], [MISS; 2]);
-    assert_eq!(std::mem::take(&mut *s.d.r.whys.lock().unwrap()).into_keys().collect::<Vec<_>>(), ["a structure of instances from long ago"]);
+    assert_eq!(s.hits()[..2], want, "after a pause");
     let next = s.top(&[(0.0, 1, all[0]), (2.0, 2, all[1])]);
     assert_eq!(s.hits()[..2], want);
     s.d.rec.segment();

@@ -429,9 +429,9 @@ impl Top {
         self.sure.or(self.next.as_ref().map(|n| n.0))
     }
 
-    /// Somebody may still read it: it was built or read not long ago.
+    /// Somebody may still read it: it was built or read not long ago, or we can build it again, and then it is not for long that old places wait for it.
     fn is_in_use(&self, now: u64) -> bool {
-        self.newest().unwrap_or(0).max(self.read) + IN_USE > now
+        self.kept.is_some() || self.newest().unwrap_or(0).max(self.read) + IN_USE > now
     }
 
     /// For the one that is recorded.
@@ -449,11 +449,11 @@ struct Tops {
     lost: Option<u64>,
 }
 
-/// Frames after which a structure of instances that is neither built nor read holds no old place back. (One that is shown is mostly built every frame, but
+/// Frames after which a structure of instances that is neither built nor read holds no old place back, if we cannot build it again ([`FEW`]). (One that is shown is mostly built every frame, but
 /// the engine goes on reading some that it no longer builds: for hundreds of frames while a world loads, and in play that for the rays of shadows. After
 /// 60 frames alone one was read again behind a teleport, and was empty for 30.)
 const IN_USE: u64 = 600;
-/// One the engine no longer builds is built again by us so many frames later if it is read and something has moved: else all that moves would wait for it.
+/// One the engine no longer builds is built again by us so many frames later if something has moved: else all that moves would wait for it.
 const AGAIN: u64 = 60;
 /// Those of so many instances at the most. (The engine has the large ones built every frame. What it leaves off building and still reads has one.)
 const FEW: u32 = 64;
@@ -1047,13 +1047,15 @@ impl Rays {
         few.then(|| self.pool.take(64 * u64::from(of.count)).ok()).flatten().map(|place| Kept { of: *of, place })
     }
 
-    /// Structures of instances that are read, though the engine has not had them built for some time, and that old places wait for.
+    /// Structures of instances that the engine has not had built for some time, though something they may name has moved since. (Whether they are read or
+    /// not: after a long pause the first frame reads them, and then it is too late.)
     pub(super) fn stale(&self) -> Vec<u64> {
         let now = self.frame.load(Relaxed);
-        let Some(moved) = self.small().old.back().map(|o| o.0) else { return Vec::new() };
+        let waits = self.small().old.back().map(|o| o.0);
         let tops = self.tops();
+        let Some(moved) = waits.max(tops.lost) else { return Vec::new() };
         let is_stale = |at: &u64, t: &Top| {
-            t.kept.is_some() && t.read + IN_USE > now && !t.is_on_its_way() && t.sure.is_some_and(|s| s <= moved && s + AGAIN <= now) && tops.again.iter().all(|a| a.of.0 != *at)
+            t.kept.is_some() && !t.is_on_its_way() && t.sure.is_some_and(|s| s <= moved && s + AGAIN <= now) && tops.again.iter().all(|a| a.of.0 != *at)
         };
         tops.built.iter().filter(|(at, t)| is_stale(at, t)).map(|(at, _)| *at).collect()
     }
