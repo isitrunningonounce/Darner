@@ -843,7 +843,7 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   A size, a copy and a new structure of instances count only once their list was handed over (`handed.rs`): of a list that never runs nothing is there,
   so it is asked for or copied again. Frames count only when the card is through with the lists from before (`ends.rs`). Where there is no memory for the
   copy the structure stays as it is, rays hit it there, and it is tried again 60 frames later. That is so on AMD's cards, where it was measured; `DARNER_PC_RENDER_SMALL_FILES=1` does it on others too, `=0` on none.
-* **What builds work in** (unpacked triangles, the builder's notes) is one buffer of 32 MiB for all recorders of the graphics queue: their lists run one after
+* **What builds work in** (unpacked triangles, the builder's notes) is one buffer of 64 MiB for all recorders of the graphics queue: their lists run one after
   the other, and each batch of builds waits for all before it. (Until 12-30 each had its own: six, with 192 MiB.) A recorder for a compute queue has its own.
   If a build needs more, a larger one takes its place, and the old one stays until every list that was given it was sent or thrown away (`handed.rs`).
 * **Packed geometry.** Triangles packed by the console's tool and positions of 8 bytes are unpacked on the card before the build
