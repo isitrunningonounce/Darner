@@ -48,6 +48,7 @@ use super::textures::{Shape, Tex, Textures};
 use super::work;
 use super::decode::BufferView;
 use super::views::{BLOCK, Blocks, Mapped, NULL, RawView, SYSTEM, TITLE, Views, WORDS, short_word};
+use super::vipt;
 use crate::d3d::err;
 use crate::title::get;
 
@@ -139,25 +140,6 @@ pub(crate) trait Lists: Send + Sync {
     fn send(&self, open: Open, token: usize);
     /// Nothing in it is worth running.
     fn waste(&self, open: Open);
-    /// Retain the diagnostic resources until the list is through or discarded.
-    #[cfg(feature = "vipt-probe")]
-    fn retain_probe(&self, _pair: usize, _sample: vipt::Sample) -> bool {
-        false
-    }
-    #[cfg(feature = "vipt")]
-    fn retain_light(&self, _pair: usize, _keep: Arc<Mutex<lighting::Slot>>) -> bool {
-        false
-    }
-    #[cfg(feature = "vipt")]
-    fn retain_secondary(&self, _pair: usize, _keep: secondary::Hold) -> bool {
-        false
-    }
-    #[cfg(feature = "vipt")]
-    fn picture_mark(&self, _pair: usize, _mark: lighting::Mark) -> bool {
-        false
-    }
-    #[cfg(feature = "vipt")]
-    fn secondary_build(&self, _pair: usize, _build: secondary::Build) {}
     /// Runs `f` when there is no list that was begun and that the card is not through with; none is begun meanwhile. An error: it did not come to
     /// that soon; so many were not sent yet, and so many the card had.
     fn still(&self, f: &mut dyn FnMut()) -> Result<(), [usize; 2]>;
@@ -185,12 +167,6 @@ pub(crate) struct Renderer {
     pub(crate) kept: Kept,
     pub(crate) rays: Rays,
     estimate: Estimate,
-    #[cfg(feature = "vipt-probe")]
-    probe: Option<Box<vipt::Probe>>,
-    #[cfg(feature = "vipt")]
-    pub(super) lighting: Option<Box<lighting::Lighting>>,
-    #[cfg(feature = "vipt")]
-    dither: Option<sdr_dither::Mode>,
     pub(crate) counts: Counts,
     whys: Mutex<HashMap<String, u64>>,
 }
@@ -313,12 +289,6 @@ impl Renderer {
             kept: Kept::new(space.clone()),
             rays: Rays::new(device, space.mapper())?,
             estimate: Estimate::default(),
-            #[cfg(feature = "vipt-probe")]
-            probe: vipt::Probe::enabled(),
-            #[cfg(feature = "vipt")]
-            lighting: lighting::Lighting::enabled(),
-            #[cfg(feature = "vipt")]
-            dither: sdr_dither::Mode::requested(),
             uploads: Uploads::new(device),
             queries: Queries::default(),
             device: device.clone(),
@@ -436,6 +406,7 @@ impl Renderer {
     pub(crate) fn frame(&self) {
         super::card::look();
         rr::frame();
+        vipt::frame(self);
         if !self.ends.frame(Instant::now(), |when| self.lists.through(when)) {
             return;
         }
@@ -490,7 +461,7 @@ impl Renderer {
             n(&c.changes),
             n(&c.entered),
             n(&c.handed)
-        )
+        ) + &vipt::line()
     }
 }
 
@@ -671,13 +642,12 @@ pub(crate) struct Recorder {
     state: usize,
     targets: Targets,
     /// The targets bound in the list are the context's (views and depth's sampled byte).
-    #[cfg(feature = "vipt")]
-    fresh_mrt: bool,
     targets_of: Option<([usize; 9], u32)>,
     bound: Vec<Bound>,
     /// The engine's pipeline record of the last draw, and the program of the API object in use.
     object: usize,
     program: Option<(usize, Arc<Program>)>,
+    vipt: paths::Segment,
     /// Recent programs by API object, so alternating pipelines need no lookup each time (cleared between segments).
     program_cache: [Option<(usize, Arc<Program>)>; 16],
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
@@ -729,19 +699,9 @@ use transfer::{Asking, Queries, Uploads};
 mod structures;
 #[path = "estimate.rs"]
 pub(crate) mod estimate;
-#[cfg(feature = "vipt-probe")]
-#[path = "vipt.rs"]
-pub(crate) mod vipt;
-#[cfg(feature = "vipt")]
-#[path = "sdr_dither.rs"]
-mod sdr_dither;
-#[cfg(feature = "vipt")]
-#[path = "vipt_lighting.rs"]
-pub(crate) mod lighting;
-#[cfg(feature = "vipt")]
-#[path = "secondary.rs"]
-pub(crate) mod secondary;
 use estimate::{Estimate, Role};
+#[path = "vipt/record.rs"]
+mod paths;
 
 impl Recorder {
     /// `compute_queue`: the context records for a compute queue.
@@ -768,8 +728,6 @@ impl Recorder {
             fixed: Fixed::default(),
             vertices: Vec::new(),
             state: 0,
-            #[cfg(feature = "vipt")]
-            fresh_mrt: false,
             targets_of: None,
             bound: Vec::new(),
             object: 0,
@@ -785,6 +743,7 @@ impl Recorder {
             ring: (0, BLOCK),
             bench: None,
             skin: None,
+            vipt: paths::Segment::default(),
             last_view: None,
             word_scratch: Vec::new(),
         })
@@ -977,12 +936,6 @@ impl Recorder {
     /// # Safety
     /// See [`Self::begin`].
     pub(crate) unsafe fn aside(&mut self, textures: &[Arc<Tex>], f: impl FnOnce(&ID3D12GraphicsCommandList7)) -> bool {
-        // SAFETY: the caller's.
-        unsafe { self.aside_numbered(textures, |list, _| f(list)) }
-    }
-
-    /// The same, with the allocator pair whose fence retires private resources.
-    pub(super) unsafe fn aside_numbered(&mut self, textures: &[Arc<Tex>], f: impl FnOnce(&ID3D12GraphicsCommandList7, usize)) -> bool {
         self.end();
         // SAFETY: the caller's.
         if !unsafe { self.begin() } {
@@ -992,24 +945,15 @@ impl Recorder {
         self.mark(clock::ASIDE, || "lists of our own".into());
         let list = self.list();
         self.tracker.emit(&list);
-        let open = self.open.as_mut().expect("begun above");
-        let number = open.number;
-        clock::parts(clock::running(), open, || f(&list, number));
+        match &mut self.open {
+            Some(open) => clock::parts(clock::running(), open, || f(&list)),
+            None => f(&list),
+        }
         textures.iter().for_each(|t| self.tracker.after_visit(t, Range::whole(t)));
         self.tracker.memory();
         self.worked = true;
         self.end();
         true
-    }
-
-    #[cfg(feature = "vipt")]
-    pub(super) fn saw_picture(&self, input: lighting::Input) {
-        let r = self.shared();
-        if let Some(light) = &r.lighting
-            && let Some(open) = &self.open
-        {
-            light.observe(r, open.number, input);
-        }
     }
 
     /// The number of the list begun last ([`Open::name`]).
@@ -1027,6 +971,7 @@ impl Recorder {
         self.program = None;
         self.program_cache = std::array::from_fn(|_| None);
         self.object = 0;
+        self.vipt = paths::Segment::default();
     }
 
     /// The bits raised for a draw or dispatch, after the passes that want to be called were; and those before that.
@@ -1173,18 +1118,15 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
             };
+            if vipt::open() {
+                self.vipt_lamps(work);
+            }
             if !self.arguments(&list, Pipe::Graphics, made, quad) {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(Pipe::Graphics, "LEFT OUT (arguments)", None, None, None);
                 return;
             }
-            let pixel = self.hashes()[2];
-            #[cfg(feature = "vipt")]
-            let restore = match (r.dither, pixel) {
-                (Some(mode), Some(hash)) => self.sdr_dither(&list, &made.plan, hash, mode),
-                _ => None,
-            };
-            if waits_for_windows(pixel, work) {
+            if waits_for_windows(self.hashes()[2], work) {
                 self.tracker.memory();
             }
             self.tracker.emit(&list);
@@ -1200,10 +1142,6 @@ impl Recorder {
                 Work::Indices { count, instances, first, base } => list.DrawIndexedInstanced(count, instances, first, base, 0),
                 Work::Groups { count } => list.DispatchMesh(count, 1, 1),
                 Work::Indirect { kind, address } => drawn = self.indirect(&list, kind, address),
-            }
-            #[cfg(feature = "vipt")]
-            if let Some((param, address)) = restore {
-                self.set(&list, 0, param, Kind::Constants, address);
             }
             slow::is_over(began, || format!("to draw with {} ({work:?})", made.past()));
             if let Some(n) = counted {
@@ -1226,16 +1164,6 @@ impl Recorder {
             }
             self.worked = true;
             self.tally.draws += 1;
-            #[cfg(feature = "vipt")]
-            if std::mem::take(&mut self.fresh_mrt) && self.targets_of.is_some() && self.bound.len() > rr::SURFACES.len() {
-                let depth = &self.bound[rr::SURFACES.len()].tex;
-                let ids = [0, 1, 2].map(|i| self.bound[i].tex.id);
-                self.saw_picture(lighting::Input::Surfaces(depth.id, ids));
-            }
-            #[cfg(feature = "vipt-probe")]
-            if r.probe.is_some() {
-                self.probe_camera(Pipe::Graphics);
-            }
             if rr::makes() {
                 self.tell_of_rays(Pipe::Graphics);
             }
@@ -1343,6 +1271,7 @@ impl Recorder {
                 self.write_down(pipe, "LEFT OUT (no pipeline)", None, None, None);
                 return;
             };
+            let behind = if vipt::open() { self.vipt_before(pipe) } else { paths::Behind::Nothing };
             let list = self.list();
             if clock::running().is_some() || crash::on() {
                 let names = self.program.as_ref().map(|(_, p)| p.names()).unwrap_or_default();
@@ -1360,6 +1289,14 @@ impl Recorder {
                 self.worked = true;
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(pipe, "LEFT OUT (no rays)", None, None, None);
+                return;
+            }
+            if behind == paths::Behind::LeftOut {
+                self.write_down(pipe, "LEFT OUT (its light is VIPT's)", None, None, None);
+                // (It says where the camera is all the same.)
+                if rr::makes() {
+                    self.tell_of_rays(pipe);
+                }
                 return;
             }
             if let Some(program) = self.hashes()[0].filter(|p| asked_groups::counts(*p)) {
@@ -1393,29 +1330,6 @@ impl Recorder {
             }
             self.worked = true;
             self.tally.dispatches += 1;
-            #[cfg(feature = "vipt")]
-            if let Some(light) = &r.lighting
-                && rr::makes()
-            {
-                let trace = (self.hashes()[0] == Some(vipt::TRACE)).then(|| {
-                    let frame = r.space.frames();
-                    (frame, lighting::Lighting::capture(r, frame, &made.plan, &self.sets[1]))
-                });
-                if let Some(s) = &light.secondary {
-                    self.secondary_views(pipe, &made.plan, &list, s);
-                }
-                if let Some((frame, scene)) = trace {
-                    light.publish(frame, scene);
-                }
-            }
-            #[cfg(feature = "vipt-probe")]
-            if let Some(probe) = &r.probe {
-                if self.hashes()[0] == Some(vipt::TRACE) {
-                    self.probe_trace(probe, &list, &made.plan);
-                } else {
-                    self.probe_camera(pipe);
-                }
-            }
             if rr::makes() {
                 self.tell_of_rays(pipe);
             }
@@ -1423,8 +1337,14 @@ impl Recorder {
                 self.follow(&list, pipe, &made.plan, role);
             }
             if rr::makes() {
-                self.even_out(pipe);
+                if !self.vipt_mirrors() {
+                    self.even_out(pipe);
+                }
                 self.own_rays(pipe);
+            }
+            // (Last: ours go over what is there, and over what was done to it.)
+            if behind != paths::Behind::Nothing {
+                self.vipt_behind(pipe, behind);
             }
             self.smooth(pipe);
         }
@@ -1730,10 +1650,6 @@ impl Recorder {
         views[8] = ctx!(self, at::DEPTH);
         if self.targets_of != Some((views, colours)) {
             self.targets_of = None;
-            #[cfg(feature = "vipt")]
-            {
-                self.fresh_mrt = false;
-            }
             self.targets.room();
             self.bound.clear();
             let mut handles = [D3D12_CPU_DESCRIPTOR_HANDLE::default(); 8];
@@ -1763,17 +1679,7 @@ impl Recorder {
             }
             self.targets_of = Some((views, colours));
             if rr::makes() {
-                let valid = rr::targets(&formats[..colours as usize], &self.bound, r.space.frames());
-                #[cfg(feature = "vipt")]
-                {
-                    self.fresh_mrt = valid && r.lighting.is_some();
-                }
-                #[cfg(not(feature = "vipt"))]
-                let _ = valid;
-            }
-            #[cfg(feature = "vipt-probe")]
-            if let Some(probe) = &r.probe {
-                probe.targets(&formats[..colours as usize], &self.bound, r.space.frames());
+                rr::targets(&formats[..colours as usize], &self.bound, r.space.frames());
             }
         }
         self.tracker.bind(&self.bound);
@@ -1903,6 +1809,21 @@ impl Recorder {
     /// Sets a pipeline, its root signature and everything its plan names. `false`: it cannot run.
     unsafe fn arguments(&mut self, list: &ID3D12GraphicsCommandList7, pipe: Pipe, made: &Made, quad: u32) -> bool {
         let (Some(state), Some(signature)) = (made.state(), made.signature.as_ref()) else { return false };
+        // SAFETY: objects that live as long as the pipelines do; a list of ours.
+        unsafe {
+            if !self.arguments_of(list, pipe, signature, &made.plan, quad) {
+                return false;
+            }
+            if self.state != state.as_raw() as usize {
+                self.state = state.as_raw() as usize;
+                made.set(&list);
+            }
+        }
+        true
+    }
+
+    /// Sets a root signature and everything its plan names, for a pipeline that is set by the caller. `plan` stays where it is for good.
+    unsafe fn arguments_of(&mut self, list: &ID3D12GraphicsCommandList7, pipe: Pipe, signature: &ID3D12RootSignature, plan: &Plan, quad: u32) -> bool {
         let n = usize::from(pipe != Pipe::Graphics);
         // SAFETY: the caller's.
         let Some(roots) = (unsafe { pipe.roots(self.ctx) }) else {
@@ -1913,18 +1834,13 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.table(pipe, n, i, &roots) };
         }
-        // SAFETY: objects that live as long as the pipelines do; a list of ours.
+        // SAFETY: as above.
         unsafe {
-            if self.state != state.as_raw() as usize {
-                self.state = state.as_raw() as usize;
-                made.set(&list);
-            }
             if self.sets[n].signature != signature.as_raw() as usize {
                 self.sets[n].anew(signature.as_raw() as usize);
                 if n == 0 { list.SetGraphicsRootSignature(signature) } else { list.SetComputeRootSignature(signature) }
             }
         }
-        let plan = &made.plan;
         if let Some(param) = plan.system
             && !self.sets[n].system
         {

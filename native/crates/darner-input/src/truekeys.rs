@@ -580,15 +580,32 @@ fn value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 
 static READ: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
 
-/// A line of the file's section about the mouse, as the menu shows it.
-pub fn mouse(name: &str) -> Option<String> {
+/// What `ask` finds in the player's file, or else in the usual one.
+fn read<T>(ask: impl FnOnce(&str) -> T) -> T {
     // (The menu asks in every frame while it is open.)
     let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
     if read.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_millis(500)) {
         *read = Some((Instant::now(), file().and_then(|file| text_of(&file).ok())));
     }
-    let text = read.as_ref().and_then(|(_, text)| text.as_deref());
-    value(text.unwrap_or(USUAL), name).or_else(|| value(USUAL, name)).map(str::to_owned)
+    ask(read.as_ref().and_then(|(_, text)| text.as_deref()).unwrap_or(USUAL))
+}
+
+/// A line of the file's section about the mouse, as the menu shows it.
+pub fn mouse(name: &str) -> Option<String> {
+    read(|text| value(text, name).or_else(|| value(USUAL, name)).map(str::to_owned))
+}
+
+/// Whether TrueKeys plays, and its file has that key anywhere.
+pub(crate) fn uses(key: u8) -> bool {
+    on() && read(|text| names(text, key))
+}
+
+fn names(text: &str, key: u8) -> bool {
+    let words = |line: &str| {
+        let mut words = line.split('#').next().unwrap_or("").split(|c: char| !c.is_alphanumeric() && c != '_');
+        words.any(|word| crate::mnk::key(word) == Some(key))
+    };
+    text.lines().filter(|line| !line.trim_start().starts_with([';', '['])).any(words)
 }
 
 /// Changes such a line; the game has it within a second.
@@ -617,6 +634,16 @@ pub fn reset() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_is_known_which_keys_are_taken() {
+        const END: u8 = 0x23;
+        const PAGE_UP: u8 = 0x21;
+        assert!(names(USUAL, PAGE_UP), "it moves between the tabs of the game's menus");
+        assert!(!names(USUAL, END), "the usual keys leave it to `darner-pc` (`panels::for_vipt`)");
+        assert!(names("[native]\nEnd = JUMP\n", END) && names("[keys]\naim = LShift+End # ADS\n", END));
+        assert!(!names("[end]\n# End = JUMP\n;End = JUMP\nQ = JUMP # not End\n", END));
+    }
 
     #[test]
     fn it_plays_unless_the_player_wants_something_else() {

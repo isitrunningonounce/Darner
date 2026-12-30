@@ -502,7 +502,7 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
             plan.skipped.push((format!("{MENU_SECTION}.{key}"), "fixed by the environment or command line".to_owned()));
             continue;
         }
-        if extra::current(s, i) != v {
+        if extra::current(s, i) != v || extra::keeps_other(s, i, v) {
             extra::set(s, i, v);
             restart |= start_needs_restart(key);
         }

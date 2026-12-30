@@ -8,32 +8,6 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# Local diagnostic only. At runtime also requires DARNER_VIPT_PROBE=1.
-vipt-probe = []
-# Experimental lighting. Requires RR and DARNER_VIPT=1. One bounce by default.
-# DARNER_VIPT_SECONDARY=1 adds off-screen tyres. With both enabled,
-# DARNER_VIPT_OPAQUE=1 samples verified opaque base textures.
-# With all three enabled, DARNER_VIPT_BOUNCES=1..8 caps the diffuse
-# path including the first hit. Unset or invalid values select one.
-# DARNER_VIPT_GI=materials uses matched raster albedo on later hits.
-# DARNER_VIPT_GI=sky also lights verified continuation misses.
-# DARNER_VIPT_GI=lights adds one visible local light at the first hit.
-# DARNER_VIPT_GI=cells tests a conservative spatial filter for the same
-# local lights, with full traversal outside the grid. Both require depth >= 2.
-# DARNER_VIPT_GI=visible also tests the runner-up when the strongest
-# candidate is blocked. A maximum of one emitter contributes per hit.
-# DARNER_VIPT_GI=indirect uses visible and tries the second diffuse hit
-# only when the first receives no local light. Requires depth >= 2.
-# DARNER_VIPT_GI=reflections adds validated off-screen mirror hits
-# to indirect, including the primary surface's colored specular response.
-# DARNER_VIPT_SDR_DITHER=1 reduces excess final SDR composite noise.
-# Independent of lighting. 'probe' only reports the active amplitude.
-# DARNER_VIPT_TEMPORAL=1 accumulates only validated, rough screen diffuse
-# in secondary mode. No history is allocated by default.
-# In secondary mode DARNER_VIPT_SAMPLES=2 pairs opposite azimuths on
-# rough receivers. 4 uses a full 2x2 grid. The default is one screen ray.
-# The additional samples never repeat the off-screen light path.
-vipt = ["vipt-probe"]
 # The bench kit drives the program from outside (src/bench_remote): never in one for players.
 bench-remote = ["darner-input/bench-remote"]
 

@@ -363,7 +363,7 @@ pub(super) fn reset_all(s: &mut State) {
             continue;
         }
         let default = if start.key == "panel_scale" { start.values.iter().position(|(v, _)| *v == "100").unwrap_or(0) } else { 0 };
-        if super::extra::current(s, i) != default {
+        if super::extra::current(s, i) != default || super::extra::keeps_other(s, i, default) {
             super::extra::set(s, i, default);
         }
     }

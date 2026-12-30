@@ -219,6 +219,11 @@ impl State {
     }
 }
 
+/// Its library refused so often that it is left alone until the next start.
+pub(super) fn given_up() -> bool {
+    GIVEN_UP.load(Relaxed)
+}
+
 /// Whether the library has it, or why not.
 pub(super) fn there() -> Result<(), String> {
     if THERE.load(Relaxed) { Ok(()) } else { Err(held(&NOT_THERE).clone().unwrap_or_else(|| "DLSS is not there".into())) }
@@ -276,7 +281,7 @@ pub(super) struct View {
     /// From the world's axes to the camera's, and back.
     turned: Matrix,
     back: Matrix,
-    pub(super) eye: [f32; 3],
+    eye: [f32; 3],
     /// By how much the picture is moved.
     jitter: [f32; 2],
     /// From the camera to the picture, which is not moved here.
@@ -339,7 +344,7 @@ impl View {
 /// The formats the surfaces' targets are seen in. The first has the colours, the second how smooth they are (red) and the way they face (the other
 /// three), the third what they mirror head on, in a way
 /// of its own (`shaders/guides.hlsl`).
-pub(super) const SURFACES: [u32; 6] = [29, 28, 28, 28, 28, 28];
+const SURFACES: [u32; 6] = [29, 28, 28, 28, 28, 28];
 
 struct Surfaces {
     frame: u64,
@@ -391,31 +396,30 @@ fn size(tex: &Tex) -> [u32; 2] {
 }
 
 /// These are bound, seen in these formats, the colours first and depth behind them.
-pub(super) fn targets(formats: &[u32], bound: &[Bound], frame: u64) -> bool {
+pub(super) fn targets(formats: &[u32], bound: &[Bound], frame: u64) {
     if formats != SURFACES || bound.len() <= SURFACES.len() {
-        return false;
+        return;
     }
     let (all, depth) = (&bound[..SURFACES.len()], &bound[SURFACES.len()].tex);
     if !depth.depth() || all.iter().any(|b| size(&b.tex) != size(depth)) {
-        return false;
+        return;
     }
     let one = Surfaces { frame, depth: depth.id, size: size(depth), textures: [0, 1, 2].map(|i| Arc::downgrade(&all[i].tex)) };
     let mut told = held(&TOLD);
     told.surfaces.retain(|s| s.depth != one.depth);
     keep(&mut told.surfaces, one);
-    true
 }
 
 /// The draw that writes how everything moved: its programs.
-pub(super) const MOVED: [u64; 2] = [0x4adc_feaa_24ae_6450, 0x9ab9_6b7a_002d_6ac8];
+const MOVED: [u64; 2] = [0x4adc_feaa_24ae_6450, 0x9ab9_6b7a_002d_6ac8];
 /// Dispatches that trace what is mirrored.
-pub(super) const TRACED: [u64; 2] = [0x7168_dd78_1ca7_efb9, 0xfd83_93c7_f4e0_e3da];
+const TRACED: [u64; 2] = [0x7168_dd78_1ca7_efb9, 0xfd83_93c7_f4e0_e3da];
 /// What reads the traced light: a draw's program before its pixels, those of its pixels, and a dispatch.
 const FILTERED: u64 = 0x66d4_8483_2187_660b;
 const FILTERED_PIXELS: [u64; 2] = [0xb0b1_3939_3368_8a5a, 0x791a_92af_b55b_daf6];
-pub(super) const FILTERED_GROUPS: u64 = 0x6338_1c32_50b2_87fa;
+const FILTERED_GROUPS: u64 = 0x6338_1c32_50b2_87fa;
 /// Where depth is among what every program can read.
-pub(super) const DEPTH: (u8, u32) = (0, 94);
+const DEPTH: (u8, u32) = (0, 94);
 
 impl Recorder {
     /// The last draw or dispatch may be one of those that say something of the camera or of traced light.
@@ -464,10 +468,6 @@ impl Recorder {
             } else {
                 size(&depth)
             };
-            #[cfg(feature = "vipt")]
-            if r.lighting.is_some() {
-                self.saw_picture(super::recorder::lighting::Input::Camera(depth.id, picture, view));
-            }
             let mut told = held(&TOLD);
             keep(&mut told.cameras, Camera { frame, depth: depth.id, size: picture, drawn, view });
             if let Some([Some(far), Some(whose)]) = mirrored {
@@ -500,7 +500,7 @@ pub(super) struct Wanted<'a> {
 /// What there is for it.
 pub(super) struct Found {
     pub(super) view: View,
-    pub(super) surfaces: [Arc<Tex>; 3],
+    surfaces: [Arc<Tex>; 3],
     mirrored: Option<[Arc<Tex>; 2]>,
     /// What stands before the surfaces.
     glass: Option<glass::Pane>,
@@ -516,51 +516,6 @@ pub(super) struct Found {
 }
 
 impl Found {
-    /// Ordinary RR tolerates nearby frames. Lighting may only combine inputs
-    /// positively identified in this frame, including the selected camera.
-    #[cfg(feature = "vipt")]
-    pub(super) fn missing(&self, frame: u64, size: [u32; 2]) -> u32 {
-        let told = held(&TOLD);
-        let depth = self.depth.id;
-        let same = |w: &Weak<Tex>, t: &Arc<Tex>| w.ptr_eq(&Arc::downgrade(t));
-        let camera = told.cameras.iter().any(|c| c.frame == frame && c.depth == depth && c.size == size && c.view == self.view);
-        let surfaces = told.surfaces.iter().any(|s| s.frame == frame && s.depth == depth && s.size == size
-            && s.textures.iter().zip(&self.surfaces).all(|(w,t)| same(w,t)));
-        let mirrored = self.mirrored.as_ref().is_some_and(|m| told.mirrored.iter().any(|s| s.frame == frame && s.depth == depth && s.size == size
-            && s.textures.iter().zip(m).all(|(w,t)| same(w,t))));
-        let glass = self.glass.as_ref().is_none_or(|p| told.glass.as_ref().is_some_and(|g| g.frame == frame && same(&g.layer,&p.layer)));
-        let water = self.water.as_ref().is_none_or(|p| told.water.as_ref().is_some_and(|w| w.frame == frame && same(&w.textures[0],&p.textures[0])));
-        [camera, surfaces, mirrored, glass, water].into_iter().enumerate().fold(0, |mask, (i, ready)| mask | (u32::from(!ready) << i))
-    }
-
-    #[cfg(feature = "vipt")]
-    pub(super) fn history_vectors(&self, size: [u32; 2]) -> Option<(&ID3D12Resource, DXGI_FORMAT)> {
-        let v = &self.vectors;
-        if !self.exact || [v.title.width as u32, v.title.height] != size || v.title.samples > 1 {
-            return None;
-        }
-        let format = v.view_format(0, false, 0)?;
-        if !matches!(format, 16 | 34 | 37) {
-            return None;
-        }
-        Some((&v.resource, DXGI_FORMAT(format as i32)))
-    }
-
-    #[cfg(feature = "vipt")]
-    pub(super) fn history_projection(&self, old: &View) -> (Matrix, [f32; 2]) {
-        (motion::to_before(&self.view, old), old.jitter)
-    }
-
-    #[cfg(feature = "vipt")]
-    pub(super) fn lighting_words(&self, size: [u32; 2], tick: u32, exposure: f32) -> [u32; 20] {
-        let mut w = [0; 20];
-        w[..18].copy_from_slice(&words(size, &self.view, false, false));
-        w[2] = tick;
-        w[3] = exposure.to_bits();
-        w[18..].copy_from_slice(&self.view.jitter.map(f32::to_bits));
-        w
-    }
-
     /// All that is read of the engine's.
     pub(super) fn textures(&self) -> impl Iterator<Item = &Arc<Tex>> {
         self.surfaces.iter().chain(self.mirrored.iter().flatten()).chain(self.glass.iter().flat_map(glass::Pane::textures)).chain(self.water.iter().flat_map(water::Sea::textures))
@@ -684,7 +639,7 @@ const PROGRAM: &[u8] = include_bytes!("../../shaders/guides.dxil");
 const WORDS: usize = 18;
 
 /// Colours; what is mirrored head on; the way surfaces face and how rough they are; how far what they mirror is.
-pub(super) const FORMATS: [DXGI_FORMAT; 4] = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16_FLOAT];
+const FORMATS: [DXGI_FORMAT; 4] = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16_FLOAT];
 pub(super) type Guides = [ID3D12Resource; 4];
 
 #[derive(Default)]

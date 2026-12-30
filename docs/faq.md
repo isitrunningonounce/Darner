@@ -109,3 +109,10 @@ Use **F1 > Zip logs for a bug report** (on the bar under the list; or `darner.ex
 
 ### 14. How do I know a new version is out?
 At each start darner checks once whether a newer release exists; if so, the console and a line at the top of the picture say so. Nothing is downloaded. `DARNER_UPDATE_CHECK=0` turns it off. See [Releases](releases.md).
+
+---
+
+### 15. What is VIPT, and why does End change the picture?
+**F1 > Graphics > VIPT — Experimental** (off by default) replaces the game's own light with path traced light. It needs an NVIDIA RTX card, ray tracing, DLSS and Ray Reconstruction, and costs many FPS. The row says whether it is on, or what is missing.
+- **End** turns it off and on again while you play, until the next start. A note at the top says when its light is there: at once within a minute after it was turned off, else after a few seconds (the first time a minute or more). **Shift + End** shows the game's own light on the left half of the picture and VIPT's on the right, and turns VIPT on for that if it is off. The row **VIPT: compare** does the same.
+- Both do nothing until VIPT has been on since the start, while the F1 menu is open, or when you have End for something else (key bindings of either keyboard mode, `controls.ini`, a trainer hotkey, also one with Ctrl or Shift). The number pad's End is never taken.

@@ -51,8 +51,6 @@ struct Batch {
 }
 
 struct Build {
-    #[cfg(feature = "vipt")]
-    top: Option<secondary::Build>,
     to: u64,
     of: Inputs,
     again: bool,
@@ -314,38 +312,11 @@ impl Recorder {
         let needs = notes + 512 + descriptions + geometries.iter().map(|g| g.unpacked().iter().sum::<u64>()).sum::<u64>();
         // SAFETY: the caller's.
         unsafe { self.make_room(batch, needs, job.to) }?;
-        let mut build = Build {
-            #[cfg(feature = "vipt")]
-            top: None,
-            to: job.to, of: job.of, again, instances, geometries: Vec::with_capacity(geometries.len()), notes: 0, size: None,
-        };
+        let mut build = Build { to: job.to, of: job.of, again, instances, geometries: Vec::with_capacity(geometries.len()), notes: 0, size: None };
         let triangles: u32 = geometries.iter().map(Geometry::triangles).sum();
         let kept = if top { 4 * u64::from(job.of.count) } else { 4 * (geometries.len() as u64 + 2) + 36 * u64::from(triangles) };
-        #[cfg(feature = "vipt")]
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let is = Built {
-            #[cfg(feature = "vipt")]
-            allocation: if top && r.lighting.is_some() { NEXT.fetch_add(1, Relaxed) } else { 0 },
-            #[cfg(feature = "vipt-probe")]
-            instances: if top { job.of.count } else { 0 },
-            flags: job.of.wanted(),
-            sum,
-            small: again && before.is_some_and(|b| b.small),
-        };
+        let is = Built { flags: job.of.wanted(), sum, small: again && before.is_some_and(|b| b.small) };
         let place = all.built(job.to, is, kept, top);
-        #[cfg(feature = "vipt")]
-        if top && let Some(state) = r.lighting.as_ref().and_then(|l| l.secondary.as_ref()) {
-            if self.compute_queue {
-                // This slice only proves ordering on the one direct queue.
-                state.lock().unwrap_or_else(|e| e.into_inner()).async_top = true;
-            } else {
-                // 'is' still carries the serial of this build. Rays::built
-                // preserves a separate, stable allocation ID in the renderer.
-                build.top = Some(secondary::Build {
-                    address: job.to, frame: r.space.frames(), serial: is.allocation, place, count: job.of.count,
-                });
-            }
-        }
 
         let mut first = 0;
         for (i, (g, &[mut numbers_at, mut corners_at])) in geometries.iter().zip(&places).enumerate() {
@@ -549,10 +520,6 @@ impl Recorder {
                     InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
                 });
                 list.BuildRaytracingAccelerationStructure(&desc, size.as_ref().map(std::slice::from_ref));
-                #[cfg(feature = "vipt")]
-                if let (Some(top), Some(open)) = (b.top, &self.open) {
-                    r.lists.secondary_build(open.number, top);
-                }
             }
             rays::barrier(&list);
             for b in batch.builds.iter().filter(|b| b.of.kind == TOP) {

@@ -254,25 +254,11 @@ impl Geometry {
 /// What a structure was built as.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Built {
-    #[cfg(feature = "vipt")]
-    pub(super) allocation: u64,
-    #[cfg(feature = "vipt-probe")]
-    pub(super) instances: u32,
     pub(super) flags: u32,
     /// See [`Inputs::sum`].
     pub(super) sum: u64,
     /// Made smaller since.
     pub(super) small: bool,
-}
-
-#[cfg(feature = "vipt")]
-impl Built {
-    pub(super) fn in_allocation(mut self, previous: Option<Built>) -> Self {
-        if self.allocation != 0 && let Some(old) = previous.filter(|b| b.allocation != 0) {
-            self.allocation = old.allocation;
-        }
-        self
-    }
 }
 
 /// Memory of one structure.
@@ -548,12 +534,6 @@ impl Rays {
         self.fading.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Bounds for checked reads from the shared geometry pool.
-    #[cfg(feature = "vipt")]
-    pub(super) fn pool_end(&self) -> u32 {
-        self.pool.end().min(u64::from(u32::MAX)) as u32
-    }
-
     /// The card's address of the pool, and what programs that look instances up in it want to know of the structures' memory.
     pub(super) fn pool(&self) -> u64 {
         self.pool.va
@@ -756,11 +736,6 @@ impl Rays {
             let bytes = if top { beside + beside / 4 } else { beside };
             t.beside = self.pool.take(bytes).ok().map(|place| (place, bytes));
         }
-        // The build list and the consumers can be recorded by different
-        // threads in either order. The allocation (Taken) stays the same
-        // through a rebuild. A new piece at the same VA has no prior build.
-        #[cfg(feature = "vipt")]
-        let built = built.in_allocation(t.built);
         t.built = Some(built);
         let place = t.beside.map(|(place, _)| place as u32);
         // (No instance can be of a structure of instances. One that is still said to be of what lay here before is left out: with it the card's builder

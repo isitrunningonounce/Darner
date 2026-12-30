@@ -43,10 +43,6 @@ use crate::d3d::err;
 use crate::system::pieces;
 use crate::title::get;
 
-#[cfg(feature = "vipt")]
-#[path = "vipt_files.rs"]
-pub(super) mod vipt_files;
-
 /// Slots of the title's records (`view_heap_layout.hlsli`: the numbers are built into the programs).
 pub(crate) const TITLE: u32 = 606_782;
 /// A view of nothing.
@@ -426,8 +422,6 @@ pub(crate) struct Views {
     /// Which slots wait for a texture of the files ([`COMING`]). Whoever writes one has [`Places::making`] of the slot.
     waits: Box<[AtomicU8]>,
     keeps: Box<[Mutex<HashMap<u32, Keep>>]>,
-    #[cfg(feature = "vipt")]
-    captured_files: vipt_files::Watchers,
     /// What was written over, until no list reads it.
     old: Mutex<VecDeque<(u64, Keep)>>,
     frame: AtomicU64,
@@ -484,8 +478,6 @@ impl Views {
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
             keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
-            #[cfg(feature = "vipt")]
-            captured_files: Default::default(),
             old: Mutex::new(VecDeque::new()),
             frame: AtomicU64::new(0),
             went: AtomicU64::new(0),
@@ -890,10 +882,6 @@ impl Views {
             Some(k) => shard.insert(slot, k),
             None => shard.remove(&slot),
         };
-        #[cfg(feature = "vipt")]
-        if matches!(before, Some(Keep::File(_))) {
-            self.captured_files.changed(slot, &before);
-        }
         drop(shard);
         if let Some(k) = before {
             self.old.lock().unwrap_or_else(|e| e.into_inner()).push_back((self.frame.load(Relaxed), k));
@@ -1534,13 +1522,10 @@ impl Views {
         }
         let before = {
             let mut shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
-            let before = match what {
+            match what {
                 Some(t) => shard.insert(slot, Keep::File(t)),
                 None => shard.remove(&slot),
-            };
-            #[cfg(feature = "vipt")]
-            self.captured_files.changed(slot, &before);
-            before
+            }
         };
         self.waits_for(slot, coming);
         if let Some(k) = before {
@@ -1641,6 +1626,11 @@ impl Views {
                 );
             }
         }
+    }
+
+    /// The card's address of the shifts (t253), for programs with a root signature of their own.
+    pub(super) fn shifts_at(&self) -> u64 {
+        self.shifts.va
     }
 
     pub(crate) fn frame(&self) {

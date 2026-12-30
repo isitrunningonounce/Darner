@@ -138,10 +138,7 @@ impl Pass {
             },
             D3D12_ROOT_PARAMETER1 {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
-                Anonymous: D3D12_ROOT_PARAMETER1_0 { DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 {
-                    NumDescriptorRanges: if writes == 0 { 1 } else { 2 },
-                    pDescriptorRanges: ranges.as_ptr(),
-                } },
+                Anonymous: D3D12_ROOT_PARAMETER1_0 { DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 { NumDescriptorRanges: 2, pDescriptorRanges: ranges.as_ptr() } },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
             },
         ];

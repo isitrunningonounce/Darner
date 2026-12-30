@@ -56,16 +56,25 @@ pub(super) fn room(bytes: u64) -> u64 {
     of(bytes.saturating_sub(more()))
 }
 
-/// What `DARNER_CARD_RESERVE_MB` asks for beyond [`SHORT`].
+/// Bytes that something of ours is about to take in one piece, and is to find free ([`ask`]).
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// So much is to become free soon, on top of the usual (0: no more). Whoever fills the card leaves it alone, and textures nobody shows make room.
+pub(super) fn ask(bytes: u64) {
+    ASKED.store(bytes, Relaxed);
+}
+
+/// What `DARNER_CARD_RESERVE_MB` asks for beyond [`SHORT`], and what is asked for now ([`ask`]).
 pub(super) fn more() -> u64 {
     static MORE: OnceLock<u64> = OnceLock::new();
-    *MORE.get_or_init(|| {
+    let said = *MORE.get_or_init(|| {
         let Some(said) = std::env::var("DARNER_CARD_RESERVE_MB").ok().filter(|said| !said.trim().is_empty()) else { return 0 };
         beyond(&said).unwrap_or_else(|| {
             tracing::warn!("DARNER_CARD_RESERVE_MB={said}: it has to be a number from {} to {RESERVE_MOST}; it stays at {0}", SHORT >> 20);
             0
         })
-    })
+    });
+    said + ASKED.load(Relaxed)
 }
 
 /// How much more than [`SHORT`] so many MiB are; none: that is no number we take.

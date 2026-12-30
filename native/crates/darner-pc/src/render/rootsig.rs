@@ -66,8 +66,6 @@ pub fn build(stages: &[(Stage, &Bindings)], inputs: bool) -> Result<Signature, S
         };
         plan.raw_srvs = b.raw_srvs.iter().map(raw).collect();
         let structure = |s: &Structure| TableStructure {
-            #[cfg(feature = "vipt-probe")]
-            register: s.register,
             slot: s.slot,
             entry: s.entry,
             param: params.view(stage, D3D12_ROOT_PARAMETER_TYPE_SRV, s.register),
@@ -489,49 +487,6 @@ pub(crate) mod tests {
             let mut wrong = build(&stages, false).unwrap();
             change(&mut wrong.plan);
             assert!(std::panic::catch_unwind(|| assert_agrees(&wrong, &stages)).is_err());
-        }
-    }
-
-    // The usual signature check compares the plan to the pack. A wrong table entry
-    // in the pack can still agree with its own signature. Check the entries against
-    // shaders/replace/f22a76fcb967ee59.compute.views (eight dwords per entry).
-    #[test]
-    #[ignore = "needs a Native pack with host ray queries"]
-    fn screen_probe_trace_keeps_the_two_near_scenes_and_the_far_scene_distinct() {
-        let pack = Pack::open(&real()).unwrap();
-        let trace = pack.find(0xf22a_76fc_b967_ee59, Stage::Compute).unwrap();
-        let stages = [(Stage::Compute, trace.bindings.as_ref())];
-        let made = build(&stages, false).unwrap();
-        assert_agrees(&made, &stages);
-        let params = read_back(&made.bytes).0;
-        let scenes = made.plan.stages[0].structures.iter().map(|s| (params[s.param as usize].register, s.slot, s.entry)).collect::<Vec<_>>();
-        assert_eq!(scenes, [(248, 1, 1), (249, 1, 3), (250, 1, 6)]);
-    }
-
-    // 34fb51b8a0312e82.compute.tabled and the two listed diffuse outputs in
-    // the HLSL. The latter are looked up by slot, even in a tabled pack.
-    #[test]
-    #[ignore = "needs a Native pack with tabled compute bindings"]
-    fn screen_probe_resolve_keeps_diffuse_slots_apart_from_the_tabled_outputs() {
-        let pack = Pack::open(&real()).unwrap();
-        let resolve = pack.find(0x34fb_51b8_a031_2e82, Stage::Compute).unwrap();
-        let b = resolve.bindings.as_ref();
-        let stages = [(Stage::Compute, b)];
-        let made = build(&stages, false).unwrap();
-        assert_agrees(&made, &stages);
-        let previous_view = b.cbvs.iter().find(|c| c.register == 131).unwrap();
-        assert_eq!((previous_view.slot, previous_view.entry), (1, 27));
-        for (register, entry) in [(5, 14), (12, 3)] {
-            let (_, view) = b.srvs.iter().find(|(r, _)| *r == register).unwrap();
-            assert_eq!((view.slot, view.entry), (1, entry));
-        }
-        for entry in [22, 23] {
-            assert!(made.plan.slot_entries.contains(&(1, entry)));
-            assert!(!b.uavs.iter().any(|(_, v)| (v.slot, v.entry) == (1, entry)));
-        }
-        for (register, entry) in [(6, 24), (7, 25)] {
-            let (_, view) = b.uavs.iter().find(|(r, _)| *r == register).unwrap();
-            assert_eq!((view.slot, view.entry), (1, entry));
         }
     }
 

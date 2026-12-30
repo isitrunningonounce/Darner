@@ -83,8 +83,6 @@ pub struct TableRawSrv {
 /// pool each instance's are, as a root unordered view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableStructure {
-    #[cfg(feature = "vipt-probe")]
-    pub register: u8,
     pub slot: u8,
     pub entry: u32,
     pub param: u32,
