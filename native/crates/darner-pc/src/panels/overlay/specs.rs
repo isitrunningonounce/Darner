@@ -6,6 +6,7 @@ use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
 use windows_sys::Win32::System::SystemInformation::{GetSystemFirmwareTable, RSMB};
 
 use crate::render;
+use darner_core::i18n::format as tf;
 
 /// What does not change.
 struct Fixed {
@@ -184,14 +185,14 @@ pub(super) fn lines(memory: u64) -> Vec<String> {
     let clock = match (performance(), f64::from(f.megahertz) / 1000.0) {
         (_, 0.0) => String::new(),
         (Some(percent), usual) => format!("{:.2} GHz  ", usual * percent / 100.0),
-        (None, usual) => format!("base {usual:.2} GHz  "),
+        (None, usual) => format!("{}  ", tf("panel.base_clock", &[&format_args!("{usual:.2}")])),
     };
     let sticks = match f.memory {
-        Some((0, n)) => format!("  {n} sticks"),
-        Some((fast, n)) => format!("  {fast} MT/s  {n} sticks"),
+        Some((0, n)) => format!("  {}", tf("panel.sticks", &[&n])),
+        Some((fast, n)) => format!("  {fast} MT/s  {}", tf("panel.sticks", &[&n])),
         None => String::new(),
     };
-    let mut lines = vec![format!("CPU {}", f.processor), format!("CPU {clock}{} threads", f.threads), format!("RAM {:.0} GB{sticks}", gigabytes(memory))];
+    let mut lines = vec![format!("CPU {}", f.processor), format!("CPU {clock}{}", tf("panel.threads", &[&f.threads])), format!("RAM {:.0} GB{sticks}", gigabytes(memory))];
     lines.extend(render::card_name().map(|name| format!("GPU {}  {:.0} GB", card(&name), gigabytes(render::card_memory()))));
     lines
 }

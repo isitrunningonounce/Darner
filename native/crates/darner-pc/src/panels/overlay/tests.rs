@@ -278,3 +278,11 @@ fn pictures_of_every_size() {
         }
     }
 }
+
+/// The names of what holds a frame up are catalog keys, not fixed English words.
+#[test]
+fn the_held_up_names_are_in_the_catalog() {
+    for &(_, _, key, _) in HELD.iter() {
+        assert!(darner_core::i18n::lookup(key).is_some(), "{key}");
+    }
+}
