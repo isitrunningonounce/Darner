@@ -441,6 +441,16 @@ pub(crate) fn show(mut command: Command, look: &'static Look) -> Outcome {
     }
 }
 
+/// `what` in one line where that `fits`, else in two that do, as alike in length as its words allow; in one again if there are none.
+fn in_two(what: &str, fits: impl Fn(&str) -> bool) -> Vec<&str> {
+    if fits(what) {
+        return vec![what];
+    }
+    let halves = what.match_indices(' ').map(|(at, _)| (&what[..at], &what[at + 1..]));
+    let best = halves.filter(|(a, b)| fits(a) && fits(b)).min_by_key(|(a, b)| a.chars().count().abs_diff(b.chars().count()));
+    best.map_or_else(|| vec![what], |(a, b)| vec![a, b])
+}
+
 mod window {
     use super::{CHOICE, ENDED, HOVER, Ordering, Progress, START_WHEN_DONE, lines, look, progress, stays_open};
     use std::time::Instant;
@@ -474,6 +484,8 @@ mod window {
     const GAP: i32 = 12;
     /// The font size and letter spacing of the two big buttons' labels ([`pill`]).
     const BIG: i32 = 14;
+    /// The height of a line of the box's label, which has two where one is too long.
+    const LINE: i32 = 17;
 
     /// The width of `what` as [`text`] draws it, at 96 dots an inch.
     fn label_width(what: &str, size: i32, bold: bool, spacing: i32) -> i32 {
@@ -512,7 +524,6 @@ mod window {
         (boxed, [MARGIN, quit[1], quit[0] - GAP, quit[3]])
     }
     const DT_LEFT: u32 = 0x0;
-    const DT_CENTER: u32 = 0x1;
     const DT_RIGHT: u32 = 0x2;
     const DT_VCENTER: u32 = 0x4;
     const DT_SINGLELINE: u32 = 0x20;
@@ -723,14 +734,17 @@ mod window {
             let r = rect(at);
             let radius = (r.bottom - r.top) / 2;
             let upper = label.to_uppercase();
+            // (Not DT_CENTER: that leaves the space between the letters out, and a long label stood several pixels too far right.)
+            let left = (at[0] + at[2] - label_width(&upper, size, true, 1) + 1) / 2;
+            let at = [left, at[1], at[2], at[3]];
             if on {
                 let lift = if hot { 0.22 } else { 0.0 };
                 let (a, b) = (mix(theme().pink, theme().lift, lift), mix(theme().cyan, theme().lift, lift));
                 rounded(dc, &r, radius, || gradient(dc, &r, a, b));
-                text(dc, &upper, at, size, true, theme().on_accent, DT_CENTER | DT_VCENTER, 1);
+                text(dc, &upper, at, size, true, theme().on_accent, DT_LEFT | DT_VCENTER, 1);
             } else {
                 outline(dc, &r, radius, if hot { theme().text } else { ink }, scaled(2), hot.then_some(theme().row_hi));
-                text(dc, &upper, at, size, true, if hot { theme().text } else { ink }, DT_CENTER | DT_VCENTER, 1);
+                text(dc, &upper, at, size, true, if hot { theme().text } else { ink }, DT_LEFT | DT_VCENTER, 1);
             }
         }
     }
@@ -763,8 +777,14 @@ mod window {
             } else {
                 outline(dc, &r, radius, if hot { theme().pink } else { theme().label }, 2, Some(if hot { theme().row_hi } else { theme().bg }));
             }
-            let label = [box_at[2] + 10, row[1], row[2], row[3]];
-            text(dc, super::tr("preload.start_when_done"), label, 13, false, if hot || on { theme().text } else { theme().label }, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS, 0);
+            let label = super::tr("preload.start_when_done");
+            let (left, ink) = (box_at[2] + 10, if hot || on { theme().text } else { theme().label });
+            let lines = super::in_two(label, |part| label_width(part, 13, false, 0) < row[2] - left);
+            let (count, mid) = (lines.len() as i32, (row[1] + row[3]) / 2);
+            for (i, line) in (0..).zip(lines) {
+                let top = mid - count * LINE / 2 + i * LINE;
+                text(dc, line, [left, top, row[2], top + LINE], 13, false, ink, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS, 0);
+            }
         }
     }
 
@@ -1075,6 +1095,16 @@ mod tests {
         assert_eq!((l.pink, l.cyan), (d.pink, d.cyan));
         assert!(contrast(l.bg, (255, 255, 255)) < contrast(d.bg, (255, 255, 255)));
         assert!(contrast(l.text, l.bg) > 10.0);
+    }
+
+    #[test]
+    fn a_long_label_goes_in_two_lines() {
+        let fits = |most: usize| move |part: &str| part.chars().count() <= most;
+        assert_eq!(in_two("Start the game", fits(20)), ["Start the game"]);
+        assert_eq!(in_two("Lancer le jeu à la fin du préchargement", fits(30)), ["Lancer le jeu à la", "fin du préchargement"]);
+        // No place to part it, or not enough room for two either: it is cut at its end, as before.
+        assert_eq!(in_two("预编译完成后启动游戏", fits(4)), ["预编译完成后启动游戏"]);
+        assert_eq!(in_two("Start the game", fits(3)), ["Start the game"]);
     }
 
     #[test]
