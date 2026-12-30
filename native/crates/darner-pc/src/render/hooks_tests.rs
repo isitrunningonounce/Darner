@@ -197,6 +197,9 @@ const ROOM_SMALL: usize = 0x325_E7E1;
 const ROOM_LEAST_CODE: &[u8] = &[0x48, 0xC7, 0x05, 0x72, 0x20, 0x1C, 0x05, 0, 0, 0xA0, 0x0F];
 const ROOM_SMALL_CODE: &[u8] = &[0xB8, 0, 0, 0xA0, 0x0F];
 const FIT_CODE: &[u8] = &[0xB8, 0x00, 0x20, 0x00, 0x00, 0xC3];
+/// Where the engine says how many structures of files may be new in a frame: (`movzx eax, cl`,) `shl eax, 8`, `add eax, 256`(, `ret`).
+const FILES_NEW_FIT: usize = 0x16E_F80F - 3;
+const FILES_NEW_FIT_CODE: &[u8] = &[0x0F, 0xB6, 0xC1, 0xC1, 0xE0, 0x08, 0x05, 0x00, 0x01, 0x00, 0x00, 0xC3];
 const MATERIALS_USED: usize = 0x840_D918;
 const BYTES_MOST: usize = 0x842_07F0;
 
@@ -293,7 +296,7 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
     assert_eq!(functions.len(), 85);
     // (The engine's allocator is only called: it goes on to the test's.)
     let there = [&[0x48, 0xB8][..], &(memory as *const () as usize).to_le_bytes(), &[0xFF, 0xE0]].concat();
-    let all = [functions, vec![(MEMORY, &*there.leak(), false), (COPIES, COPIES_CODE, false), (INSISTS, INSISTS_CODE, false), (FIT, FIT_CODE, false), (ROOM_LEAST, ROOM_LEAST_CODE, false), (ROOM_SMALL, ROOM_SMALL_CODE, false), (HEAPS_TURN, HEAPS_TURN_CODE, true), (HEAPS_TURNED_TOO, HEAPS_TURNED_TOO_CODE, false), (HEAPS_TURNED, HEAPS_TURNED_CODE, false), (DESCRIBE_DRAW, HEAPS_TURN_CODE, true), (DESCRIBES, DESCRIBES_CODE, false)]].concat();
+    let all = [functions, vec![(MEMORY, &*there.leak(), false), (COPIES, COPIES_CODE, false), (INSISTS, INSISTS_CODE, false), (FIT, FIT_CODE, false), (FILES_NEW_FIT, FILES_NEW_FIT_CODE, false), (ROOM_LEAST, ROOM_LEAST_CODE, false), (ROOM_SMALL, ROOM_SMALL_CODE, false), (HEAPS_TURN, HEAPS_TURN_CODE, true), (HEAPS_TURNED_TOO, HEAPS_TURNED_TOO_CODE, false), (HEAPS_TURNED, HEAPS_TURNED_CODE, false), (DESCRIBE_DRAW, HEAPS_TURN_CODE, true), (DESCRIBES, DESCRIBES_CODE, false)]].concat();
     let all = [all, on256::places().into_iter().map(|(place, was)| (place, was, false)).collect()].concat();
     let base = image(&all, &[0xA94_3AA8, 0xA94_37B0, 0x75E_7408, FRAMES, SIZES, LISTS_GONE, TRANSIENT, MATERIALS, FRAME_HEAPS, COUNTED, COUNT, VIEW_POOL, MATERIALS_USED, BYTES_MOST]);
     BASE.store(base, Relaxed);
@@ -690,6 +693,9 @@ fn structures(d: &mut Desk, base: usize, b: usize) {
     // SAFETY: code of the image, looked at.
     let room = unsafe { [get::<u32>(base + ROOM_LEAST + 7), get(base + ROOM_SMALL + 1)] };
     assert_eq!(room.map(|bytes| bytes >> 20), [500; 2], "as much room for structures as on the larger console");
+    // (Which console it is depends on the card and on what other tests say; `rays::tests` has each one's.)
+    let new_files = [0u8, 1].map(|loads| at_place!(FILES_NEW_FIT, fn(u8) -> u32)(loads));
+    assert!([[32, 64], [64, 128]].contains(&new_files), "new structures of files in a frame, while the player plays and while a place loads: {new_files:?}");
     put(base + MATERIALS_USED, 9000u16);
     put(base + 0x840_D8E8, 256u32);
     put(base + 0x840_D908, 256u32);
