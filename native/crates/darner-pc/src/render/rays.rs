@@ -455,7 +455,7 @@ impl Taken {
 }
 
 /// Room for builds to work in, at first. A build that needs more gets it.
-const BENCH: u64 = 32 << 20;
+const BENCH: u64 = 64 << 20;
 
 /// A buffer builds work in, of at least [`BENCH`] bytes.
 #[derive(Clone)]

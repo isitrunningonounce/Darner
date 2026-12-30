@@ -634,9 +634,9 @@ fn two_recorders_build() {
         other.build(&second.0, &second.1, &[]);
     }
     let counts = &s.d.r.rays.counts;
-    assert_eq!((counts.benches.load(Relaxed), counts.bench_bytes.load(Relaxed)), (1, 32 << 20));
+    assert_eq!((counts.benches.load(Relaxed), counts.bench_bytes.load(Relaxed)), (1, 64 << 20));
     other.end();
-    s.d.r.rays.bench((32 << 20) + 1, u64::MAX - 7).unwrap();
+    s.d.r.rays.bench((64 << 20) + 1, u64::MAX - 7).unwrap();
     (0..20).for_each(|_| s.d.r.rays.frame());
     s.d.rec.end();
     for three in many.chunks(3) {
