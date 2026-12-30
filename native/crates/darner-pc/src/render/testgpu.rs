@@ -36,6 +36,7 @@ pub(crate) fn committed(device: &ID3D12Device, heap: D3D12_HEAP_TYPE, bytes: u64
 
 impl Gpu {
     /// `None` without a card (the test passes by). `HUSTLER_WARP=1`: Windows' own device in software, and nothing goes to the card.
+    /// `HUSTLER_D3D_RUNTIME=<folder>` with that: by the newer runtime there (version 620), as the program has it.
     pub(crate) fn get() -> Option<Gpu> {
         // SAFETY: plain creations.
         unsafe {
@@ -48,6 +49,22 @@ impl Gpu {
                 }
             }
             let mut device: Option<ID3D12Device> = None;
+            if let Ok(folder) = std::env::var("HUSTLER_D3D_RUNTIME") {
+                let folder = std::ffi::CString::new(folder).unwrap();
+                let mut runtimes: Option<ID3D12SDKConfiguration1> = None;
+                D3D12GetInterface(&CLSID_D3D12SDKConfiguration, &mut runtimes).expect("a choice of runtimes");
+                let runtimes = runtimes.unwrap();
+                let factory: ID3D12DeviceFactory = runtimes.CreateDeviceFactory(620, windows::core::PCSTR(folder.as_ptr().cast())).expect("that runtime");
+                if std::env::var("HUSTLER_D3D_DEBUG").is_ok_and(|v| v == "1") {
+                    let debug: ID3D12Debug = factory.GetConfigurationInterface(&CLSID_D3D12Debug).expect("its debug layer");
+                    debug.EnableDebugLayer();
+                }
+                let adapter = CreateDXGIFactory1::<IDXGIFactory4>().unwrap().EnumWarpAdapter::<IDXGIAdapter1>().expect("the software device");
+                factory.CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_1, &mut device).expect("a device of that runtime");
+                let device: ID3D12Device = device?;
+                let queue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() }).ok()?;
+                return Some(Gpu { device, queue });
+            }
             let software: Option<IDXGIAdapter1> =
                 std::env::var("HUSTLER_WARP").is_ok_and(|v| v == "1").then(|| CreateDXGIFactory1::<IDXGIFactory4>().unwrap().EnumWarpAdapter().expect("the software device"));
             match &software {

@@ -628,6 +628,12 @@ of ours that say their own barriers (`Recorder::aside`: the upscalers, Ray Recon
 are given the title's finished picture in the window's list, which has no tracker: `layouts::lay_open` does it there. Streamline and XeSS are given copies of
 ours, which rest in `COMMON`. `DARNER_PC_RENDER_NEAR=0` leaves everything in `COMMON`, `=1` does it with any maker's card, to compare the two.
 
+**Depth beside a second queue.** `COMMON` allows no test against depth, so the graphics queue takes depth away and back for each run of draws that only test against it. The engine only
+reads there, and lets a program of its compute queue read the same depth meanwhile, without a wait. A texture must not change its layout under a reader, and
+an AMD card unpacks depth in blocks of 8x8 on that way. `DARNER_PC_RENDER_NEAR=2` lets depth rest in `DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE` instead (`Rest::Both`), where
+the one tests and both read it: then it only moves when it is written. It is there for the dots in lit water on RX 6000 cards with five recording threads. That
+this is their cause is a guess: nobody has tried it yet on such a card, so it is off. The log warns once if a compute queue writes such depth, for which this layout is no good.
+
 ## The recorder
 
 `recorder.rs`: one for each context of the engine. It opens a list at the first command, compares the context with what the list has, and sets
@@ -1278,7 +1284,7 @@ was lost, so the log can still name them then.
 | `DARNER_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
 | `DARNER_PC_RENDER_HAIR=softer`, `=game` | F1's row "Hair": strands a pixel and a half wide at least with DLSS, or two pixels wide and blurred, as the title has them. Without it (`fine`): one pixel where DLSS makes the picture, and no blur close by (`render/hair.rs`) |
 | `DARNER_PC_RENDER_SMALL_FILES=1`, `=0` | structures for rays of the game's files are copied to a place of their real size also on cards that are not AMD's, or on none. Without it: on AMD's |
-| `DARNER_PC_RENDER_NEAR=0`, `=1` | targets and depth rest in `COMMON` also with AMD's cards, or in the graphics queue's own layout with any card ("Where targets and depth rest"), to compare |
+| `DARNER_PC_RENDER_NEAR=0`, `=1` | targets and depth rest in `COMMON` also with AMD's cards, or in the graphics queue's own layout with any card ("Where targets and depth rest"), to compare; `=2`: beside a second queue, depth rests where both queues read it ("Depth beside a second queue") |
 | `DARNER_PC_RENDER_TIMES=1`, `=2`, `=0` | the card's clock for all frames, or for none (else a few of every 3,600) |
 | `DARNER_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
 | `DARNER_PC_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |

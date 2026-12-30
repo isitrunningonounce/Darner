@@ -475,6 +475,7 @@ impl Recorder {
             };
             let whole = Range::whole(&old);
             self.tracker.visit(&old, whole);
+            self.tracker.visit_to_write(&new, whole);
             let list = self.raw_list();
             self.emit_barriers();
             for (to, from) in new.memory().into_iter().zip(old.memory()) {
@@ -486,6 +487,7 @@ impl Recorder {
                 }
             }
             self.tracker.after_visit(&old, whole);
+            self.tracker.after_visit(&new, whole);
             self.tracker.memory();
             self.worked = true;
             if r.textures.takes_place(object, &old, &new) {
@@ -538,7 +540,7 @@ impl Recorder {
         }
         at.Footprint.RowPitch = pitch;
         let sides = [(&side, [[level, 1], [slice, 1], [0, 1]])];
-        let list = self.visit(&sides);
+        let list = self.visit(&sides, false);
         let bytes = u64::from(pitch) * u64::from(rows);
         // (Whose memory that is, or until when, nobody says.)
         let shown = self.shared().space.show(to, bytes, Wants::Always("rows for the processor"));
@@ -664,7 +666,7 @@ impl Recorder {
             let part = parts(n, to_side.shape()).map(|[first, _]| [first, 1]);
             self.fits(&to_side, part[2][0], &from_spot)?;
             let to_spot = self.spot(&to_side, part.map(|p| p[0]))?;
-            let list = self.visit(&[(&to_side, part)]);
+            let list = self.visit(&[(&to_side, part)], true);
             if let Some(s) = &mut self.offload {
                 s.copy_texture_region(
                     &to_spot.resource,
@@ -707,7 +709,7 @@ impl Recorder {
             {
                 let whole = |s: &Side| parts(u32::MAX, s.shape());
                 let sides = [(&to_side, whole(&to_side)), (&from_side, whole(&from_side))];
-                let list = self.visit(&sides);
+                let list = self.visit(&sides, true);
                 if let Some(s) = &mut self.offload {
                     s.copy_resource(&a.resource, &b.resource);
                 } else {
@@ -759,7 +761,7 @@ impl Recorder {
                 }
                 cut => cut,
             };
-            let list = self.visit(&sides);
+            let list = self.visit(&sides, true);
             if let Some(s) = &mut self.offload {
                 for (a, b) in &spots {
                     s.copy_texture_region(&a.resource, a.rows, a.part, x, y, 0, &b.resource, b.rows, b.part, cut);
@@ -785,7 +787,7 @@ impl Recorder {
         }
         let side = Side::Ours(new.clone());
         let sides = [(&side, parts(u32::MAX, side.shape()))];
-        let list = self.visit(&sides);
+        let list = self.visit(&sides, true);
         if let Some(s) = &mut self.offload {
             s.copy_resource(&new.resource, file);
         } else {
@@ -880,11 +882,15 @@ impl Recorder {
         if unit(format) == bytes { Ok(()) } else { Err(format!("rows of format {format} for texels of {bytes} bytes")) }
     }
 
-    /// Brings the parts of our textures home for a copy; the list to record it in.
-    fn visit(&mut self, sides: &[(&Side, [[u32; 2]; 3])]) -> ID3D12GraphicsCommandList7 {
-        for (side, part) in sides {
+    /// Brings the parts of our textures home for a copy, `into` the first one or out of all; the list to record it in.
+    fn visit(&mut self, sides: &[(&Side, [[u32; 2]; 3])], into: bool) -> ID3D12GraphicsCommandList7 {
+        for (n, (side, part)) in sides.iter().enumerate() {
             if let Side::Ours(t) = side {
-                self.tracker.visit(t, range(*part));
+                if into && n == 0 {
+                    self.tracker.visit_to_write(t, range(*part));
+                } else {
+                    self.tracker.visit(t, range(*part));
+                }
             }
         }
         let list = self.raw_list();

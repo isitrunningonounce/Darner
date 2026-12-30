@@ -746,7 +746,7 @@ impl Recorder {
             inbox,
             said: Vec::new(),
             worked: false,
-            tracker: Tracker::default(),
+            tracker: Tracker::of(compute_queue),
             tally: Tally::default(),
             sets: Default::default(),
             tables: Default::default(),
