@@ -32,19 +32,10 @@ pub(crate) fn most() -> Option<u32> {
     [asked(), for_screen(), super::behind::most()].into_iter().flatten().min()
 }
 
-/// The player's own limit, if there is one.
+/// The player's own limit, if there is one. Nothing may let more frames through than that, in a menu either: the engine's clock goes on by at least one
+/// frame of its own limit each time, so at twice as many the pause menu and the map run at twice their speed (issue 1416).
 fn asked() -> Option<u32> {
-    let most = Some(MOST.load(Relaxed)).filter(|&n| n > 0)?;
-    // (What is made to each frame is asked first: without any the menu is nothing special.)
-    let made = super::generate::wanted().unwrap_or(0);
-    Some(if made > 0 && darner_input::paused() { in_menu(most, made) } else { most })
-}
-
-/// The limit while the game is paused, of one that has `made` pictures to each frame in the world. No generator makes any of a menu, so a low limit
-/// is all one sees there: it may have as many frames as are shown in the world, though not more than [`SMOOTH`] for that.
-fn in_menu(most: u32, made: u32) -> u32 {
-    const SMOOTH: u32 = 60;
-    most.max(most.saturating_mul(made + 1).min(SMOOTH))
+    Some(MOST.load(Relaxed)).filter(|&n| n > 0)
 }
 
 /// How many pictures the window's screen shows a second; nought: not known.
@@ -495,8 +486,6 @@ mod tests {
         assert_eq!(most(), Some(75));
         limit(None);
         assert_eq!(most(), None);
-        // In a menu a limit counts for what is shown, up to a rate that is smooth; it is never less than in the world.
-        assert_eq!([(20, 1), (20, 2), (30, 1), (40, 1), (40, 3), (90, 1), (20, 0)].map(|(most, made)| in_menu(most, made)), [40, 60, 60, 60, 60, 90, 20]);
         // A screen that shows fewer than that (no pictures are generated in tests).
         screen_shows(60);
         assert_eq!(most(), None);

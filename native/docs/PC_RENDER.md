@@ -90,8 +90,8 @@ asks for: that is whole refreshes of a screen of 60, and for the limit before th
 under its rate (116 for 120 Hz, 138 for 144), divided by how many pictures there are to each of the engine's frames now, and never under 30. The screen's
 rate is what Windows says of the one the window is on, asked again when that changes. Off unless the player turns it on.
 
-While the game is paused no generator makes pictures, for a menu has nothing they are made of. So with frame generation on the player's own limit then
-allows as many frames as are shown in the world, up to 60 (a limit of 20 with two made to each: 60); the other limits hold as ever.
+While the game is paused no generator makes pictures, for a menu has nothing they are made of. The player's own limit holds there too: the engine's clock
+goes on by at least one frame of that limit each time, and with more frames than that the map and the pause menu run too fast.
 
 `refresh.rs` counts by the screen instead: `sync_interval` has every present wait for so many of its refreshes, and `pace` keeps each frame of the world
 for the same number of them. Its `auto` begins near 30 frames a second and goes down by a refresh every 48 frames while nearly all of them have the time
