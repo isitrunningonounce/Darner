@@ -31,7 +31,7 @@ impl Said {
         let mut parts = vec![vec![(frame.map_or("-".into(), rate), Kind::Rate), (word("hud.fps"), Kind::Label)]];
         parts.extend(shown.map(|n| vec![(word("hud.frame_generation"), Kind::Label), (n.to_string(), Kind::Shown)]));
         parts.extend(frame.filter(|_| detail).map(|ms| vec![(format!("{ms:.1}"), Kind::Figure), ("ms".into(), Kind::Label)]));
-        parts.extend(slow.filter(|_| detail).map(|ms| vec![("1% low".into(), Kind::Label), (rate(ms), Kind::Figure)]));
+        parts.extend(slow.filter(|_| detail).map(|ms| vec![(darner_core::i18n::text("perf.1pct_low").to_owned(), Kind::Label), (rate(ms), Kind::Figure)]));
         Said { parts }
     }
 
