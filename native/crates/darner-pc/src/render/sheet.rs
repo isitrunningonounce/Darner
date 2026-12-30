@@ -4,6 +4,7 @@
 //! is written down ([`super::listing`]), its end records the pictures, and some frames later, when the card is through, a thread of its own writes the files.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -32,12 +33,30 @@ const FRAMES: u32 = 8;
 const RANGES: &[u8] = include_bytes!("../../shaders/sheet_range.dxil");
 const TILES: &[u8] = include_bytes!("../../shaders/sheet_tile.dxil");
 
-static ASKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// A sheet somebody wants, and who hears when its files are there. (Who asked hears of one that is let go too: his channel ends.)
+struct Asked {
+    path: PathBuf,
+    tell: Option<Sender<Result<usize, String>>>,
+}
+
+static ASKED: Mutex<Vec<Asked>> = Mutex::new(Vec::new());
 static ANY: AtomicBool = AtomicBool::new(false);
 
 /// Wants a contact sheet: files whose names begin with `path`.
 pub(super) fn ask(path: &Path) {
-    ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(path.to_owned());
+    push(Asked { path: path.to_owned(), tell: None });
+}
+
+/// [`ask`], with word when all of its files are written (how many textures there are), or why there are none.
+pub(super) fn ask_and_hear(path: &Path) -> Receiver<Result<usize, String>> {
+    let (tell, hears) = channel();
+    push(Asked { path: path.to_owned(), tell: Some(tell) });
+    hears
+}
+
+fn push(asked: Asked) {
+    let mut all = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    all.push(asked);
     ANY.store(true, Relaxed);
 }
 
@@ -65,6 +84,7 @@ fn how(format: u32, volume: bool, samples: u32) -> (u32, u32, bool) {
 /// A picture on its way.
 struct Job {
     path: PathBuf,
+    tell: Option<Sender<Result<usize, String>>>,
     frames: u32,
     /// What the card writes into, and its copy the processor reads.
     _keep: (ID3D12Resource, ID3D12DescriptorHeap),
@@ -137,7 +157,7 @@ unsafe impl Send for Programs {}
 pub(super) struct Sheets {
     programs: Option<Programs>,
     /// A frame is being written down for the sheet of this name.
-    listed: Option<PathBuf>,
+    listed: Option<Asked>,
     job: Option<Job>,
 }
 
@@ -299,38 +319,50 @@ impl Sheets {
         if let Some(job) = &mut self.job {
             job.frames += 1;
             if job.frames >= FRAMES
-                && let Some(job) = self.job.take()
+                && let Some(mut job) = self.job.take()
             {
+                let tell = job.tell.take();
                 let name = job.path.display().to_string();
-                let write = move || match job.write() {
-                    Ok(n) => tracing::info!("PC renderer: contact sheet {name}: {n} textures"),
-                    Err(why) => tracing::warn!("PC renderer: contact sheet {name}: {why}"),
+                let write = move || {
+                    let written = job.write();
+                    match &written {
+                        Ok(n) => tracing::info!("PC renderer: contact sheet {name}: {n} textures"),
+                        Err(why) => tracing::warn!("PC renderer: contact sheet {name}: {why}"),
+                    }
+                    if let Some(tell) = tell {
+                        let _ = tell.send(written);
+                    }
                 };
                 let _ = std::thread::Builder::new().name("pc-sheet".into()).spawn(write);
             }
             return;
         }
-        if let Some(path) = self.listed.take() {
+        if let Some(Asked { path, tell }) = self.listed.take() {
             // SAFETY: the caller's.
             unsafe { r.keep_rays() };
             let listing = listing::end();
             // SAFETY: the caller's.
             match unsafe { self.record(r, path, listing.as_ref()) } {
-                Ok(job) => self.job = Some(Job { listing, ..job }),
-                Err(why) => tracing::warn!("PC renderer: no contact sheet: {why}"),
+                Ok(job) => self.job = Some(Job { listing, tell, ..job }),
+                Err(why) => {
+                    tracing::warn!("PC renderer: no contact sheet: {why}");
+                    if let Some(tell) = tell {
+                        let _ = tell.send(Err(why));
+                    }
+                }
             }
             return;
         }
         if !ANY.load(Relaxed) {
             return;
         }
-        let path = {
+        let next = {
             let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-            let path = (!asked.is_empty()).then(|| asked.remove(0));
+            let next = (!asked.is_empty()).then(|| asked.remove(0));
             ANY.store(!asked.is_empty(), Relaxed);
-            path
+            next
         };
-        let Some(path) = path else { return };
+        let Some(next) = next else { return };
         let device = r.renderer().device.clone();
         if self.programs.is_none() {
             self.programs = Programs::new(&device).inspect_err(|why| tracing::warn!("PC renderer: {why}")).ok();
@@ -340,7 +372,7 @@ impl Sheets {
         {
             tracing::warn!("PC renderer: no list of the frame: {why}");
         }
-        self.listed = Some(path);
+        self.listed = Some(next);
     }
 
     unsafe fn record(&mut self, r: &mut Recorder, path: PathBuf, listing: Option<&Listing>) -> Result<Job, String> {
@@ -445,7 +477,7 @@ impl Sheets {
             return Err("no list for it".into());
         }
         let in_place = textures.iter().map(|t| t.in_place.as_ref().map(|p| p.rows)).collect();
-        Ok(Job { path, frames: 0, _keep: (on_card, heap), back, tiles, whole, listing: None, in_place })
+        Ok(Job { path, tell: None, frames: 0, _keep: (on_card, heap), back, tiles, whole, listing: None, in_place })
     }
 }
 

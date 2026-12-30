@@ -1,6 +1,6 @@
 //! The contact sheet on the card: textures of known contents, and what the files say of them.
 use super::*;
-use crate::render::sheet::{Sheets, ask};
+use crate::render::sheet::{Sheets, ask_and_hear};
 use crate::render::textures::{Tex, as_desc};
 
 /// Fills a texture that is at home, and leaves it there.
@@ -80,7 +80,7 @@ fn a_contact_sheet_shows_what_is_in_the_textures() {
 
     let folder = std::env::temp_dir().join(format!("hustler-sheet-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    ask(&folder.join("s1"));
+    let word = ask_and_hear(&folder.join("s1"));
     let mut sheets = Sheets::default();
     // SAFETY: as above.
     unsafe { sheets.frame(&mut d.rec) };
@@ -112,6 +112,7 @@ fn a_contact_sheet_shows_what_is_in_the_textures() {
         text = std::fs::read_to_string(&list).unwrap_or_default();
     }
     d.quiet();
+    assert_eq!(word.recv_timeout(Duration::from_secs(10)), Ok(Ok(these.len())), "who asked hears of it");
     let bytes = std::fs::read(&picture).expect("the picture");
     assert!(std::fs::read_to_string(folder.join("s1-list.txt")).is_ok_and(|t| t == "RAN \n"), "nothing was drawn in the frame");
     let whole = |n: usize| std::fs::read(folder.join(format!("s1-tex{}.bin", textures[n].id)));

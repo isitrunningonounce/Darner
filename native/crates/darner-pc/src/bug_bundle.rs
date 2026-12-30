@@ -1,5 +1,5 @@
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority,
 use crate::panels;
 use crate::player::{self, logs, zip};
 use crate::render::bundle::{self, Eye, Gathered, Picture, Pixels, Stage};
-use crate::render::{figures, generate, pictures, rr};
+use crate::render::{self, figures, generate, pictures, rr};
 use crate::scene::replay;
 
 /// How large the zip may get: people post it where 50 MB is the most.
@@ -20,6 +20,8 @@ const MOST_BYTES_OF_THE_UPSCALER: usize = 160 << 20;
 const ROOM_FOR_THE_SUMMARY: usize = 256 << 10;
 const WAITS: Duration = Duration::from_secs(5);
 const WAITS_FOR_THE_PLACE: Duration = Duration::from_millis(500);
+/// Until a frame's list and the pictures of what it drew into are written (a second or two on most PCs).
+const WAITS_FOR_THE_LIST: Duration = Duration::from_secs(20);
 const DEFLATE_LEVEL: i32 = 3;
 
 static UNDER_WAY: AtomicBool = AtomicBool::new(false);
@@ -125,16 +127,61 @@ fn wait_for_the_frame() {
     }
 }
 
+/// A frame written down: every draw with its programs and textures, and small pictures of all the renderer draws into. It is one of the frames right
+/// behind the picture's, which so is the same with it and without. The files lie in a folder of their own for as long as it takes to read them.
+fn written_down(folder: &Path) -> Result<Vec<zip::Entry>, String> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let heard = render::contact_sheet_and_word(&folder.join("frame")).recv_timeout(WAITS_FOR_THE_LIST);
+    let entries = match heard {
+        Ok(Ok(_)) => Ok(frame_files(folder)),
+        Ok(Err(why)) => Err(why),
+        Err(_) => Err("no frame was written down in time".into()),
+    };
+    // (Only files of these names, and the folder once it is empty.)
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if file.file_name().to_string_lossy().starts_with("frame-") {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+    let _ = std::fs::remove_dir(folder);
+    entries
+}
+
+/// The files of a frame that was written down, as the zip has them: the texts, and the pictures packed.
+fn frame_files(folder: &Path) -> Vec<zip::Entry> {
+    let read = |name: &str| std::fs::read(folder.join(name)).ok();
+    let texts = ["targets.txt", "list.txt"].into_iter().filter_map(|name| Some((format!("frame/{name}"), read(&format!("frame-{name}"))?)));
+    let pictures = (1..).map_while(|n| Some((format!("frame/targets{n}.png"), png_of_bitmap(&read(&format!("frame-targets{n}.bmp"))?)?)));
+    texts.chain(pictures).collect()
+}
+
+/// A bitmap of 32 bits a pixel, the top row first, as the contact sheet writes them.
+fn png_of_bitmap(file: &[u8]) -> Option<Vec<u8>> {
+    const HEAD: usize = 54;
+    let word = |at: usize| Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?));
+    let (width, height) = (word(18)?, word(22)?.wrapping_neg());
+    let pixels = file.get(HEAD..)?;
+    if width == 0 || height == 0 || pixels.len() as u64 != 4 * u64::from(width) * u64::from(height) {
+        return None;
+    }
+    let texels: Vec<u8> = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    Some(pictures::png([width, height], &texels))
+}
+
 fn make() -> Result<PathBuf, String> {
     wait_for_the_frame();
-    let gathered = bundle::HERE.gather();
+    let mut gathered = bundle::HERE.gather();
     let place = *lock(&PLACE);
+    let frame = written_down(&std::env::temp_dir().join(format!("darner-frame-{}", std::process::id()))).unwrap_or_else(|why| {
+        gathered.notes.push(format!("no list of the frame: {why}"));
+        Vec::new()
+    });
     let machine = machine();
     let written = player::with_report_sources(|folders, files, to| {
         let when = player::save_share::dos_now();
         let name = format!("darner-bug-bundle-{}", player::stamp_for_a_name());
         let upscaler = pack_upscaler(&gathered.stages, when, MOST_BYTES_OF_THE_UPSCALER)?;
-        let zip = pack(&gathered, &upscaler, place, &machine, logs::entries(folders, files), &Names::own(), when, MOST_BYTES)?;
+        let zip = pack(&gathered, &upscaler, place, &machine, logs::entries(folders, files), frame, &Names::own(), when, MOST_BYTES)?;
         if let Some(zip) = &upscaler.zip {
             logs::write_new(to, &format!("{name}-upscaler"), zip)?;
         }
@@ -215,6 +262,7 @@ fn pack(
     place: Option<Place>,
     machine: &Machine,
     logs: Vec<zip::Entry>,
+    frame: Vec<zip::Entry>,
     names: &Names,
     when: (u16, u16),
     most: usize,
@@ -234,6 +282,10 @@ fn pack(
     for (name, data) in logs {
         let masked = names.masked(&String::from_utf8_lossy(&data));
         filling.put(name, masked.as_bytes())?;
+    }
+    // (Last: with little room the logs matter more.)
+    for (name, data) in frame {
+        filling.put(name, &data)?;
     }
 
     let summary = names.masked(&summary(gathered, upscaler, place, machine, &filling.inside, &filling.left_out, most));

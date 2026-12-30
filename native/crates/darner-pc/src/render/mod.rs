@@ -198,6 +198,11 @@ pub fn contact_sheet(path: &std::path::Path) {
     sheet::ask(path);
 }
 
+/// [`contact_sheet`], with word when the files are written, or why there are none.
+pub(crate) fn contact_sheet_and_word(path: &std::path::Path) -> std::sync::mpsc::Receiver<Result<usize, String>> {
+    sheet::ask_and_hear(path)
+}
+
 /// How many of the engine's pipelines are asked for and not made yet.
 pub fn pipelines_waiting() -> u64 {
     hooks::pipelines_waiting()

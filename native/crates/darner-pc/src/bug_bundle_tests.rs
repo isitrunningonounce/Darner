@@ -37,7 +37,7 @@ fn logs_that_name_them() -> Vec<zip::Entry> {
 fn packed(gathered: &Gathered, upscaler: &Second, most: usize) -> (usize, Vec<zip::Entry>) {
     let machine = Machine { rays_wanted: true, settings: "hdr = on\nfolder = C:\\Users\\Alice\\games\n".into(), ..Machine::default() };
     let place = Place { at: Some([10.0, 20.0, 30.0]), clock: Some((9, 7)), weather: Some(0x614a_1f91) };
-    let zip = pack(gathered, upscaler, Some(place), &machine, logs_that_name_them(), &names(), (0, 0), most).unwrap();
+    let zip = pack(gathered, upscaler, Some(place), &machine, logs_that_name_them(), Vec::new(), &names(), (0, 0), most).unwrap();
     (zip.len(), zip::read(&zip).unwrap())
 }
 
@@ -96,9 +96,34 @@ fn a_frame_nothing_came_of_still_makes_a_zip_that_says_why() {
     let gathered = Gathered { notes: vec!["no picture: no frame was shown in time".into()], ..Gathered::default() };
     let second = pack_upscaler(&gathered.stages, (0, 0), MOST_BYTES_OF_THE_UPSCALER).unwrap();
     assert!(second.zip.is_none(), "no upscaler, no second zip");
-    let zip = pack(&gathered, &second, None, &Machine::default(), Vec::new(), &names(), (0, 0), MOST_BYTES).unwrap();
+    let zip = pack(&gathered, &second, None, &Machine::default(), Vec::new(), Vec::new(), &names(), (0, 0), MOST_BYTES).unwrap();
     let entries = zip::read(&zip).unwrap();
     assert_eq!(names_of(&entries), ["scene.txt", "summary.txt"]);
     let summary = String::from_utf8_lossy(entry(&entries, "summary.txt")).into_owned();
     assert!(summary.contains("no frame was shown in time") && summary.contains("place: not known"), "{summary}");
+}
+
+#[test]
+fn a_frame_that_was_written_down_lies_behind_the_logs() {
+    let folder = std::env::temp_dir().join(format!("darner-frame-test-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    // Two pixels: one red, one blue.
+    let mut bitmap = vec![0u8; 54];
+    bitmap[18..22].copy_from_slice(&2u32.to_le_bytes());
+    bitmap[22..26].copy_from_slice(&1u32.wrapping_neg().to_le_bytes());
+    bitmap.extend([0, 0, 255, 0, 255, 0, 0, 0]);
+    assert_eq!(png_of_bitmap(&bitmap), Some(pictures::png([2, 1], &[255, 0, 0, 0, 0, 255])));
+    assert_eq!(png_of_bitmap(&bitmap[..60]), None, "one that was cut off");
+    for (name, bytes) in [("frame-targets.txt", &b"targets"[..]), ("frame-list.txt", b"draws"), ("frame-targets1.bmp", &bitmap), ("frame-targets3.bmp", &bitmap)] {
+        std::fs::write(folder.join(name), bytes).unwrap();
+    }
+    let files = frame_files(&folder);
+    assert_eq!(names_of(&files), ["frame/targets.txt", "frame/list.txt", "frame/targets1.png"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    let second = pack_upscaler(&[], (0, 0), MOST_BYTES_OF_THE_UPSCALER).unwrap();
+    let zip = pack(&Gathered::default(), &second, None, &Machine::default(), logs_that_name_them(), files, &names(), (0, 0), MOST_BYTES).unwrap();
+    let entries = zip::read(&zip).unwrap();
+    assert_eq!(names_of(&entries), ["scene.txt", "logs/play.log", "frame/targets.txt", "frame/list.txt", "frame/targets1.png", "summary.txt"]);
+    assert_eq!(entry(&entries, "frame/list.txt"), b"draws");
 }

@@ -206,6 +206,7 @@ Stand where the defect shows and press **Ctrl+F12** (or **F1 > Folders > Bug bun
 - `summary.txt`: version, card, driver, resolution, the picture settings, camera, place, clock, weather, whether Ray Reconstruction and frame generation are on, what was left out and why.
 - `picture.png`: the finished picture, without Darner's menu and notes. With DLSS or FSR frame generation it is also without the game's interface.
 - `scene.txt`: a scene that goes back to the spot. Set `DARNER_SCENE` to its path.
+- `frame/`: one of the frames right after the picture, written down: `list.txt` has every draw with its programs, its textures and their sizes, `targets.txt` and `targets<N>.png` what the renderer draws into, small. The game stands still for a moment while it is made. It has no game files.
 - `logs/` and the settings files: what the log zip takes, with your account name and computer name masked.
 
 This zip is at most 45 MiB, so it can be attached where 50 MB is the limit. Saves are never included.
