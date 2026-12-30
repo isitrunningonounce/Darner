@@ -1580,7 +1580,7 @@
         "setting.traffic_density.label": "交通密度",
         "setting.transfer_queues_enabled.about": "允許遊戲使用傳輸佇列。",
         "setting.transfer_queues_enabled.label": "傳輸佇列",
-        "setting.tree_quality.about": "樹木品質。",
+        "setting.tree_quality.about": "樹木品質。設為高或超高時，個別樹木可能會消失又出現。設為中時全部正常顯示。",
         "setting.tree_quality.label": "樹木品質",
         "setting.tree_tessellation_enabled.about": "樹木曲面細分。",
         "setting.tree_tessellation_enabled.label": "樹木曲面細分",

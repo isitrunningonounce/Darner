@@ -1581,7 +1581,7 @@
         "setting.traffic_density.label": "Densité du trafic",
         "setting.transfer_queues_enabled.about": "Autorise le titre à utiliser ses files de transfert.",
         "setting.transfer_queues_enabled.label": "Files de transfert",
-        "setting.tree_quality.about": "Qualité des arbres.",
+        "setting.tree_quality.about": "Qualité des arbres. En Élevé et Ultra, certains arbres peuvent disparaître puis réapparaître. Moyen les montre tous.",
         "setting.tree_quality.label": "Qualité des arbres",
         "setting.tree_tessellation_enabled.about": "Tessellation des arbres.",
         "setting.tree_tessellation_enabled.label": "Tessellation arbres",

@@ -1577,7 +1577,7 @@
         "setting.traffic_density.label": "Densidade de tráfego",
         "setting.transfer_queues_enabled.about": "Permite que o jogo use filas dedicadas para transferir dados para a GPU.",
         "setting.transfer_queues_enabled.label": "Filas de transferência",
-        "setting.tree_quality.about": "Qualidade visual das árvores e folhagens.",
+        "setting.tree_quality.about": "Qualidade visual das árvores e folhagens. Em Alto e Ultra, algumas árvores podem sumir e voltar. Médio mostra todas.",
         "setting.tree_quality.label": "Qualidade das árvores",
         "setting.tree_tessellation_enabled.about": "Adiciona relevo extra aos troncos das árvores (tesselação).",
         "setting.tree_tessellation_enabled.label": "Tesselação de árvores",

@@ -1578,7 +1578,7 @@
         "setting.traffic_density.label": "Trafik yoğunluğu",
         "setting.transfer_queues_enabled.about": "Oyunun aktarım kuyruklarını kullanmasına izin verir.",
         "setting.transfer_queues_enabled.label": "Aktarım kuyrukları",
-        "setting.tree_quality.about": "Ağaç kalitesi.",
+        "setting.tree_quality.about": "Ağaç kalitesi. Yüksek ve Ultra'da bazı ağaçlar kaybolup geri gelebilir. Orta hepsini gösterir.",
         "setting.tree_quality.label": "Ağaç kalitesi",
         "setting.tree_tessellation_enabled.about": "Ağaç mozaiklemesi.",
         "setting.tree_tessellation_enabled.label": "Ağaç mozaiklemesi",

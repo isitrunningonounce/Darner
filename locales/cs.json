@@ -1577,7 +1577,7 @@
         "setting.traffic_density.label": "Hustota dopravy",
         "setting.transfer_queues_enabled.about": "Umožní hře používat přenosové fronty.",
         "setting.transfer_queues_enabled.label": "Přenosové fronty",
-        "setting.tree_quality.about": "Kvalita vykreslení stromů.",
+        "setting.tree_quality.about": "Kvalita vykreslení stromů. Při nastavení „vysoká“ a „ultra“ mohou některé stromy mizet a zase se objevovat. „Střední“ ukazuje všechny.",
         "setting.tree_quality.label": "Kvalita stromů",
         "setting.tree_tessellation_enabled.about": "Teselace stromů.",
         "setting.tree_tessellation_enabled.label": "Teselace stromů",

@@ -1577,7 +1577,7 @@
         "setting.traffic_density.label": "Gęstość ruchu",
         "setting.transfer_queues_enabled.about": "Pozwala grze używać kolejek transferu.",
         "setting.transfer_queues_enabled.label": "Kolejki transferu",
-        "setting.tree_quality.about": "Jakość drzew.",
+        "setting.tree_quality.about": "Jakość drzew. Przy ustawieniach „wysoka” i „ultra” niektóre drzewa mogą znikać i wracać. „Średnia” pokazuje wszystkie.",
         "setting.tree_quality.label": "Jakość drzew",
         "setting.tree_tessellation_enabled.about": "Teselacja drzew.",
         "setting.tree_tessellation_enabled.label": "Teselacja drzew",

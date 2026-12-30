@@ -1581,7 +1581,7 @@
         "setting.traffic_density.label": "Verkehrsdichte",
         "setting.transfer_queues_enabled.about": "Erlaubt dem Titel seine Transfer-Queues zu nutzen.",
         "setting.transfer_queues_enabled.label": "Transfer-Queues",
-        "setting.tree_quality.about": "Qualität von Bäumen.",
+        "setting.tree_quality.about": "Qualität von Bäumen. Auf Hoch und Ultra können einzelne Bäume verschwinden und wiederkommen. Mittel zeigt alle.",
         "setting.tree_quality.label": "Baumqualität",
         "setting.tree_tessellation_enabled.about": "Tessellation von Bäumen.",
         "setting.tree_tessellation_enabled.label": "Baum-Tessellation",

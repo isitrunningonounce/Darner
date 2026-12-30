@@ -1601,7 +1601,7 @@
         "setting.traffic_density.label": "Traffic density",
         "setting.transfer_queues_enabled.about": "Lets the title use its transfer queues.",
         "setting.transfer_queues_enabled.label": "Transfer queues",
-        "setting.tree_quality.about": "Quality of trees.",
+        "setting.tree_quality.about": "Quality of trees. On High and Ultra some trees can vanish and come back. Medium shows them all.",
         "setting.tree_quality.label": "Tree quality",
         "setting.tree_tessellation_enabled.about": "Tessellation of trees.",
         "setting.tree_tessellation_enabled.label": "Tree tessellation",

@@ -1575,7 +1575,7 @@
     "setting.traffic_density.label": "Плотность трафика",
     "setting.transfer_queues_enabled.about": "Разрешает игре использовать очереди копирования (transfer queues).",
     "setting.transfer_queues_enabled.label": "Очереди передачи",
-    "setting.tree_quality.about": "Качество деревьев и растительности.",
+    "setting.tree_quality.about": "Качество деревьев и растительности. При значениях «высокое» и «ультра» отдельные деревья могут пропадать и появляться снова. При значении «среднее» видны все.",
     "setting.tree_quality.label": "Качество деревьев",
     "setting.tree_tessellation_enabled.about": "Тесселяция стволов и веток деревьев.",
     "setting.tree_tessellation_enabled.label": "Тесселяция деревьев",

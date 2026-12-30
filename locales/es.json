@@ -1579,7 +1579,7 @@
         "setting.traffic_density.label": "Densidad de tráfico",
         "setting.transfer_queues_enabled.about": "Deja al juego usar sus colas de transferencia.",
         "setting.transfer_queues_enabled.label": "Colas de transferencia",
-        "setting.tree_quality.about": "Calidad de los árboles.",
+        "setting.tree_quality.about": "Calidad de los árboles. En Alto y Ultra algunos árboles pueden desaparecer y volver. Medio los muestra todos.",
         "setting.tree_quality.label": "Calidad de árboles",
         "setting.tree_tessellation_enabled.about": "Teselado de los árboles.",
         "setting.tree_tessellation_enabled.label": "Teselado de árboles",

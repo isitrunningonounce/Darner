@@ -1581,7 +1581,7 @@
         "setting.traffic_density.label": "交通密度",
         "setting.transfer_queues_enabled.about": "允许游戏使用传输队列。",
         "setting.transfer_queues_enabled.label": "传输队列",
-        "setting.tree_quality.about": "树木品质。",
+        "setting.tree_quality.about": "树木品质。设为高或超高时，个别树木可能会消失又出现。设为中时全部正常显示。",
         "setting.tree_quality.label": "树木品质",
         "setting.tree_tessellation_enabled.about": "树木曲面细分。",
         "setting.tree_tessellation_enabled.label": "树木曲面细分",
