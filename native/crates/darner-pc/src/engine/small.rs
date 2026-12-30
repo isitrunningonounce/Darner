@@ -161,21 +161,26 @@ mod probes {
     }
 }
 
-/// Whether the player wants the fourth layer of the sun's shadows with rays, too.
-fn far_asked(said: Option<&str>) -> bool {
-    said.is_some_and(|v| v.trim() == "1")
+/// Whether the sun's shadows end where the profile has them end: with rays they do, and without them not. `said` is what the player says of it
+/// (`DARNER_SUN_SHADOWS_FAR`): 1 for all four layers in any case, 0 for the profile's three.
+fn ends_near(rays: bool, said: Option<&str>) -> bool {
+    match said.map(str::trim) {
+        Some("1") => false,
+        Some("0") => true,
+        _ => rays,
+    }
 }
 
 /// The sun's shadows are drawn in four layers around the camera, which end some 3, 11, 40 and 160 metres from it. The hour and the weather ask for all
 /// four, but the consoles' profiles (both) allow three. Buildings were not drawn into the last one then, and whatever was more than 40 metres away
 /// stood in the sun: the shadow of a tall building ended in a line across the road. Without rays there are all four now. With `rays` the profile's number
 /// stays: the fourth took 0.6 to 1.2 ms of a frame of an RTX 5070 at 1440p there, and in ten pairs of pictures of two streets nothing was to be seen of
-/// it. A player who does miss shadows gets it with `DARNER_SUN_SHADOWS_FAR=1`. Where a mod has changed the place, its change stays.
+/// it. A player who does miss shadows gets it with `DARNER_SUN_SHADOWS_FAR=1`; 0 leaves it out without rays, too. Where a mod has changed the place, its change stays.
 ///
 /// # Safety
 /// See [`super::install`].
-unsafe fn sun_layers(base: usize, profiles: &Load, rays: bool) -> Result<(), String> {
-    if rays {
+unsafe fn sun_layers(base: usize, profiles: &Load, near: bool) -> Result<(), String> {
+    if near {
         return Ok(());
     }
     // SAFETY: by contract.
@@ -195,7 +200,7 @@ pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), S
         // It holds the camera's turn between two frames down to a few degrees, so what it says of where things moved is far too little in a fast
         // turn. (Found by SASKOMANDO: SAS CNF LARP LAUNCHER 1.4.2, GPL-3.0.)
         super::change(base, turn.rva, turn.old, turn.new, "the camera's turn")?;
-        sun_layers(base, layers, crate::render::rays() && !far_asked(std::env::var("DARNER_SUN_SHADOWS_FAR").ok().as_deref()))?;
+        sun_layers(base, layers, ends_near(crate::render::rays(), std::env::var("DARNER_SUN_SHADOWS_FAR").ok().as_deref()))?;
         reflections(base)?;
         cells(base)?;
         probes::install(base)?;
@@ -264,7 +269,8 @@ mod tests {
         // SAFETY: this test's own memory.
         unsafe { sun_layers(base, &jump, true) }.unwrap();
         assert!(image == before, "with rays the profile's number stays");
-        assert!(far_asked(Some(" 1")) && !far_asked(Some("0")) && !far_asked(None));
+        assert!(ends_near(true, None) && !ends_near(false, None), "only with rays by itself");
+        assert!(!ends_near(true, Some(" 1")) && ends_near(false, Some("0")) && !ends_near(false, Some("yes")));
         // SAFETY: as above.
         unsafe { sun_layers(base, &jump, false) }.unwrap();
         assert_eq!(image[0x20..0x22], *jump.new);
