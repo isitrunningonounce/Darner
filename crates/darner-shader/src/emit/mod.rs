@@ -348,6 +348,23 @@ pub fn set_lean(on: bool) {
     LEAN.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+static TIDY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the programs of the native renderer's pack on an AMD card, in this process: the clean-up stage of [`set_lean`] and no more of it. What else
+/// that gives up or writes otherwise (the bounds of slots in the heap, programs of ours, mesh programs' groups, the early depth test) stays.
+pub fn set_tidy(on: bool) {
+    TIDY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a program goes through the clean-up stage: [`set_tidy`] or [`lean`].
+pub fn tidy() -> bool {
+    #[cfg(test)]
+    if let Some(asked) = TEST_TIDY.get() {
+        return (asked || lean()) && !PLAIN.get();
+    }
+    lean() || TIDY.load(std::sync::atomic::Ordering::Relaxed) && !PLAIN.get()
+}
+
 pub fn lean() -> bool {
     #[cfg(test)]
     if let Some(asked) = TEST_LEAN.get() {
@@ -359,6 +376,16 @@ pub fn lean() -> bool {
 #[cfg(test)]
 thread_local! {
     static TEST_LEAN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static TEST_TIDY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// What `f` gives with [`set_tidy`] as said, on this thread alone.
+#[cfg(test)]
+pub(crate) fn with_tidy<T>(on: bool, f: impl FnOnce() -> T) -> T {
+    let before = TEST_TIDY.replace(Some(on));
+    let given = f();
+    TEST_TIDY.set(before);
+    given
 }
 
 /// What `f` gives with [`lean`] as said, on this thread alone.

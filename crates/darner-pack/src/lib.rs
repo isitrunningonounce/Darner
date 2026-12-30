@@ -39,6 +39,8 @@ pub struct Card {
     pub rdna2: bool,
     /// One of those whose programs let every lane go on past a kill, as the later cards' do (`DARNER_KILLS_GO_ON=1`).
     pub going_on: bool,
+    /// A later one of AMD's whose programs go through the pack's clean-up, as those of the RX 6000 kind do (`DARNER_AMD_CLEAN_UP=1`).
+    pub cleaned: bool,
     /// The most lanes of a wave.
     pub lanes: u32,
     /// It traces rays out of ordinary programs (DXR 1.1). Else no program for it does: every ray hits nothing.
@@ -52,10 +54,19 @@ const RDNA2: &str = "-rdna2";
 const LATER: &str = "-later";
 /// Behind [`RDNA2`], by [`Card::going_on`].
 const GOING_ON: &str = "-going-on";
+/// Behind [`LATER`], by [`Card::cleaned`].
+const CLEANED: &str = "-cleaned";
 
 /// Whether AMD's card with this number is of the RX 6000 kind, those inside a processor among them. (0x73f0 lies between them and is a later one.)
 pub fn is_rdna2(device: u32) -> bool {
     device != 0x73f0 && matches!(device, 0x73a0..=0x73ff | 0x7420..=0x743f | 0x163f | 0x1435 | 0x1681 | 0x164e | 0x13c0 | 0x1506)
+}
+
+impl Card {
+    /// Whether its programs go through the clean-up alone (`emit::set_tidy`). Seen on an RX 6600; on the later ones it is on trial.
+    fn tidied(self) -> bool {
+        self.rdna2 || self.cleaned
+    }
 }
 
 impl std::fmt::Display for Card {
@@ -63,7 +74,7 @@ impl std::fmt::Display for Card {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let maker = if self.nvidia { "nvidia" } else if self.amd { "amd" } else { "other" };
         let kind = if !self.amd { "" } else if self.rdna2 { RDNA2 } else { LATER };
-        let on = if self.going_on { GOING_ON } else { "" };
+        let on = if self.going_on { GOING_ON } else if self.cleaned { CLEANED } else { "" };
         write!(f, "{maker}-{}{kind}{on}{}", self.lanes, if self.rays { "" } else { NO_RAYS })
     }
 }
@@ -73,15 +84,16 @@ impl std::str::FromStr for Card {
 
     fn from_str(word: &str) -> Result<Self, ()> {
         let (word, rays) = word.strip_suffix(NO_RAYS).map_or((word, true), |word| (word, false));
+        let (word, cleaned) = word.strip_suffix(CLEANED).map_or((word, false), |word| (word, true));
         let (word, going_on) = word.strip_suffix(GOING_ON).map_or((word, false), |word| (word, true));
         let (word, rdna2) = word.strip_suffix(RDNA2).map_or((word, false), |word| (word, true));
         let (word, later) = word.strip_suffix(LATER).map_or((word, false), |word| (word, true));
         let (maker, lanes) = word.split_once('-').ok_or(())?;
-        if (maker == "amd") != (rdna2 || later) || rdna2 && later || going_on && !rdna2 {
+        if (maker == "amd") != (rdna2 || later) || rdna2 && later || going_on && !rdna2 || cleaned && !later {
             return Err(());
         }
         let lanes = lanes.parse().map_err(|_| ())?;
-        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", rdna2, going_on, lanes, rays }).ok_or(())
+        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", rdna2, going_on, cleaned, lanes, rays }).ok_or(())
     }
 }
 
@@ -216,6 +228,7 @@ pub fn set_card(card: Card) {
     emit::set_host_max_wave(card.lanes);
     // (Compared with a ready pack's on this kind of card alone.)
     emit::set_lean(card.nvidia);
+    emit::set_tidy(card.tidied());
     // (Without them such a card refuses a program that has one, whatever else that does.)
     emit::set_host_ray_queries(card.rays);
 }
@@ -839,12 +852,18 @@ fn each(count: usize, threads: usize, one: &(dyn Fn(usize) + Sync), tell: &dyn F
     })
 }
 
+/// The pack of the version before, if programs in it still come out the same for `card`.
+fn open_before(before: Option<&Path>, card: Card) -> Option<Before> {
+    // (All of these go through the clean-up since this version. The next one can take them from this one's again.)
+    before.filter(|_| !card.tidied()).and_then(|path| Before::open(path).ok())
+}
+
 /// Makes the pack at `out` from `containers`, each with its [`hash`], on `threads` threads. What it has made stays in the folder `work` (on the
 /// same disk as `out`), where another start goes on from it. `tell` hears how much of how much is done, from this thread. The file is
 /// there whole or not at all; an error is one of the disk, never of a program.
 ///
 /// `before`: the pack the version before made of the same game for the same card. The programs that have not changed since ([`anew`]) come
-/// from it; where it cannot be read, all are made.
+/// from it; where it cannot be read, or none came out the same ([`open_before`]), all are made.
 pub fn make<C: AsRef<[u8]> + Sync>(
     containers: &[(u64, C)],
     card: Card,
@@ -855,7 +874,7 @@ pub fn make<C: AsRef<[u8]> + Sync>(
     check: Check<'_>,
     tell: &dyn Fn(u64, u64),
 ) -> Result<Went, String> {
-    let before = before.and_then(|path| Before::open(path).ok());
+    let before = open_before(before, card);
     // (The others' programs do not depend on it.)
     let behind = if card.nvidia {
         let containers: Vec<(u64, &[u8])> = containers.iter().map(|c| (c.0, c.1.as_ref())).collect();
@@ -1003,7 +1022,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
 mod tests {
     use super::*;
 
-    const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, going_on: false, lanes: 32, rays: true };
+    const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, going_on: false, cleaned: false, lanes: 32, rays: true };
     const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
 
     #[test]
@@ -1023,17 +1042,26 @@ mod tests {
 
     #[test]
     fn a_kind_of_card_is_one_word() {
-        let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { rdna2: true, going_on: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
+        let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { rdna2: true, going_on: true, ..AMDS }, Card { cleaned: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
         for card in all.into_iter().chain(all.map(|card| Card { rays: false, ..card })) {
             assert_eq!(card.to_string().parse(), Ok(card));
         }
         // (The name of the files that are there already.)
         assert_eq!((CARD.to_string(), Card { rays: false, ..CARD }.to_string()), ("nvidia-32".into(), "nvidia-32-without-rays".into()));
         assert_eq!("".parse::<Card>(), Err(()));
-        for no in ["matrox-32", "amd-64", "nvidia-32-rdna2", "amd-64-later-rdna2", "amd-64-later-going-on", "nvidia-32-going-on"] {
+        for no in ["matrox-32", "amd-64", "nvidia-32-rdna2", "amd-64-later-rdna2", "amd-64-later-going-on", "nvidia-32-going-on", "amd-64-rdna2-cleaned", "nvidia-32-cleaned", "other-32-cleaned"] {
             assert_eq!(no.parse::<Card>(), Err(()), "{no}");
         }
         assert_eq!(Card { rdna2: true, rays: false, ..AMDS }.to_string(), "amd-64-rdna2-without-rays");
+        assert_eq!((AMDS.to_string(), Card { cleaned: true, ..AMDS }.to_string()), ("amd-64-later".into(), "amd-64-later-cleaned".into()));
+    }
+
+    #[test]
+    fn the_clean_up_alone_is_for_the_older_cards_and_for_who_asks() {
+        let rdna2 = Card { rdna2: true, ..AMDS };
+        for (card, tidied) in [(rdna2, true), (Card { going_on: true, ..rdna2 }, true), (Card { cleaned: true, ..AMDS }, true), (AMDS, false), (CARD, false), (Card { nvidia: false, ..CARD }, false)] {
+            assert_eq!(card.tidied(), tidied, "{card}");
+        }
     }
 
     #[test]
@@ -1163,6 +1191,20 @@ mod tests {
         assert!(STOPS.is_sorted_by(|a, b| a < b));
         assert!(anew(STOPS[0]) && anew(STOPS[STOPS.len() - 1]) && anew(FENCED) && anew(GLASS) && !anew(TURNS));
         assert!(PATTERNS.is_sorted() && anew(PATTERNS[0]) && anew(PATTERNS[54]));
+    }
+
+    /// Every program for these goes through the clean-up since this version: a player's old pack has none that comes out the same.
+    #[test]
+    fn a_card_whose_programs_are_cleaned_takes_nothing_from_the_pack_before() {
+        let at = Folder::new("before-amd");
+        let old = at.0.join("old.pack");
+        for (card, takes) in [(CARD, true), (AMDS, true), (Card { rdna2: true, ..AMDS }, false)] {
+            let mut pack = Pack::open(&at.0, card).unwrap();
+            pack.put(1, &one(1, Stage::Compute, b"one")).unwrap();
+            pack.finish(&old).unwrap();
+            assert!(Before::open(&old).is_ok());
+            assert_eq!(open_before(Some(&old), card).is_some(), takes);
+        }
     }
 
     #[test]
