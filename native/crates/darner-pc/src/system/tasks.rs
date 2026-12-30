@@ -89,20 +89,22 @@ impl Queue {
 
     /// Every callback handed in is run, also by a queue that has ended: a block is only freed by the one that belongs to it.
     fn hand_in(self: &Arc<Self>, to: usize, job: Job) {
-        let ended = {
-            let mut life = lock(&self.life);
-            life.open += 1;
-            life.ended
-        };
+        lock(&self.life).open += 1;
         let queue = self.clone();
         let port = &self.ports[to];
         match port.mode {
             Mode::Pool => on_the_pool(Box::new(move || queue.run(job))),
             Mode::AtOnce => self.run(job),
-            // Nobody has to ask an ended queue any more.
-            Mode::Asked if ended => self.run(job),
             Mode::Asked => {
-                lock(&port.waiting).jobs.push_back(job);
+                let mut waiting = lock(&port.waiting);
+                // Nobody has to ask an ended queue any more. (Looked at with the port held: [`end_queue`] says that it has ended before it takes
+                // out what waits, so what is put in here is still found.)
+                if self.ended() {
+                    drop(waiting);
+                    return self.run(job);
+                }
+                waiting.jobs.push_back(job);
+                drop(waiting);
                 port.came.notify_one();
             }
             Mode::InOrder => {
@@ -602,5 +604,38 @@ pub(super) mod tests {
         until(|| ENDED.load(SeqCst) == 1);
         assert_eq!(end_queue(queue, true, std::ptr::null_mut(), None), S_OK);
         close_queue(queue);
+    }
+
+    /// Again and again a job comes while its queue ends: it is run all the same, or whoever ends the queue would wait for good.
+    #[test]
+    fn a_job_that_comes_while_its_queue_ends_is_run() {
+        const TIMES: usize = 20_000;
+        let ran = Arc::new(AtomicUsize::new(0));
+        let (tell, told) = std::sync::mpsc::channel();
+        let count = ran.clone();
+        std::thread::spawn(move || {
+            let (give, given) = std::sync::mpsc::channel::<Arc<Queue>>();
+            let hands_in = std::thread::spawn(move || {
+                for queue in given {
+                    let count = count.clone();
+                    queue.hand_in(WORK, Box::new(move |_| _ = count.fetch_add(1, SeqCst)));
+                }
+            });
+            for _ in 0..TIMES {
+                let queue = Queue::new([Mode::Asked, Mode::Asked]);
+                give.send(queue.clone()).unwrap();
+                while lock(&queue.life).open == 0 && Arc::strong_count(&queue) > 1 {
+                    std::hint::spin_loop();
+                }
+                let queue = Arc::into_raw(queue);
+                assert_eq!(end_queue(queue, true, std::ptr::null_mut(), None), S_OK);
+                close_queue(queue);
+            }
+            drop(give);
+            hands_in.join().unwrap();
+            tell.send(()).unwrap();
+        });
+        told.recv_timeout(Duration::from_secs(60)).expect("a queue waits for a job that nobody runs");
+        assert_eq!(ran.load(SeqCst), TIMES);
     }
 }
