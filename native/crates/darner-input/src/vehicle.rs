@@ -1013,6 +1013,18 @@ pub fn player_in_vehicle() -> bool {
     base != 0 && matches!(unsafe { in_vehicle(base) }, Ok(true))
 }
 
+/// Whether somebody, the player or not, is in a vehicle. Reads only; from any thread the engine works on people in.
+///
+/// # Safety
+/// `base` is the b99f876b image and `person` one of its entities.
+pub unsafe fn person_in_vehicle(base: usize, person: *const u8) -> bool {
+    // SAFETY: the caller's promise; what hangs on the person is checked at every step.
+    unsafe {
+        let handle = person.add(0x9c).cast::<u32>().read_unaligned();
+        vehicle_ped_is_in(base, person as u64, handle).is_some()
+    }
+}
+
 /// A component of the vehicle `handle` by the vehicles' table (`table`: its stride, map and pools), and its size.
 ///
 /// # Safety
@@ -1453,6 +1465,8 @@ mod tests {
             }
             set(comp, at, vehicle_ptr);
             assert_eq!(check(&arena), (false, Ok(true)));
+            // Asked about anybody, not only the player.
+            assert!(unsafe { person_in_vehicle(base, player.as_ptr().cast()) });
             // What keyboard driving reads stays as it was.
             assert!(unsafe { seat_in(base) }.is_some_and(|(seat, ..)| seat == Seat::Passenger));
             // Whoever asks hears so whether or not our own keys drive (TrueKeys' do): the gyro is to rest at the brake.
@@ -1465,6 +1479,7 @@ mod tests {
             assert!(unsafe { seat_in(base) }.is_some_and(|(seat, ..)| seat == Seat::None));
             set(comp, flag, 0);
             assert_eq!(check(&arena), on_foot_now);
+            assert!(!unsafe { person_in_vehicle(base, player.as_ptr().cast()) });
         }
         // A flag with nothing behind it does not hide the other's vehicle, nor
         // does one with something else.

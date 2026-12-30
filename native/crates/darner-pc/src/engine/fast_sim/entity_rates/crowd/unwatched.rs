@@ -1,5 +1,5 @@
 use super::{DUE, FORCED, FRAME, HIDDEN, PED, RATES, TITLE, VIEWS, last_seen};
-use super::{player, rate_of, read, same};
+use super::{player, rate_of, read, rides, same};
 use crate::engine::fast_sim::{Call, Plan};
 use std::sync::OnceLock;
 
@@ -30,8 +30,9 @@ unsafe fn shared(group: *const u8) -> bool {
     unsafe { !group.is_null() && read::<u32>(group, 4) > 1 }
 }
 
-fn may_skip(frame: u32, last: Option<u32>, in_group: impl FnOnce() -> bool) -> bool {
-    last.is_some_and(|last| frame.wrapping_sub(last) > HIDDEN) && !in_group()
+/// `needed`: something else goes by where they are.
+fn may_skip(frame: u32, last: Option<u32>, needed: impl FnOnce() -> bool) -> bool {
+    last.is_some_and(|last| frame.wrapping_sub(last) > HIDDEN) && !needed()
 }
 
 unsafe fn unwatched(director: *const u8, rate: *const u8, frame: u32) -> bool {
@@ -44,7 +45,7 @@ unsafe fn unwatched(director: *const u8, rate: *const u8, frame: u32) -> bool {
             && read::<u8>(rate, 0x119) & FORCED == 0
             && {
                 let id = read(entity, 0x9c);
-                may_skip(frame, last_seen(id), || grouped(id))
+                may_skip(frame, last_seen(id), || rides(entity) || grouped(id))
             }
     }
 }
@@ -137,7 +138,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hidden_pedestrians_in_a_group_never_skip_either_pass() {
+    fn hidden_people_somebody_needs_never_skip_either_pass() {
         let frame = 2u32;
         let old = Some(frame.wrapping_sub(HIDDEN + 1));
         assert!(may_skip(frame, old, || false));

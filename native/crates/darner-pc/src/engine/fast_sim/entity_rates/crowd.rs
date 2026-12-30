@@ -39,6 +39,12 @@ impl Title {
     }
 }
 
+/// Whether they sit in a vehicle. Such people are always worked on in full: these updates may be what takes them along with it, and somebody left behind
+/// is never in view, so never updated again. (A player saw cars in the traffic with nobody in them until one was opened.)
+unsafe fn rides(entity: *const u8) -> bool {
+    unsafe { darner_input::person_in_vehicle(TITLE.get().unwrap().base, entity) }
+}
+
 fn last_seen(id: u32) -> Option<u32> {
     let held = SEEN[id as usize % SLOTS].load(Ordering::Relaxed);
     ((held >> 32) as u32 == id).then_some(held as u32)
@@ -72,7 +78,7 @@ unsafe fn settle(title: &Title, manager: *mut Manager, items: &[Item]) {
             let again =
                 seen && AGAIN[slot].swap(if returned { id } else { 0 }, Ordering::Relaxed) == id;
             let resting =
-                sleeping && !seen && last.is_some_and(|last| frame.wrapping_sub(last) > HIDDEN);
+                sleeping && !seen && last.is_some_and(|last| frame.wrapping_sub(last) > HIDDEN) && !rides(entity);
             if !(returned || again || resting) {
                 continue;
             }

@@ -70,7 +70,7 @@ pub use controls_ini::{
     OwnKey, keep as keep_in_controls_ini, kept as kept_in_controls_ini, own_keys, own_keys_changed, path as controls_ini_path, screenshot_keys,
     screenshot_keys_changed, take_over,
 };
-pub use vehicle::{AutoCenterMode, auto_center_hook_active, player_in_vehicle};
+pub use vehicle::{AutoCenterMode, auto_center_hook_active, person_in_vehicle, player_in_vehicle};
 
 /// The one build of the game that this is made for (BLAKE3).
 const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
