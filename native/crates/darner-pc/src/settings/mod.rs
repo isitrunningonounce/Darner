@@ -33,6 +33,8 @@ struct Opt {
     env: Option<f64>,
     /// The engine's own value, as its first settings have it.
     own: Option<f64>,
+    /// The player picked it while the game runs, and it only counts from the next start: until then the engine has another.
+    later: bool,
 }
 
 impl Opt {
@@ -172,7 +174,7 @@ fn environment(of: &Setting) -> Option<f64> {
 
 /// The options as `file` has them. Of a key that stands there twice the last value counts that is one.
 fn options(path: &Path, file: &file::File) -> Vec<Opt> {
-    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), own: None }).collect();
+    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), own: None, later: false }).collect();
     for line in file.strays() {
         tracing::warn!("settings: {} line {line}: no `key = value`", path.display());
     }
@@ -632,6 +634,7 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
         return Err("it has no such choice".into());
     }
     o.pick = pick;
+    o.later = s.output.is_some() && matches!(o.def.when, When::Start(_));
     let def = o.def;
     s.turned_off.take_if(|(of, _)| of.contains(&key));
     tracing::info!("settings: {key} = {}", pick.map_or("default", |i| def.choices[i].text));
@@ -868,8 +871,8 @@ unsafe fn otherwise(s: &State, block: Block) -> String {
     let upscaled = upscaled(&s.opts);
     let scale = s.opts.iter().find(|o| o.def.target == Target::DrawScale).and_then(Opt::value);
     let mut found = Vec::new();
-    // (The size of the picture is ours to settle, and what the engine has not heard of yet is no difference.)
-    for o in s.opts.iter().filter(|o| !o.def.at_launch() && !s.changed.contains(&o.def.key)) {
+    // (The size of the picture is ours to settle, and what the engine has not heard of yet, or hears of at the next start, is no difference.)
+    for o in s.opts.iter().filter(|o| !o.def.at_launch() && !o.later && !s.changed.contains(&o.def.key)) {
         // SAFETY: by contract; the places of the fields are the table's.
         let (Some(own), Some(is)) = (o.own, unsafe { block.has(o.def.target) }) else { continue };
         let meant = o.for_engine(upscaled).or_else(|| at_distance(o.def.key, own, scale?)).unwrap_or(own);
@@ -1355,6 +1358,9 @@ mod tests {
             // The player has just chosen it, and the engine has not heard of it.
             s.changed.push("shadow_soft_shadows");
             assert_eq!(otherwise(&s, block), found);
+            // And one that counts from the next start is as the engine had it until then.
+            opt(&mut s.opts, "rt_local_shadows").later = true;
+            assert_eq!(otherwise(&s, block), "");
         }
     }
 
