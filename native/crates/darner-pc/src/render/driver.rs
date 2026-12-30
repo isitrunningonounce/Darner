@@ -44,6 +44,39 @@ pub(super) fn with_its_own(device: &ID3D12Device) -> &'static str {
     }
 }
 
+/// Opt-in switch to stop the D3D12 driver from recompiling/optimizing shaders on background threads beside the game.
+/// `DARNER_D3D_BG_WORK=0` (`off`/`false`/`no`): `DISABLE_BACKGROUND_WORK`; `fixed`: `DISABLE_PROFILING_BY_SYSTEM`;
+/// unset or `1` (`on`/`true`/`yes`): leave driver default (allowed). Windows honors this only in developer mode.
+pub(super) fn leaves_programs(device: &ID3D12Device) -> bool {
+    let asked = std::env::var("DARNER_D3D_BG_WORK").ok();
+    let Some(how) = left_alone(asked.as_deref()) else { return false };
+    // SAFETY: a plain call; there is nothing to signal.
+    let done = device.cast::<ID3D12Device6>().and_then(|d| unsafe { d.SetBackgroundProcessingMode(how, D3D12_MEASUREMENTS_ACTION_KEEP_ALL, None, None) });
+    match done {
+        Ok(()) => {
+            let label = if how == D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_PROFILING_BY_SYSTEM {
+                "does not measure or recompile programs beside the game (DARNER_D3D_BG_WORK=fixed)"
+            } else {
+                "compiles no programs anew beside the game (DARNER_D3D_BG_WORK=0)"
+            };
+            tracing::info!("PC renderer: the driver {label}");
+            true
+        }
+        Err(why) => {
+            tracing::warn!("PC renderer: could not change driver background work (Windows allows it only in developer mode): {why}");
+            false
+        }
+    }
+}
+
+fn left_alone(asked: Option<&str>) -> Option<D3D12_BACKGROUND_PROCESSING_MODE> {
+    match asked.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => Some(D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK),
+        Some("fixed") => Some(D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_PROFILING_BY_SYSTEM),
+        _ => None,
+    }
+}
+
 /// Tells the driver that nothing it has found out about the programs while they ran is of use any more. By what it finds out it compiles some of them
 /// again, on two threads of its own beside the game, and puts them into Windows' file: `DARNER_PC_RENDER_LEARN=0` says it every second. That is no switch
 /// for those threads: the driver may go on as before, and on an RTX 2070 Super they worked as much with it. (Not to do such a thing at all it can only be
@@ -465,6 +498,18 @@ mod tests {
         let Some(gpu) = Gpu::get() else { return };
         // (Without Windows' developer mode. To keep it from learning at all would take that.)
         assert_eq!(learnt_nothing(&gpu.device), Ok(()));
+    }
+
+    #[test]
+    fn d3d_bg_work_flag_is_opt_in_and_parses_modes() {
+        assert_eq!(left_alone(None), None);
+        assert_eq!(left_alone(Some("")), None);
+        assert_eq!(left_alone(Some("1")), None);
+        assert_eq!(left_alone(Some("on")), None);
+        assert_eq!(left_alone(Some("0")), Some(D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK));
+        assert_eq!(left_alone(Some(" OFF ")), Some(D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK));
+        assert_eq!(left_alone(Some("fixed")), Some(D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_PROFILING_BY_SYSTEM));
+        assert_eq!(left_alone(Some("FIXED")), Some(D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_PROFILING_BY_SYSTEM));
     }
 
     #[test]

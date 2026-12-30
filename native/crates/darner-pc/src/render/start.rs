@@ -126,6 +126,7 @@ fn without_it(is_listed: bool) {
 pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let card::Card { device, graphics, .. } = card::get().ok_or("PC renderer: there is no device")?;
     let device = device.clone();
+    let bg_work_disabled = driver::leaves_programs(&device);
     let folder = folder(places);
     prepare::before_play(&device, places);
     let (compiled, drawn, before) = kept(&device, graphics, folder.as_deref());
@@ -226,7 +227,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     }
     {
         let (r, lists) = (r.clone(), lists.clone());
-        let mut tell = std::env::var("DARNER_PC_RENDER_LEARN").is_ok_and(|v| v.trim() == "0").then(|| device.clone());
+        let mut tell = (!bg_work_disabled && std::env::var("DARNER_PC_RENDER_LEARN").is_ok_and(|v| v.trim() == "0")).then(|| device.clone());
         let turns = move || {
             let (mut driver_last, mut told) = (None, false);
             let (mut kept_last, behind) = (None, driver::Behind::wanted());
