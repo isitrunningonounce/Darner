@@ -10,6 +10,9 @@
 //!
 //! Both were found by the makers of VI-Ultrawide, and brought to this program by LooN.
 //!
+//! Boxes that ask something (whether a save is overwritten) have been seen twice as wide as they should be at 32:9: most likely films made for 16:9 that
+//! are pulled to the shape of their place. Which films are is told once each ([`tell`]); `DARNER_WIDE_BOXES=1` shows them as they were made, for trying.
+//!
 //! A picture narrower than 16:9 can have an interface of its shape as well. The engine gives that all of its picture by itself; only what fills the
 //! whole of it would lose its sides, and is shown whole too.
 use std::sync::atomic::AtomicUsize;
@@ -41,6 +44,8 @@ const FIT: usize = 0xF0;
 const IN_PART: u32 = 4;
 /// Of the ways to fit: all of the film is seen; all of the place is filled.
 const WHOLE: u32 = 1;
+/// The film is pulled to its place's shape.
+const PULLED: u32 = 2;
 const FILLS: u32 = 3;
 
 /// # Safety
@@ -61,18 +66,46 @@ extern "system" fn lays_out(film: *mut u8) {
     // there before anything of the engine's runs.
     unsafe {
         let original: extern "system" fn(*mut u8) = std::mem::transmute(ORIGINAL.load(Acquire));
-        fit(film, super::budget::narrow(), |film| original(film));
+        tell(film.add(PLACE).cast::<[i32; 4]>().read(), film.add(FIT).cast::<u32>().read());
+        fit(film, super::budget::narrow(), as_made(), |film| original(film));
     }
 }
 
-/// `lay` is told to show a film whole that would fill a place wider than 16:9, or all of an interface of the size `narrow`.
+/// Whether films that are pulled to a wide place are shown as they were made (`DARNER_WIDE_BOXES=1`).
+fn as_made() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DARNER_WIDE_BOXES").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Says once for each wide place how a film is fitted into it, for the first thirty-two.
+fn tell(place: [i32; 4], how: u32) {
+    static TOLD: std::sync::Mutex<Vec<([i32; 4], u32)>> = std::sync::Mutex::new(Vec::new());
+    if middle(place, None).is_none() {
+        return;
+    }
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if told.len() < 32 && !told.contains(&(place, how)) {
+        told.push((place, how));
+        let [left, top, width, height] = place;
+        let how = ["as large as it is", "shown whole", "pulled to its shape", "filling it"].get(how as usize).copied().unwrap_or("in a way of its own");
+        tracing::info!("the engine: a film in {width}x{height} at {left}, {top} is {how}");
+    }
+}
+
+/// `lay` is told to show a film whole that would fill a place wider than 16:9, or all of an interface of the size `narrow`; and, if they are to be
+/// shown `as_made`, one that is pulled to a wide place, with what it has beside its own edges.
 ///
 /// # Safety
 /// `film` has the fields above, and nobody else writes them now.
-unsafe fn fit(film: *mut u8, narrow: Option<(u32, u32)>, lay: impl Fn(*mut u8)) {
+unsafe fn fit(film: *mut u8, narrow: Option<(u32, u32)>, as_made: bool, lay: impl Fn(*mut u8)) {
     // SAFETY: by contract.
     unsafe {
         let (how, flags) = (film.add(FIT).cast::<u32>(), film.add(FLAGS).cast::<u32>());
+        if as_made && how.read() == PULLED && middle(film.add(PLACE).cast::<[i32; 4]>().read(), None).is_some() {
+            how.write(WHOLE);
+            lay(film);
+            return how.write(PULLED);
+        }
         let middle = if how.read() == FILLS { middle(film.add(PLACE).cast::<[i32; 4]>().read(), narrow) } else { None };
         let Some(middle) = middle else { return lay(film) };
         film.add(PART).cast::<[i32; 4]>().write(middle);
@@ -112,12 +145,16 @@ mod tests {
             assert_eq!(middle(not, None), None, "{not:?}");
         }
         // (place, how it is fitted) to (the part, the flags, how it is fitted while it is laid out)
-        for (place, narrow, how, part, flags, during) in [
-            ([0, 0, 7680, 2160], None, FILLS, [1920, 0, 3840, 2160], 9 | IN_PART, WHOLE),
-            ([0, 0, 3840, 2160], None, FILLS, [0; 4], 9, FILLS),
-            ([0, 0, 7680, 2160], None, 0, [0; 4], 9, 0),
-            ([0, 0, 7680, 2160], None, 2, [0; 4], 9, 2),
-            ([0, 0, 3840, 2400], Some((3840, 2400)), FILLS, [0, 120, 3840, 2160], 9 | IN_PART, WHOLE),
+        for (place, narrow, as_made, how, part, flags, during) in [
+            ([0, 0, 7680, 2160], None, false, FILLS, [1920, 0, 3840, 2160], 9 | IN_PART, WHOLE),
+            ([0, 0, 7680, 2160], None, true, FILLS, [1920, 0, 3840, 2160], 9 | IN_PART, WHOLE),
+            ([0, 0, 3840, 2160], None, false, FILLS, [0; 4], 9, FILLS),
+            ([0, 0, 7680, 2160], None, true, 0, [0; 4], 9, 0),
+            ([0, 0, 7680, 2160], None, false, PULLED, [0; 4], 9, PULLED),
+            // (Only where it is asked for, and only in a wide place.)
+            ([0, 0, 7680, 2160], None, true, PULLED, [0; 4], 9, WHOLE),
+            ([0, 0, 3840, 2160], None, true, PULLED, [0; 4], 9, PULLED),
+            ([0, 0, 3840, 2400], Some((3840, 2400)), false, FILLS, [0, 120, 3840, 2160], 9 | IN_PART, WHOLE),
         ] {
             let mut film = [0u32; 64];
             film[PLACE / 4..PLACE / 4 + 4].copy_from_slice(&place.map(|v: i32| v as u32));
@@ -125,7 +162,7 @@ mod tests {
             let before = film;
             let seen = std::cell::Cell::new(None);
             // SAFETY: a film of the test's own, large enough for every field.
-            unsafe { fit(film.as_mut_ptr().cast(), narrow, |f| seen.set(Some(f.add(FIT).cast::<u32>().read()))) };
+            unsafe { fit(film.as_mut_ptr().cast(), narrow, as_made, |f| seen.set(Some(f.add(FIT).cast::<u32>().read()))) };
             assert_eq!(seen.get(), Some(during));
             assert_eq!(film[PART / 4..PART / 4 + 4], part.map(|v: i32| v as u32));
             assert_eq!((film[FLAGS / 4], film[FIT / 4]), (flags, how));
