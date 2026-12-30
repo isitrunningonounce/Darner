@@ -3600,7 +3600,7 @@ fn view(s: &State) -> View {
                 }
                 Item::Opt(o) => {
                     let opt = &s.opts[o];
-                    let label = if !s.menu.look.expert && opt.def.key=="upscaler_mode" {"Upscaling quality".into()} else {menu::setting_label(opt.def).to_owned()};
+                    let label = if !s.menu.look.expert && opt.def.key=="upscaler_mode" {t("look.basic.quality").into()} else {menu::setting_label(opt.def).to_owned()};
                     match &opt.env {
                         Some((text, _)) => Line::Row {
                             label,
@@ -3625,10 +3625,10 @@ fn view(s: &State) -> View {
                             let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
                             let value = if !s.menu.look.expert && opt.wanted.is_none() {
                                 let name=match opt.def.key {
-                                    "upscaler"=>"Automatic".to_owned(),
-                                    _ if opt.def.target.layer_default()==Some("off")=>"Off (Default)".into(),
-                                    _ if opt.def.target.layer_default()==Some("on")=>"On (Default)".into(),
-                                    _ if opt.def.target.layer_default().is_none()=>"Game Default".into(),
+                                    "upscaler"=>t("look.basic.automatic").to_owned(),
+                                    _ if opt.def.target.layer_default()==Some("off")=>t("look.basic.off_default").into(),
+                                    _ if opt.def.target.layer_default()==Some("on")=>t("look.basic.on_default").into(),
+                                    _ if opt.def.target.layer_default().is_none()=>t("look.basic.game_default").into(),
                                     _=>opt.display_text(None),
                                 };
                                 with_size(s,opt,None,name)
@@ -3957,7 +3957,7 @@ fn view(s: &State) -> View {
             options.extend((0..opt.def.choices.len()).map(|i| (with_size(s, opt, Some(i), opt.display_text(Some(i))), opt.wanted == Some(i))));
             let mut notes = Vec::new();
             if opt.def.key == "upscaler" {
-                notes.push("Select DLSS and use the DLSS 5 tab for optional neural rendering.".to_owned());
+                notes.push(t("look.basic.dlss5_note").to_owned());
             }
             if matches!(opt.def.key, "scaling_mode" | "upscaler_mode") {
                 let (w, h) = output_size(s);
@@ -4079,12 +4079,12 @@ fn view(s: &State) -> View {
         }
         if let Item::Opt(o)=item {
             let impact=match s.opts[o].def.key {
-                "resolution"|"upscaler_mode"|"scaling_mode"|"reflection_quality"=>Some("High"),
-                "texture_detail"|"sharper_textures"|"motion_blur"|"frame_generation"=>Some("Medium"),
-                "exposure"|"color_temperature"|"gamma"|"upscaler_sharpening"=>Some("Low"),
+                "resolution"|"upscaler_mode"|"scaling_mode"|"reflection_quality"=>Some("look.basic.cost_high"),
+                "texture_detail"|"sharper_textures"|"motion_blur"|"frame_generation"=>Some("look.basic.cost_medium"),
+                "exposure"|"color_temperature"|"gamma"|"upscaler_sharpening"=>Some("look.basic.cost_low"),
                 _=>None,
             };
-            if let Some(cost)=impact {row.push((format!("{cost} cost"),dmenu::Mark::Quiet));}
+            if let Some(cost)=impact {row.push((t(cost).to_owned(),dmenu::Mark::Quiet));}
         }
         tags[line] = row;
     }
@@ -4212,14 +4212,14 @@ fn view(s: &State) -> View {
     }
     if let Some(target) = s.menu.look.shortcut {
         let (name, help) = match target {
-            dmenu::Hit::Optimize => ("Auto Optimize", "Choose a graphics goal or test which quality setting can hold 30 FPS."),
-            dmenu::Hit::More => ("More actions", "Open the settings advisor, profiles, history and other tools."),
+            dmenu::Hit::Optimize => ("Auto Optimize", t("look.basic.optimize.about")),
+            dmenu::Hit::More => (t("look.basic.more"), t("look.basic.more.about")),
             dmenu::Hit::Bar(BarSpot::Zip) => (t("look.zip_logs.label"), t("look.zip_logs.about")),
-            dmenu::Hit::Bar(BarSpot::Close) => ("Close", "Return to the game."),
-            dmenu::Hit::Expert => ("Expert", "Show every setting, or only the main ones. Search always finds every setting."),
-            dmenu::Hit::Bar(BarSpot::SaveMore) => ("Save options", "Save and restart the game, or save and close it."),
-            dmenu::Hit::Bar(BarSpot::Menu(_)) => ("Profile", "Switch to another player profile, or add one. Each profile has its own saves and settings."),
-            _ => ("Save changes", "Save current settings. Some changes require a restart."),
+            dmenu::Hit::Bar(BarSpot::Close) => (t("look.close.label"), t("look.basic.close.about")),
+            dmenu::Hit::Expert => ("Expert", t("look.basic.expert.about")),
+            dmenu::Hit::Bar(BarSpot::SaveMore) => (t("look.basic.save_options"), t("look.basic.save_options.about")),
+            dmenu::Hit::Bar(BarSpot::Menu(_)) => ("Profile", t("look.basic.profile.about")),
+            _ => (t("look.basic.save"), t("look.basic.save.about")),
         };
         view.help_title = name.into();
         view.help_text = help.into();

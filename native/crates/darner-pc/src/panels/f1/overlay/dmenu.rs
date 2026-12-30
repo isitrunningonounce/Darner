@@ -1658,8 +1658,8 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     let mut top = stack.map_or(px(g.about_top), |t| t + px(10.0));
     if v.preview && !g.dock && v.question.is_none() && v.bar.as_ref().is_none_or(|b|b.open.is_none()) && floor>px(440.) {
         hits.window=Some(rect(g.about_left,140.,w-36.,242.));
-        let hold = if v.tools_key == "T" { "Hold V for fullscreen" } else { "Hold L3 for fullscreen" };
-        c.text_mid(left,px(256.),&format!("Live scene    •    {hold}"),font(14.,true),theme::CYAN,false);
+        let hold = crate::panels::f1::base::core::i18n::format("look.basic.fullscreen", &[&if v.tools_key == "T" { "V" } else { "L3" }]);
+        c.text_mid(left,px(256.),&format!("{}    •    {hold}", crate::panels::f1::base::core::i18n::text("look.basic.live_scene")),font(14.,true),theme::CYAN,false);
         top=px(274.);
     }
     for line in wrapped(&mut c, &v.about_title, head, right - left) {
@@ -1856,13 +1856,13 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         }
         // The logs' zip too: players asked for it by a helper didn't find it at the end of Advanced.
         let (x0, x1) = at(406., 512., 128., 232.);
-        buttons.push((Hit::Bar(BarSpot::Zip), x0, x1, "Zip logs".to_owned(), if g.dock { t2 } else { t1 }));
+        buttons.push((Hit::Bar(BarSpot::Zip), x0, x1, crate::panels::f1::base::core::i18n::text("look.basic.zip").to_owned(), if g.dock { t2 } else { t1 }));
         let (x0, x1) = at(520., 680., 380., w - 24.);
-        buttons.push((Hit::More, x0, x1, "More actions".to_owned(), t1));
+        buttons.push((Hit::More, x0, x1, crate::panels::f1::base::core::i18n::text("look.basic.more").to_owned(), t1));
         let (x0, x1) = at(700., 830., 24., 120.);
-        buttons.push((Hit::Bar(BarSpot::Close), x0, x1, "Close".to_owned(), t2));
+        buttons.push((Hit::Bar(BarSpot::Close), x0, x1, crate::panels::f1::base::core::i18n::text("look.close.label").to_owned(), t2));
         let (x0, x1) = at(840., 1098., 240., w - 78.);
-        buttons.push((Hit::Bar(BarSpot::Save), x0, x1, "Save changes".to_owned(), t2));
+        buttons.push((Hit::Bar(BarSpot::Save), x0, x1, crate::panels::f1::base::core::i18n::text("look.basic.save").to_owned(), t2));
         let (x0, x1) = at(1102., 1152., w - 74., w - 24.);
         buttons.push((Hit::Bar(BarSpot::SaveMore), x0, x1, String::new(), t2));
         let open_from = bar.open.as_ref().map(|m| m.from);

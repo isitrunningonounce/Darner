@@ -113,10 +113,10 @@ pub(crate) fn configure(options: Options) {
 /// What it does now, for the menu.
 pub(crate) fn status() -> String {
     if !ASKED.load(Relaxed) {
-        return "DLSS 5 is off".into();
+        return darner_core::i18n::text("look.basic.dlss5_off").into();
     }
     match held(&SESSION).told.last.as_str() {
-        "" => "DLSS 5: no frame yet".into(),
+        "" => darner_core::i18n::text("look.basic.dlss5_waits").into(),
         state => format!("DLSS 5: {state}"),
     }
 }
