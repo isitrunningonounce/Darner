@@ -214,6 +214,12 @@ put on the plain condition once more behind it (`clean_up_for`). Every program o
 before (`open_before`). Later Radeons keep the programs they had: nobody has seen the shorter ones there yet. `DARNER_AMD_CLEAN_UP=1` makes them, in a pack of its
 own word, `amd-64-later-cleaned`.
 
+**Loops that end by their own end (version 8 for NVIDIA, 7 for the others).** The converter ends a loop that goes on for too long. In a compute program a
+lane left the whole program for it, from the middle of the loop, and AMD's compiler kept the values of the whole program through the loop for that way
+out: 3 KB a lane in the two programs that put the light of lamps into the air, 2 ms a frame on an RX 6600 in a room. A lane leaves by the loop's own end
+now, where the loop has one behind which it only jumps back, and the loops around it end with it (`emit/leave.rs`). 1,310 programs come out otherwise;
+`loops.rs` of `darner-pack` names them, for those who have a pack already.
+
 **What a new version costs.** `make` takes the pack of the version before (`--before`), and only what has changed is converted. Version 4 of the last
 release was for NVIDIA's cards alone; the next one (5 there, 4 elsewhere) changes some sixty programs for everybody.
 
