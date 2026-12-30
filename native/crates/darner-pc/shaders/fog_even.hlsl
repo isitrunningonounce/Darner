@@ -47,25 +47,44 @@ uint packed(float3 c) {
 }
 
 // What is at a point, held to those around it if that is asked for.
+//
+// With the way there is more light in the fog and less is seen through it. So one as far away or farther says how bright a point may be at most, and one as
+// far or nearer how dark. The others say nothing: around a leaf before the bright sky there is only sky, and held to that it was a white spot.
 void at(int2 p, int2 last, out float3 lit, out float3 through) {
     lit = unpacked(light[p]);
     through = clear[p].rgb;
     if (held == 0) return;
+    float depth = depths[p], reach = max(depth * strict, LEAST);
     float3 least = 65504.0, most = 0.0, thinnest = 1.0, clearest = 0.0;
+    bool nearer = false, farther = false;
     for (int i = 0; i < 8; ++i) {
         for (int side = -1; side <= 1; side += 2) {
             int2 q = p + AROUND[i] * side;
             // (Not the nearest at the edge instead: that may be the dot itself.)
             if (any(q < 0) || any(q > last)) continue;
             float3 l = unpacked(light[q]), c = clear[q].rgb;
-            least = min(least, l);
-            most = max(most, l);
-            thinnest = min(thinnest, c);
-            clearest = max(clearest, c);
+            float there = depths[q];
+            bool sky = min(there, depth) > SKY;
+            if (sky || there >= depth - reach) {
+                most = max(most, l);
+                thinnest = min(thinnest, c);
+                farther = true;
+            }
+            if (sky || there <= depth + reach) {
+                least = min(least, l);
+                clearest = max(clearest, c);
+                nearer = true;
+            }
         }
     }
-    lit = clamp(lit, least, most);
-    through = clamp(through, thinnest, clearest);
+    if (farther) {
+        lit = min(lit, most);
+        through = max(through, thinnest);
+    }
+    if (nearer) {
+        lit = max(lit, least);
+        through = min(through, clearest);
+    }
 }
 
 [numthreads(8, 8, 1)]

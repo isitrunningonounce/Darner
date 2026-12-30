@@ -135,6 +135,29 @@ fn lone_dots_in_fog_go_and_a_beam_stays() {
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
+/// Every point around a leaf is the bright sky far behind it, and every one around a gap between leaves is a leaf: neither is a dot.
+#[test]
+fn leaves_before_a_bright_sky_stay_dark_where_dots_are_taken_out() {
+    let _one = held(&ONE);
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    const SIZE: [u32; 2] = [96, 48];
+    let [lit, clear, depth] = [(0xe00, 42), (0xf00, 24), (0x1000, 41)].map(|(o, f)| made(&all, o, SIZE, f));
+    let small = |x: u32, y: u32| (40..43).contains(&x) && (20..22).contains(&y);
+    let mut after = |leaf: &dyn Fn(u32, u32) -> bool| {
+        fill(&gpu, &lit, |x, y| light(if leaf(x, y) { 0.01 } else { 3.0 }));
+        fill(&gpu, &clear, |x, y| if leaf(x, y) { 1000 } else { 300 });
+        fill(&gpu, &depth, |x, y| if leaf(x, y) { 20.0f32 } else { 1e6 }.to_bits());
+        gpu.run(|list| fog::record(&gpu.device, list, &lit, &clear, &depth, true).unwrap());
+        (red(texels(&gpu, &lit)[20][41]), texels(&gpu, &clear)[20][41] & 1023)
+    };
+    let (v, through) = after(&small);
+    assert!(v < 0.05 && through > 990, "a leaf before the sky: {v}, {through}");
+    let (v, through) = after(&|x, y| !small(x, y));
+    assert!(v > 2.9 && through < 310, "sky between leaves: {v}, {through}");
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
 /// Bands four points wide have a period of eight: the first round leaves them at +-0.375 around their mean, a second at +-0.219.
 #[test]
 fn a_second_round_smooths_the_blocks_the_first_leaves() {
