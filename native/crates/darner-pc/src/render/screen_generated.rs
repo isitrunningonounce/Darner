@@ -12,6 +12,7 @@ use super::super::dlssg::{self, For};
 use super::super::even::Even;
 use super::super::fsr::generated as fsrg;
 use super::super::generate::{self, Generator, Lie, Next, One, View};
+use super::super::passes::Pass;
 use super::super::steps::Steps;
 use super::super::warp;
 use super::*;
@@ -61,6 +62,49 @@ impl Feature {
     }
 }
 
+// The two extra textures stay on the generating queue. The front queue
+// only sees the usual pictures. A list retains the pass and both textures
+// until its own fence completes, including across a resize or a switch.
+struct Rails {
+    of: Made,
+    pass: Mutex<Pass>,
+    previous: ID3D12Resource,
+    between: ID3D12Resource,
+}
+
+impl Rails {
+    fn new(device: &ID3D12Device, of: Made) -> Result<Self, String> {
+        let code = include_bytes!(concat!(env!("OUT_DIR"), "/fg/rails.dxil"));
+        let pass = Mutex::new(Pass::new(device, code, 4, 4, 1)?);
+        let texture = |flags| generate::texture(device, &generate::plain(of.of.size, of.of.format, flags));
+        let previous = texture(D3D12_RESOURCE_FLAG_NONE)?;
+        let between = texture(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)?;
+        Ok(Self { of, pass, previous, between })
+    }
+
+    /// # Safety
+    /// Open list, all resources at home and kept through its fence.
+    unsafe fn record(&self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, pictures: &Pictures, vectors: &ID3D12Resource, first: bool) {
+        let For { size: [w, h], render: [x, y], format } = self.of.of;
+        // SAFETY: the caller keeps the frame, its inputs and this pass.
+        unsafe {
+            if !first {
+                let output = &pictures.generated[0];
+                let sources = [&self.previous, &pictures.real, &self.between, vectors];
+                let views = [Some((&self.previous, format)), Some((&pictures.real, format)), Some((&self.between, format)), Some((vectors, DXGI_FORMAT_R16G16_FLOAT))];
+                generate::turn(list, &sources, Lie::Home, Lie::Read);
+                generate::turn(list, &[output], Lie::Home, Lie::Written);
+                lock(&self.pass).run(device, list, &[w, h, x, y], &views, &[(output, format)], [w.div_ceil(8), h.div_ceil(8)]);
+                generate::turn(list, &[output], Lie::Written, Lie::Home);
+                generate::turn(list, &sources, Lie::Read, Lie::Home);
+            }
+            generate::turn(list, &[&self.previous], Lie::Home, Lie::CopiedInto);
+            copy(list, &pictures.real, &self.previous);
+            generate::turn(list, &[&self.previous], Lie::CopiedInto, Lie::Home);
+        }
+    }
+}
+
 /// What it takes to show a frame's pictures.
 struct Frame {
     pictures: Arc<Pictures>,
@@ -96,6 +140,8 @@ pub(super) struct Generated {
     even: Option<Option<Even>>,
     /// How far what is seen moves from each picture to the next.
     steps: Steps,
+    rails: Option<Arc<Rails>>,
+    rails_refused: Option<Made>,
     /// The picture as neural rendering made it, of a frame that came to nothing here afterwards: it is shown as it is, and that works on it once.
     pub(super) worked: Option<(ID3D12Resource, DXGI_FORMAT)>,
 }
@@ -108,6 +154,7 @@ impl Generated {
     /// The window's buffers and their queue are other ones from here on.
     pub(super) fn anew(&mut self) {
         (self.even, self.drawn) = (None, None);
+        self.rails = None;
     }
 
     #[cfg(test)]
@@ -216,6 +263,9 @@ impl State {
             (g.feature, g.refused, g.earlier, g.failures) = (None, None, None, 0);
             generate::refused(false);
         }
+        if each != g.each || !matches!(who, Generator::Dlss) {
+            g.rails = None;
+        }
         if each != g.each {
             g.each = each;
             g.earlier = None;
@@ -257,6 +307,7 @@ impl State {
     /// Makes the pictures between the last frame and this one, and begins to show them. `false`: the frame is shown as it is. `plain`: it has to be.
     pub(super) fn generates(&mut self, of: &Engines, plain: bool) -> Result<bool, String> {
         let each = self.each();
+        let previous = self.generated.rails.take();
         if each == 0 || self.front.is_none() {
             return Ok(false);
         }
@@ -325,13 +376,37 @@ impl State {
             Some(feature) => Ok(feature),
             None => Feature::new(&self.device, &list, made_for).map(Arc::new),
         };
+        // Streamline owns its interpolation; we can correct only our own DLSS
+        // midpoint, before the interface is added. Only pixel movements with
+        // the camera jitter removed have been checked.
+        let enabled = by == Generator::Dlss && each == 1 && field.is_none() && of.over.is_some()
+            && matches!(of.format, DXGI_FORMAT_R10G10B10A2_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM)
+            && inputs.copies.of[1] == (u64::from(inputs.said.render[0]), inputs.said.render[1], DXGI_FORMAT_R16G16_FLOAT.0)
+            && inputs.said.vectors_size == inputs.said.render && inputs.said.vectors_scale == [1.0; 2] && !inputs.said.vectors_jittered
+            && super::super::vipt::runs() && !super::super::vipt::split();
+        let old = previous.filter(|r| r.of == made_for);
+        let first = reset || old.is_none();
+        let rails = if enabled && self.generated.rails_refused != Some(made_for) {
+            old.or_else(|| match Rails::new(&self.device, made_for) {
+                Ok(r) => {
+                    tracing::info!("frame generation: VIPT thin edges, {:?}", made_for.of);
+                    Some(Arc::new(r))
+                }
+                Err(why) => {
+                    self.generated.rails_refused = Some(made_for);
+                    tracing::warn!("frame generation: no VIPT thin edges: {why}");
+                    None
+                }
+            })
+        } else { None };
         let done = feature.as_ref().map_err(String::clone).and_then(|feature| {
             let field = field.as_ref().map(|f| &f.texture);
             let reads: Vec<_> = [&pictures.real, &inputs.copies.depth, &inputs.copies.vectors].into_iter().chain(field).collect();
-            let writes: Vec<_> = pictures.generated.iter().collect();
+            let into = if let Some(r) = rails.as_ref().filter(|_| !first) { std::slice::from_ref(&r.between) } else { &pictures.generated[..] };
+            let writes: Vec<_> = into.iter().collect();
             let before = earlier.as_ref();
             let earlier = before.unwrap_or(&view);
-            let (picture, into, inputs, view) = (&pictures.real, &pictures.generated[..], &inputs, &view);
+            let (picture, inputs, view) = (&pictures.real, &inputs, &view);
             // SAFETY: as above; the feature is kept with the list too.
             unsafe {
                 match &feature.library {
@@ -350,6 +425,14 @@ impl State {
                 }
             }
         });
+        if let Some(rails) = rails {
+            if done.is_ok() {
+                // SAFETY: the list is open, the generator restored the resources to home.
+                unsafe { rails.record(&self.device, &list, &pictures, &inputs.copies.vectors, first) };
+                self.generated.rails = Some(rails.clone());
+            }
+            keeps.push(Box::new(rails));
+        }
         let looked = if done.is_ok() {
             // SAFETY: a plain question.
             let signals = [self.air.n + 1, unsafe { self.air.fence.GetCompletedValue() }];
@@ -513,4 +596,67 @@ impl State {
         self.sheets.iter_mut().filter(|s| s.until == u64::MAX).for_each(|s| s.until = front.air.n);
         Ok(front.air.n)
     }
+}
+
+// The front bars move twelve pixels, the ground behind them two. Both
+// real frames agree on the midpoint but the interpolated one is grey.
+#[cfg(test)]
+#[test]
+fn thin_edges_are_corrected_only_after_a_supported_pair() {
+    use super::super::testgpu::{Gpu, committed};
+    let Some(gpu) = Gpu::get() else { return };
+    if include_bytes!(concat!(env!("OUT_DIR"), "/fg/rails.dxil")).is_empty() {
+        return;
+    }
+    const SIZE: [u32; 2] = [128, 16];
+    const PITCH: u32 = SIZE[0] * 4;
+    let len = u64::from(PITCH * SIZE[1]);
+    let upload = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, len, D3D12_RESOURCE_FLAG_NONE);
+    for format in [DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM] {
+        let of = Made { by: Generator::Dlss, of: For { size: SIZE, format, render: SIZE }, marks: 0 };
+        let rails = Rails::new(&gpu.device, of).unwrap();
+        let texture = |kind, flags| generate::texture(&gpu.device, &generate::plain(SIZE, kind, flags)).unwrap();
+        let output = texture(format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        let mv = texture(DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE);
+        let frame = Pictures {
+            real: texture(format, D3D12_RESOURCE_FLAG_NONE),
+            generated: vec![output],
+            over: None,
+            of: (SIZE, format, 1, None),
+        };
+        let write = |tex: &ID3D12Resource, kind, pixel: &dyn Fn(u32) -> u32| {
+            let bytes: Vec<u8> = (0..SIZE[0] * SIZE[1]).flat_map(|i| pixel(i % SIZE[0]).to_le_bytes()).collect();
+            gpu.write_buffer(&upload, 0, &bytes);
+            gpu.copy_rows(tex, &upload, kind, SIZE, PITCH, true);
+        };
+        let read = || {
+            gpu.copy_rows(&frame.generated[0], &upload, format, SIZE, PITCH, false);
+            gpu.read_buffer(&upload, 0, len)
+        };
+        let record = |reset| {
+            // SAFETY: all the resources are at home. The helper waits for the fence.
+            gpu.run(|l| unsafe { rails.record(&gpu.device, l, &frame, &mv, reset) });
+        };
+        let grey = if format == DXGI_FORMAT_R8G8B8A8_UNORM { 0xff808080u32 } else { 0xe0080200 };
+        let bar = |x: u32| x % 10 < 3;
+        let black = if format == DXGI_FORMAT_R8G8B8A8_UNORM { 0xff000000u32 } else { 0xc0000000 };
+        let stripe = |x| if bar(x) { black } else { u32::MAX };
+        write(&frame.generated[0], format, &|_| grey);
+        write(&rails.between, format, &|_| grey);
+        write(&frame.real, format, &|x| stripe(x + 12));
+        write(&mv, DXGI_FORMAT_R16G16_FLOAT, &|x| if bar(x) { 0xca00 } else { 0xc000 });
+        record(true);
+        assert!(read().chunks_exact(4).all(|s| s == grey.to_le_bytes()));
+        write(&frame.real, format, &stripe);
+        record(false);
+        let made = read();
+        for x in 24..104 {
+            let at = x as usize * 4;
+            assert_eq!(made[at..at + 4], stripe(x + 6).to_le_bytes(), "at {x}");
+        }
+        write(&mv, DXGI_FORMAT_R16G16_FLOAT, &|_| 0xca00);
+        record(false);
+        assert!(read().chunks_exact(4).all(|s| s == grey.to_le_bytes()));
+    }
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }

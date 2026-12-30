@@ -7,6 +7,10 @@ what Darner has of it, here and in `src/render/vipt` (30 December 2026).
 
 `build_vipt.rs` compiles them for three sizes of picture; `src/render/vipt` runs them.
 
+Darner's `fg_rails.hlsl` is separate from the donor programs. With VIPT and Darner's own DLSS frame generation at 2x, it corrects
+repeated thin edges in an intermediate picture only where both real pictures agree. Comparison mode, warped frames and Streamline
+are left alone. Its two temporary pictures cost about 28 MiB together at 2560 x 1440.
+
 They are VIPT's files as they are, but for:
 
 - `instead.hlsl`: the comparison line is drawn as an interface panel by `screen.rs` after Ray Reconstruction, outside lighting and history. The split in the lighting stays on the same tile.

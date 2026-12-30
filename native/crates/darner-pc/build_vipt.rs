@@ -190,6 +190,9 @@ pub fn write() {
     let mut table = String::from("pub(super) const PROGRAMS: &[(&str, [&[u8]; 3])] = &[\n");
     if let Some(dxc) = compiler(&out) {
         let folder = out.join("vipt");
+        // The extra frame generation pass has no size variants.
+        std::fs::create_dir_all(out.join("fg")).unwrap();
+        compile(&dxc, &out, ("fg_rails", "main", "rails", &[]), ("fg", None)).unwrap();
         let done = folder.join("stamp.txt");
         let stamp = stamp(&dxc, &sources);
         if std::fs::read_to_string(&done).ok().as_deref() != Some(&stamp) {
@@ -222,6 +225,8 @@ pub fn write() {
         }
     } else {
         println!("cargo:warning=no dxc was found that signs (DXC, the Windows SDK, the PATH): this build has no VIPT, and F1 says so");
+        std::fs::create_dir_all(out.join("fg")).unwrap();
+        std::fs::write(out.join("fg/rails.dxil"), []).unwrap();
         // (A file that never is: the next build looks for a compiler again.)
         println!("cargo:rerun-if-changed={}", out.join("no-compiler-yet").display());
     }
