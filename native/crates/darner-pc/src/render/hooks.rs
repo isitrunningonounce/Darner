@@ -1086,8 +1086,14 @@ impl State {
         }
         super::strangers::watch();
         // (Libraries of drivers and overlays load long after the start.)
+        // Some mods take the reports back each time: said once for each, it is no crash.
+        static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
         if let Some(who) = darner_loader::take_back_the_reports() {
-            tracing::info!("crashes were reported to {who}: they are written to crashes.log again");
+            let (who, mut said) = (who.to_string(), SAID.lock().unwrap_or_else(|e| e.into_inner()));
+            if !said.contains(&who) {
+                tracing::info!("reports of crashes went to {who} (this is no crash): from now on they are written to crashes.log again, however often it takes them");
+                said.push(who);
+            }
         }
         let panics = self.panics.load(Relaxed);
         tracing::info!("PC renderer: {}; {contexts} contexts, {panics} panics; {}", self.frame_end.line(), r.ends.line());
