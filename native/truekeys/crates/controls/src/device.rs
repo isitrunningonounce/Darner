@@ -24,6 +24,11 @@ pub const STIR_COUNTS: u32 = 12;
 pub const KEPT_OUT_MS: u64 = 3000;
 /// Without input for so long it begins anew.
 const GAP_MS: u64 = 1000;
+/// (Darner: or it gave input this many times apart from each other. A player whose pad did nothing tried it with single presses, and no line came.)
+const KEPT_OUT_TIMES: u32 = 5;
+/// Input after so long without is another time, and after so long it is the first one again.
+const APART_MS: u64 = 150;
+const FORGOTTEN_MS: u64 = 10_000;
 
 #[derive(Default)]
 pub struct Device {
@@ -37,6 +42,7 @@ pub struct Device {
     /// The controller gives input and isn't in use: when that began and when it last did, and whether the log has it.
     out_from: u64,
     out_at: u64,
+    out_times: u32,
     told: bool,
 }
 
@@ -72,16 +78,26 @@ impl Device {
         self.pad != was
     }
 
-    /// After [`step`](Self::step): the controller (`pad`: it gave input) has been kept out for [`KEPT_OUT_MS`]. True once.
+    /// After [`step`](Self::step): the controller (`pad`: it gave input) has been kept out for [`KEPT_OUT_MS`], or [`KEPT_OUT_TIMES`] times. True once.
     pub fn kept_out(&mut self, now: u64, pad: bool) -> bool {
-        if self.pad || self.told || !pad {
+        if self.pad {
+            self.out_times = 0;
             return false;
+        }
+        if self.told || !pad {
+            return false;
+        }
+        let since = now.saturating_sub(self.out_at);
+        if self.out_at == 0 || since > FORGOTTEN_MS {
+            self.out_times = 1;
+        } else if since > APART_MS {
+            self.out_times += 1;
         }
         if self.out_at == 0 || now.saturating_sub(self.out_at) > GAP_MS {
             self.out_from = now;
         }
         self.out_at = now;
-        self.told = now.saturating_sub(self.out_from) >= KEPT_OUT_MS;
+        self.told = now.saturating_sub(self.out_from) >= KEPT_OUT_MS || self.out_times >= KEPT_OUT_TIMES;
         self.told
     }
 
@@ -137,14 +153,30 @@ mod tests {
     }
 
     #[test]
+    fn single_presses_that_come_to_nothing_are_told_of_too() {
+        let told = |apart: u64, times: u64| {
+            let mut d = Device::default();
+            // A key hangs all the while; each press of the controller lasts 48 ms.
+            (0..times).filter(|n| (0..3).any(|i| {
+                let now = 10_000 + n * apart + i * 16;
+                d.step(now, true, 0, true);
+                d.kept_out(now, true)
+            })).collect::<alloc::vec::Vec<_>>()
+        };
+        assert_eq!(told(1500, 9), [u64::from(KEPT_OUT_TIMES) - 1]);
+        // One now and then is none that came to nothing.
+        assert!(told(20_000, 30).is_empty());
+    }
+
+    #[test]
     fn a_controller_that_is_kept_out_for_long_is_told_of_once() {
         // A key hangs: the controller's input never counts.
         let mut d = Device::default();
         let told: Vec<_> = (0..400).map(|i| 10_000 + i * 16).filter(|&now| !d.step(now, true, 0, true) && d.kept_out(now, true)).collect();
         assert_eq!(told, [10_000 + KEPT_OUT_MS.next_multiple_of(16)]);
-        // Short presses with pauses between them are the stand-in for a key now and then.
+        // A few short presses with pauses between them are the stand-in for a key now and then.
         let mut d = Device::default();
-        for i in 0..20 {
+        for i in 0..u64::from(KEPT_OUT_TIMES) - 1 {
             let now = 10_000 + i * (GAP_MS + 1);
             d.step(now, true, 0, true);
             assert!(!d.kept_out(now, true) && !d.kept_out(now + 1, false));
