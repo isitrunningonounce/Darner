@@ -1809,6 +1809,108 @@ pub(super) mod gpu {
         }
     }
 
+    /// The first ten inline numbers of the console's as operands.
+    const fn number(n: u32) -> u32 {
+        128 + n
+    }
+
+    /// Lanes in a loop they leave at four places in different rounds, those from `never` on never in it, and in each round every lane still
+    /// there takes a number from the first of them. Behind it the lane root constant 0 names stores what it has. Constants 1 to 3: later or sooner.
+    fn lanes_leave_at_four_places(never: u32) -> Vec<u32> {
+        const V_LSHRREV: u32 = 0x16;
+        const V_AND: u32 = 0x1B;
+        const CMPX_EQ: u32 = 0xD2;
+        const CMPX_GT: u32 = 0xD4;
+        const CMPX_NE: u32 = 0xD5;
+        let vopc = |op: u32, src0: u32, vsrc1: u32| 0x7C00_0000 | op << 17 | vsrc1 << 9 | src0;
+        let v = |n: u32| 256 + n;
+        let mov_s = |to: u32, from: u32| 0xBE80_0000 | to << 16 | 0x03 << 8 | from;
+        let mut body = vec![
+            vop1(0x001, 5, vgpr(0)), // the lane's number
+            vop2(V_AND, 6, number(7), 5),
+            vop2(V_ADD_NC_U32, 6, 1, 6), // the round of the first way: lane & 7, and s1
+            vop2(V_LSHRREV, 7, number(2), 5),
+            vop2(V_ADD_NC_U32, 7, 2, 7), // of the second: lane / 4, and s2
+            vop2(V_AND, 8, number(3), 5),
+            vop2(V_ADD_NC_U32, 8, 3, 8), // of the third: lane & 3, and s3
+            vop2(V_ADD_NC_U32, 4, number(1), 5), // the sum: lane + 1
+            mov_s(26, EXEC_LO),
+            mov_s(24, number(0)),
+            vopc(CMPX_GT, number(never), 5),
+        ];
+        let step = |way: u32| {
+            let mut words = vec![
+                vop2(V_ADD_NC_U32, 4, v(4), 4),                      // twice the sum
+                vop1(V_READFIRSTLANE_B32, 22, vgpr(4)),              // of the first lane that is there
+                vop2(V_ADD_NC_U32, 4, 22, 4),
+            ];
+            words.push(vopc(CMPX_NE, 24, 5 + way));
+            words
+        };
+        // (Where each branch goes is known once all is there.)
+        let mut ways = vec![body.len()];
+        body.push(0);
+        let head = body.len();
+        for way in 1..=3 {
+            body.extend(step(way));
+            ways.push(body.len());
+            body.push(0);
+        }
+        body.push(sop2(0x02, 24, 24, number(1))); // s_add_i32
+        body.push(0xBF00_0000 | 0x06 << 16 | number(9) << 8 | 24); // s_cmp_eq_u32 s24, 9
+        body.push(0xBF80_0000 | 0x04 << 16 | (head as i32 - body.len() as i32 - 1) as u32 & 0xFFFF); // s_cbranch_scc0
+        for at in ways {
+            body[at] = s_cbranch_execz((body.len() - at - 1) as u32);
+        }
+        body.push(mov_s(EXEC_LO, 26));
+        body.push(vop1(0x001, 0, vgpr(4)));
+        body.push(vopc(CMPX_EQ, 0, 5));
+        body
+    }
+
+    /// What the console makes of [`lanes_leave_at_four_places`].
+    fn left_at_four_places(never: u32, [asked, first, second, third]: [u32; 4]) -> u32 {
+        let mut sums: Vec<u32> = (1..=32).collect();
+        let mut there: Vec<u32> = (0..never).collect();
+        for round in 0..9 {
+            for way in 0..3 {
+                there.iter().for_each(|&l| sums[l as usize] = sums[l as usize].wrapping_mul(2));
+                let Some(&leads) = there.first() else { break };
+                let of_first = sums[leads as usize];
+                there.iter().for_each(|&l| sums[l as usize] = sums[l as usize].wrapping_add(of_first));
+                there.retain(|l| round != [(l & 7) + first, l / 4 + second, (l & 3) + third][way]);
+            }
+        }
+        sums[asked as usize]
+    }
+
+    /// A loop its lanes leave in different rounds and by different ways gives the same with one way out, the lanes that take part in each round's
+    /// question among it, and as the console's code says: 32 of them on this PC's card, four on the software device too, whose waves have no more.
+    /// Unasked, the program is as it was.
+    #[test]
+    fn lanes_that_leave_a_loop_by_different_ways_have_the_same_with_one_way_out() {
+        use super::super::bitcode::opt::ways_out::MADE;
+        for (lanes, never) in [(32, 24), (4, 3)] {
+            let build = || build_cs_with(&lanes_leave_at_four_places(never), false, [lanes, 1, 1], false, true);
+            MADE.set(0);
+            let before = build();
+            assert_eq!(MADE.get(), 0);
+            let after = lower::with_one_way_out(build);
+            assert!(MADE.get() > 0, "the loop has one way out");
+            assert!(before.dxil != after.dxil && before.dxil == build().dxil);
+            // (Never by the ways of the second kind; all of them in the first round but by one; mixed.)
+            let when = [[20, 20, 20], [0, 20, 20], [20, 0, 20], [20, 20, 0], [0, 0, 0], [2, 1, 3], [5, 3, 6], [1, 8, 0]];
+            let cases: Vec<[u32; 4]> = when.iter().flat_map(|&[a, b, c]| (0..lanes).map(move |lane| [lane, a, b, c])).collect();
+            for shader in [&before, &after] {
+                run_cases(shader, &cases, |backend, case, got| {
+                    if lanes == 4 || backend == "hardware" {
+                        assert_eq!(got, left_at_four_places(never, case), "{backend}, {lanes} lanes: {case:?}, one way out: {}", std::ptr::eq(shader, &raw const after));
+                    }
+                });
+            }
+        }
+    }
+
     /// The LDS meetings (made, left out) of `body` in a group that is one console wave64, on a
     /// host of 32-lane waves; `own_part`: as a program of `by_hash::OWN_PART_LDS`.
     fn meetings(body: &[u32], own_part: bool) -> [u32; 2] {

@@ -136,7 +136,7 @@ pub use sampler::StaticSampler;
 pub use lens::has_wide_lens;
 pub use strands::has_told_strands;
 pub use thirds::has_thirds;
-pub use lower::{with_agreed_branches, with_fenced_lds, with_first_bits_of_nothing, with_idle_lds_reads, with_own_turns, with_rooted, with_samplers_as_described, with_samplers_for_rays, with_tables, SAMPLERS_AS_DESCRIBED_FROM, SAMPLERS_FOR_RAYS_FROM, with_typed_counts, with_unknown_rows,
+pub use lower::{with_agreed_branches, with_fenced_lds, with_first_bits_of_nothing, with_idle_lds_reads, with_one_way_out, with_own_turns, with_rooted, with_samplers_as_described, with_samplers_for_rays, with_tables, SAMPLERS_AS_DESCRIBED_FROM, SAMPLERS_FOR_RAYS_FROM, with_typed_counts, with_unknown_rows,
     host_amd, host_float_bits, host_nvidia, host_ray_queries, host_uses_wave32, set_host_amd, set_host_max_wave,
     host_sparing_barycentrics, set_host_nvidia, set_host_ray_queries, set_host_sparing_barycentrics,
 };

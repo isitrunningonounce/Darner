@@ -2879,6 +2879,8 @@ thread_local! {
     static TYPED_COUNTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_agreed_branches`].
     static AGREED_BRANCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// See [`with_one_way_out`].
+    static ONE_WAY_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_fenced_lds`].
     static FENCED_LDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_samplers_for_rays`] and [`with_samplers_as_described`]: how many places further on they lie (0: the usual ones).
@@ -3000,6 +3002,19 @@ pub fn with_fenced_lds<R>(on: bool, f: impl FnOnce() -> R) -> R {
     let r = f();
     FENCED_LDS.set(was);
     r
+}
+
+/// Runs `f` with the loops of compute programs that are left in several places left in one (`emit/bitcode/opt/ways_out.rs`). For the programs the
+/// caller names (the maker of the pack), so that every other program is as before.
+pub fn with_one_way_out<R>(f: impl FnOnce() -> R) -> R {
+    let was = ONE_WAY_OUT.replace(true);
+    let r = f();
+    ONE_WAY_OUT.set(was);
+    r
+}
+
+pub(super) fn one_way_out() -> bool {
+    ONE_WAY_OUT.get()
 }
 
 /// The host's second set of the title's samplers lies so many places behind the first (`darner-pc` `render/samplers.rs`, `RAYS`).

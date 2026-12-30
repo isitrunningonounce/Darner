@@ -32,7 +32,7 @@ pub(in super::super) struct Kit {
     pub m: Module,
     pub b: usize,
     pure: V,
-    reads: V,
+    pub reads: V,
     pub writes: V,
 }
 

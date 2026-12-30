@@ -221,6 +221,15 @@ out: 3 KB a lane in the two programs that put the light of lamps into the air, 2
 now, where the loop has one behind which it only jumps back, and the loops around it end with it (`emit/leave.rs`). 1,310 programs come out otherwise;
 `loops.rs` of `darner-pack` names them, for those who have a pack already.
 
+**One way out of a loop (version 9 for AMD's RX 6000 cards).** The console's code leaves a loop from several places, with what it found in the same
+registers. In ours each way out brings its own values to the join behind the loop, and AMD's compiler keeps registers for each of them through the
+whole loop. More registers are fewer lanes on the card at once. So four programs (`WAYS` of `darner-pack`) stand in the pack a second time (`ONE_WAY`),
+with all ways out of such a loop led to one block together with the way back (`emit/bitcode/opt/ways_out.rs`). The renderer takes that form, with the
+bindings of the usual one, but not under Wine, whose compiler nobody has looked at with it, nor with `DARNER_ONE_WAY_OUT=0`; and where the driver
+refuses it, the usual one. On an RX 6600 the program that puts the light together takes 24 to 28 % less time so, the one that evens out the screen
+probes 23 %: 0.1 ms a frame in all. Thirteen more programs come out otherwise and gain no lanes, so they stay. `renewed/ways.rs` of the renderer runs
+both forms over the same made-up things and compares every word. All else is taken from the pack before.
+
 **What a new version costs.** `make` takes the pack of the version before (`--before`), and only what has changed is converted. Version 4 of the last
 release was for NVIDIA's cards alone; the next one (5 there, 4 elsewhere) changes some sixty programs for everybody.
 

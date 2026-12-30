@@ -116,7 +116,7 @@ pub struct Made {
     pub code: Vec<u8>,
     /// It is one we wrote.
     pub ours: bool,
-    /// Its form: [`USUAL`], [`JOINED`], [`PLAIN`] or [`PACKED`].
+    /// Its form: [`USUAL`], [`JOINED`], [`PLAIN`], [`PACKED`] or [`ONE_WAY`].
     pub form: u8,
 }
 
@@ -130,6 +130,23 @@ pub const PLAIN: u8 = 3;
 /// Half of a pair whose two adjacent 4-column `f32` linear attributes hold unpacked `f16` halves and are packed into one `i32` constant attribute
 /// (`darner_shader::emit::handed::with_packed_halves`). Its code alone: what it binds stands with the usual form.
 pub const PACKED: u8 = 4;
+/// A program of [`WAYS`] whose loops have one way out (`emit::with_one_way_out`), for AMD's cards of the RX 6000 kind on Windows. Its code alone: what
+/// it binds stands with the usual form, which the renderer takes under Wine and where the player wants it (`DARNER_ONE_WAY_OUT=0`).
+pub const ONE_WAY: u8 = 5;
+
+/// The programs that have more lanes on an RX 6600 at once with one way out of their loops, by AMD's offline compiler for Windows. (Thirteen more come
+/// out otherwise and gain no lanes; they stay.)
+const WAYS: [u64; 4] = [
+    0x5772_4872_8544_d74b, // the light put together: 93 vector registers, then 72
+    0x743d_2704_6a43_14fb, // the last gathering of the indirect light, one of its kinds: 80, then 64
+    0x8cb2_7ccf_2d50_c606, // the screen probes' light evened out: 167, then 126
+    0xe9f0_44cc_2135_ac16, // the light put together, with fog: 93, then 72
+];
+
+/// Whether a pack for `card` has program `hash` in the form [`ONE_WAY`] too.
+fn has_one_way(card: Card, hash: u64) -> bool {
+    card.rdna2 && WAYS.contains(&hash)
+}
 
 /// Isolated 1-to-1 `(mesh, pixel)` pairs checked for half-pair packing on each player's PC from their own game files.
 const PACKED_PAIRS: [(u64, u64); 2] = [
@@ -498,6 +515,20 @@ fn packed(hash: u64, stage: Stage, container: &[u8], usual: &Made, behind_mesh: 
         return Err(format!("packed {hash:016x} ({stage:?}): its packed form binds something else"));
     }
     Ok(Made { hash, stage, bindings: Vec::new(), code: host.dxil, ours: false, form: PACKED })
+}
+
+/// The form of program `hash` whose loops have one way out.
+fn one_way(hash: u64, container: &[u8], usual: &Made) -> Result<Made, String> {
+    let native = guarded(|| native(container))?;
+    let translate = || by_program(hash, || emit::with_one_way_out(|| emit::translate(container)));
+    let host = guarded(|| emit::with_light_in_order(|| bound(true, translate)).map_err(|e| e.to_string()))?;
+    if bindings::written(&host, &native, &[])? != usual.bindings {
+        return Err(format!("{hash:016x}: its form with one way out of its loops binds something else"));
+    }
+    if host.dxil == usual.code {
+        return Err(format!("{hash:016x}: its loops are as they were"));
+    }
+    Ok(Made { hash, stage: usual.stage, bindings: Vec::new(), code: host.dxil, ours: false, form: ONE_WAY })
 }
 
 fn too_much(container: &[u8]) -> Result<bool, String> {
@@ -969,6 +1000,9 @@ fn make_of<C: AsRef<[u8]> + Sync>(
                 }
             }
         });
+        let one_way = good().find(|m| !m.ours && has_one_way(card, hash)).and_then(|m| {
+            one_way(hash, container, m).and_then(|p| check(&p).map(|()| p)).inspect_err(|why| eprintln!("darner-pack: {why}")).ok()
+        });
         let first = good().next().filter(|m| !m.ours);
         let pixel = first.filter(|m| m.stage == Stage::Pixel);
         let large = first.is_some_and(|m| m.stage == Stage::Mesh) && too_much(container).unwrap_or(false);
@@ -987,6 +1021,9 @@ fn make_of<C: AsRef<[u8]> + Sync>(
         made.into_iter().for_each(|m| state.add(m, is_kept));
         plain.into_iter().for_each(|m| state.add(m, false));
         if let Some(p) = packed {
+            state.add(Ok(p), false);
+        }
+        if let Some(p) = one_way {
             state.add(Ok(p), false);
         }
     };
@@ -1022,6 +1059,20 @@ mod tests {
 
     const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, going_on: false, cleaned: false, lanes: 32, rays: true };
     const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
+
+    /// Every other kind of card's pack is as it was, and what a pack has of the usual form is taken over with the rest.
+    #[test]
+    fn the_form_with_one_way_out_is_for_the_rx_6000_kind_alone_and_beside_the_usual_one() {
+        assert!(WAYS.is_sorted_by(|a, b| a < b));
+        let rdna2 = Card { rdna2: true, ..AMDS };
+        for hash in WAYS {
+            assert!(has_one_way(rdna2, hash) && has_one_way(Card { going_on: true, ..rdna2 }, hash) && !ours::has(hash));
+            for other in [CARD, AMDS, Card { cleaned: true, ..AMDS }, Card { nvidia: false, ..CARD }, Card { nvidia: false, lanes: 16, ..CARD }] {
+                assert!(!has_one_way(other, hash), "{other}");
+            }
+        }
+        assert!(!has_one_way(rdna2, 0x982f_3ccc_2d38_0000) && [USUAL, JOINED, PLAIN, PACKED].iter().all(|&form| form != ONE_WAY));
+    }
 
     #[test]
     fn packed_pairs_match_only_their_own_stages() {
