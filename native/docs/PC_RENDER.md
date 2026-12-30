@@ -954,6 +954,9 @@ that falls on each pixel, what each mirrors, the light of lamps and the sun's sh
 ("Structures for rays"), with its materials, textures, lamps, sun and sky. NVIDIA's Ray Reconstruction makes a picture of it, so it runs only with DLSS, Ray Reconstruction and ray tracing on.
 It turns none of them on by itself.
 
+* **Queues.** The passes share one buffer on the graphics queue. With parallel compute active, or asynchronous compute on the original recording threads,
+  VIPT leaves the engine's light in place and gives the reason in F1 before making its pipelines. CPU recording offload is separate. Its queued bindings are
+  flushed before VIPT issues direct commands. In comparison the divider is an interface panel, outside the lighting and Ray Reconstruction histories.
 * **Where it stands.** `vipt/record.rs` is a part of the recorder. Before some of the engine's dispatches ours take over what was bound for them (materials, lamps, sky, surfaces); at the
   final gather of its light probes the frame's paths are made; behind the passes that hand light on, ours is put where the final shading reads it. `vipt/tracer.rs` has the order.
   The engine's programs are known by the hashes of the pack.

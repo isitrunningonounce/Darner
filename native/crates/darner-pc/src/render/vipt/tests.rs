@@ -173,6 +173,20 @@ fn the_player_hears_what_came_of_the_key() {
     assert_eq!(here.news(None, false), None);
 }
 
+#[test]
+fn the_shared_world_stays_off_a_second_queue() {
+    assert!(check_queue(true, false).is_ok());
+    let here = Here::new();
+    for (parallel, hint) in [(true, "DARNER_PARALLEL_COMPUTE"), (false, "asynchronous compute")] {
+        let why = check_queue(false, parallel).unwrap_err().to_owned();
+        assert!(why.contains(hint));
+        here.stands_back(why.clone());
+        assert_eq!(held(&here.why).as_deref(), Some(why.as_str()));
+        assert!(here.news(Some(&why), false).unwrap().contains(hint));
+        assert!(!here.open.load(Relaxed) && !here.runs(1) && held(&here.tracer).is_none());
+    }
+}
+
 /// Side by side the engine's probes and mirrors are made as ever: its half of the picture needs them.
 #[test]
 fn beside_the_game_s_own_light_nothing_is_left_out() {

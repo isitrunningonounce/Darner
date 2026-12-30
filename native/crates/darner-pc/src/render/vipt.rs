@@ -210,6 +210,18 @@ pub(crate) fn runs() -> bool {
     HERE.ran.load(Relaxed) != 0
 }
 
+/// These passes share one buffer. A UAV barrier orders work on its own queue only.
+/// Use the queues actually installed at startup, including the original five-thread configuration.
+fn check_queue(one: bool, parallel: bool) -> Result<(), &'static str> {
+    if parallel {
+        return Err("turn off DARNER_PARALLEL_COMPUTE and restart for VIPT");
+    }
+    if !one {
+        return Err("VIPT needs one queue. Turn off asynchronous compute and restart");
+    }
+    Ok(())
+}
+
 /// What it does now, for the menu.
 pub(crate) fn status() -> String {
     if !settings::on() {
@@ -314,6 +326,8 @@ impl Here {
 
     /// Which of [`world::SIZES`] the light can be ours with, or what stands against it.
     fn wanted(&self, r: &Renderer) -> Result<usize, String> {
+        use crate::engine::threads;
+        check_queue(threads::one_queue(), threads::parallel_compute())?;
         if !programs::there() {
             return Err("this build has no programs for it (it was made without dxc)".into());
         }
