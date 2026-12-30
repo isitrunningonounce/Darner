@@ -43,6 +43,8 @@ pub(super) struct Step {
     nvidia: u32,
     /// And for one of AMD's RX 6000 kind.
     rdna2: u32,
+    /// The first number of these cards' with which every program of theirs came out otherwise: nothing is taken from a file with a lower one.
+    rdna2_anew: u32,
     /// What the window calls it (`preload_ui`'s `LABELS`).
     label: &'static str,
     /// The bytes it takes on the disk at the most, `work` included.
@@ -68,12 +70,12 @@ pub(super) const STEPS: [Step; 1] = [
     // 7 and 8: the program that places the light probes, which asks its eight cells in a loop now (`by_hash/code.rs`, "Light probes"), and the compute
     // programs whose loops leave by their own end at the limit (`emit/leave.rs`).
     // 8 on AMD's RX 6000 cards: every program, which goes through the clean-up too (`emit::set_tidy`).)
-    Step { file: "render.pack", tag: b"HUSTLER2", version: 7, nvidia: 8, rdna2: 8, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
+    Step { file: "render.pack", tag: b"HUSTLER2", version: 7, nvidia: 8, rdna2: 8, rdna2_anew: 8, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
 ];
 
 /// The raw forms of the programs behind the reflections, for players who want those (`rr_raw`): the program does without. The other pack stays as it
 /// is, so nobody waits for that again. (3: without the material masks, which stay in their usual form.)
-const RAW: [Step; 1] = [Step { file: "render.raw.pack", tag: b"HUSTLER2", version: 3, nvidia: 3, rdna2: 3, label: "native.step.programs", room: 64 << 20, make: Some(super::programs::make_raw) }];
+const RAW: [Step; 1] = [Step { file: "render.raw.pack", tag: b"HUSTLER2", version: 3, nvidia: 3, rdna2: 3, rdna2_anew: 0, label: "native.step.programs", room: 64 << 20, make: Some(super::programs::make_raw) }];
 
 /// Whether the raw forms are still to be made.
 pub(super) fn wants_raw(folder: &Path, build: &str) -> bool {
@@ -92,7 +94,7 @@ pub(super) fn raw(game: &Path, folder: &Path, build: &str) -> Result<()> {
 
 /// The programs mods bring, which the game's own files do not have ([`super::programs::gather`]): a small pack beside the big one, of the same converter.
 const MORE: [Step; 1] =
-    [Step { file: "render.more.pack", tag: b"HUSTLER2", version: STEPS[0].version, nvidia: STEPS[0].nvidia, rdna2: STEPS[0].rdna2, label: "native.step.programs", room: 64 << 20, make: Some(super::programs::make_more) }];
+    [Step { file: "render.more.pack", tag: b"HUSTLER2", version: STEPS[0].version, nvidia: STEPS[0].nvidia, rdna2: STEPS[0].rdna2, rdna2_anew: STEPS[0].rdna2_anew, label: "native.step.programs", room: 64 << 20, make: Some(super::programs::make_more) }];
 
 /// Whether it is still to be made. `new`: there are programs since that are not in it.
 pub(super) fn wants_more(folder: &Path, build: &str, new: bool) -> bool {
@@ -148,9 +150,18 @@ pub(super) fn list(folder: &Path, game: &Path, from: &[PathBuf], given: Option<&
 const SPARE: u64 = 1 << 30;
 
 impl Step {
+    fn card(build: &str) -> Option<darner_pack::Card> {
+        build.split_once(' ').and_then(|b| b.1.parse().ok())
+    }
+
+    /// The first number whose files are of use to the next one, for that kind of card.
+    fn anew(&self, build: &str) -> u32 {
+        if Self::card(build).is_some_and(|card| card.rdna2) { self.rdna2_anew } else { 0 }
+    }
+
     /// This step's number for the kind of card `build` names.
     fn version(&self, build: &str) -> u32 {
-        match build.split_once(' ').and_then(|b| b.1.parse::<darner_pack::Card>().ok()) {
+        match Self::card(build) {
             Some(card) if card.nvidia => self.nvidia,
             Some(card) if card.rdna2 => self.rdna2,
             _ => self.version,
@@ -171,12 +182,13 @@ impl Step {
         format!("{build} {} {bytes}", self.version(build))
     }
 
-    /// The file there is, if it is whole and the version before this one made it for `build`.
+    /// The file there is, if it is whole, the version before this one made it for `build`, and not every program came out otherwise since.
     fn before(&self, folder: &Path, build: &str) -> Option<PathBuf> {
         let file = folder.join(self.file);
         let bytes = self.whole(&file).filter(|_| !self.damaged(folder).exists())?;
         let note = std::fs::read_to_string(self.note(folder)).ok()?;
-        (note.trim() == format!("{build} {} {bytes}", self.version(build).checked_sub(1)?)).then_some(file)
+        let before = self.version(build).checked_sub(1).filter(|&before| before >= self.anew(build))?;
+        (note.trim() == format!("{build} {before} {bytes}")).then_some(file)
     }
 
     fn work(&self, folder: &Path, build: &str) -> PathBuf {
@@ -305,7 +317,7 @@ mod tests {
     }
 
     fn step(make: fn(&Task) -> Result<()>) -> Step {
-        Step { file: "render.pack", tag: b"HUSTLER2", version: 1, nvidia: 1, rdna2: 1, label: "native.step.programs", room: 1 << 10, make: Some(make) }
+        Step { file: "render.pack", tag: b"HUSTLER2", version: 1, nvidia: 1, rdna2: 1, rdna2_anew: 0, label: "native.step.programs", room: 1 << 10, make: Some(make) }
     }
 
     #[test]
@@ -414,6 +426,32 @@ mod tests {
         std::fs::remove_file(new[0].damaged(&folder)).unwrap();
         std::fs::remove_file(new[0].note(&folder)).unwrap();
         assert!(new[0].before(&folder, &nvidia).is_none());
+    }
+
+    /// All programs of AMD's RX 6000 kind came out otherwise once. A file from before that is of no use, but the next small change is one for them too.
+    #[test]
+    fn every_program_is_made_anew_once_and_not_with_each_number_after_it() {
+        let at = Scratch::new("anew");
+        let (game, folder) = (at.0.join("game.exe"), at.0.join("native"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&game, b"12345678").unwrap();
+        let of = |number: u32| [Step { version: number, nvidia: number, rdna2: number, rdna2_anew: 8, ..step(stand_in) }];
+        for (card, takes) in [
+            ("amd-64-rdna2", [false, false, true, true]),
+            ("amd-64-rdna2-going-on", [false, false, true, true]),
+            ("amd-64-rdna2-without-rays", [false, false, true, true]),
+            ("amd-64-later", [true; 4]),
+            ("amd-64-later-cleaned", [true; 4]),
+            ("nvidia-32", [true; 4]),
+            ("other-32", [true; 4]),
+        ] {
+            let build = format!("{GAME} {card}");
+            let from = |old: u32| {
+                all(&game, &folder, &build, &of(old)).unwrap();
+                of(old + 1)[0].before(&folder, &build).is_some()
+            };
+            assert_eq!([6, 7, 8, 9].map(from), takes, "{card}");
+        }
     }
 
     /// The same for AMD's RX 6000 kind, in each of its forms: the later ones keep their files.
