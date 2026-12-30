@@ -133,10 +133,58 @@ impl Progress {
     }
 }
 
-/// Where Darner has them.
+/// Where Darner has them: in its folder (`DARNER_HOME`, else `%LOCALAPPDATA%\darner`).
 fn file() -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").filter(|folder| !folder.is_empty())?;
-    Some(PathBuf::from(local).join("darner").join("Achievements").join("progress.txt"))
+    let of = |name: &str| std::env::var_os(name).filter(|folder| !folder.is_empty()).map(PathBuf::from);
+    places(of("DARNER_HOME"), of("LOCALAPPDATA")).0
+}
+
+/// Where they were whatever `DARNER_HOME` said, if that is somewhere else.
+fn former() -> Option<PathBuf> {
+    let of = |name: &str| std::env::var_os(name).filter(|folder| !folder.is_empty()).map(PathBuf::from);
+    places(of("DARNER_HOME"), of("LOCALAPPDATA")).1
+}
+
+fn places(home: Option<PathBuf>, local: Option<PathBuf>) -> (Option<PathBuf>, Option<PathBuf>) {
+    let in_folder = |folder: PathBuf| folder.join("Achievements").join("progress.txt");
+    let own = local.map(|local| in_folder(local.join("darner")));
+    match home.map(in_folder) {
+        Some(file) => {
+            let former = own.filter(|own| *own != file);
+            (Some(file), former)
+        }
+        None => (own, None),
+    }
+}
+
+/// A file beside them to be read: the one in Darner's folder, or where they were before while there is none.
+fn beside(name: impl AsRef<Path>) -> Option<PathBuf> {
+    found(file(), former(), name.as_ref())
+}
+
+fn found(file: Option<PathBuf>, former: Option<PathBuf>, name: &Path) -> Option<PathBuf> {
+    [file, former].into_iter().flatten().filter_map(|f| Some(f.parent()?.join(name))).find(|f| f.is_file())
+}
+
+/// What `file` has together with what `former` has, which stays as it is. Something new of that is written at once: that folder may go some day.
+fn together(file: &Path, former: Option<&Path>) -> std::io::Result<Progress> {
+    let own = Progress::read(file)?;
+    let Some(former) = former else { return Ok(own) };
+    let old = match Progress::read(former) {
+        Ok(old) => old,
+        Err(e) => {
+            tracing::warn!("achievements: those in {} are left out this time: {e}", former.display());
+            return Ok(own);
+        }
+    };
+    let all = Progress::of(&(own.text() + &old.text()));
+    if all != own {
+        match all.write(file) {
+            Ok(()) => tracing::info!("achievements: those in {} are taken over", former.display()),
+            Err(e) => tracing::warn!("achievements: not kept in {}: {e}", file.display()),
+        }
+    }
+    Ok(all)
 }
 
 /// The value of `key` in one of the files of texts, which have one text a line.
@@ -267,7 +315,7 @@ pub(crate) unsafe fn install(base: usize) {
     }
     let begin = || -> Result<PathBuf, String> {
         let file = file().ok_or("there is no folder for them")?;
-        let progress = Progress::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let progress = together(&file, former().as_deref()).map_err(|e| format!("{}: {e}", file.display()))?;
         let (say, says) = channel();
         let its = file.clone();
         let listen = move || says.iter().for_each(|(number, percent)| heard(&its, number, percent));
@@ -331,6 +379,53 @@ mod tests {
         p.apply(7, 100, 9);
         p.write(&file).unwrap();
         assert_eq!(Progress::read(&file).unwrap(), p);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn they_are_in_darners_folder_wherever_that_is() {
+        let of = |folder: &str| Some(PathBuf::from(folder));
+        let file = |folder: &str| Some(Path::new(folder).join("Achievements").join("progress.txt"));
+        assert_eq!(places(None, of("local")), (file("local/darner"), None));
+        assert_eq!(places(of("home"), of("local")), (file("home"), file("local/darner")));
+        assert_eq!(places(of("local/darner"), of("local")), (file("local/darner"), None));
+        assert_eq!(places(of("home"), None), (file("home"), None));
+        assert_eq!(places(None, None), (None, None));
+    }
+
+    #[test]
+    fn what_was_in_the_other_folder_is_not_lost() {
+        let folder = std::env::temp_dir().join(format!("hustler-achievements-moved-{}", std::process::id()));
+        let file = |of: &str| folder.join(of).join("Achievements").join("progress.txt");
+        let (new, old) = (file("new"), file("old"));
+        // Neither is there: nothing is made.
+        assert_eq!(together(&new, Some(&old)).unwrap(), Progress::default());
+        assert!(!folder.exists());
+        let mut before = Progress::default();
+        before.apply(7, 100, 9);
+        before.apply(8, 40, 1);
+        before.write(&old).unwrap();
+        assert_eq!(together(&new, Some(&old)).unwrap(), before);
+        assert_eq!(Progress::read(&new).unwrap(), before);
+        // Both have some: the better of each, and the other file stays as it is.
+        let mut since = before.clone();
+        since.apply(8, 70, 2);
+        since.apply(9, 100, 20);
+        since.write(&new).unwrap();
+        before.apply(10, 100, 30);
+        before.write(&old).unwrap();
+        let mut both = since;
+        both.apply(10, 100, 30);
+        assert_eq!(together(&new, Some(&old)).unwrap(), both);
+        assert_eq!((Progress::read(&new).unwrap(), Progress::read(&old).unwrap()), (both, before));
+        // Pins and pictures: from there only while there are none here.
+        let pins = |of: &str| file(of).with_file_name("pins.txt");
+        let seen = || found(Some(new.clone()), Some(old.clone()), Path::new("pins.txt"));
+        assert_eq!(seen(), None);
+        std::fs::write(pins("old"), "7").unwrap();
+        assert_eq!(seen(), Some(pins("old")));
+        std::fs::write(pins("new"), "8").unwrap();
+        assert_eq!(seen(), Some(pins("new")));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

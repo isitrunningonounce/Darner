@@ -14,9 +14,14 @@ A first unlock shows a notice at the top of the screen for five seconds. The
 notice has the achievement's name and gamerscore. Progress on locked ones (when
 the title reports a percentage) is kept as well.
 
-Progress is saved to `%LOCALAPPDATA%\darner\Achievements\progress.txt`, one
-line per achievement: `id percent unlock-time` (Unix seconds, 0 while locked).
-Delete the file to start again. A damaged line is skipped, not the whole file.
+Progress is saved to `Achievements\progress.txt` in the Darner folder
+(`DARNER_HOME`, else `%LOCALAPPDATA%\darner`), one line per achievement:
+`id percent unlock-time` (Unix seconds, 0 while locked). Delete the file to start
+again. A damaged line is skipped, not the whole file.
+
+Up to v2026.12.28.01 it was always in `%LOCALAPPDATA%\darner`. With another Darner
+folder, what lies there is taken over at each start and left where it is, so to
+start again delete that file too.
 
 ## The pause menu
 
@@ -61,7 +66,7 @@ mean of two public figures, for Xbox and PS5, read on 2026-12-18. Nothing is loo
 up online, so they drift with time.
 
 While the page is open, the title gets no input. Pins are kept in
-`%LOCALAPPDATA%\darner\Achievements\pinned-achievements.txt`.
+`Achievements\pinned-achievements.txt` in the Darner folder.
 
 The prompts show the pad's buttons once a pad is used on the page: PlayStation
 symbols where the game shows them (or after a DualSense or DualShock 4 is used),
@@ -89,13 +94,13 @@ where to get them, `1.png` to `55.png`. Darner finds them:
   `target\CompatInputs\achievement-icons`). The same names as `.jpg` work too and
   make a smaller exe. Release builds carry them this way.
 - **Beside the progress:** a program built without them reads
-  `%LOCALAPPDATA%\darner\Achievements\icons\1.png` to `55.png`.
+  `Achievements\icons\1.png` to `55.png` in the Darner folder.
 
 A missing picture is drawn as a simple mark.
 
 The page's background, `background.png` (1920 x 1080, the source's
 `pause-hub-background.rgb` saved as a PNG), is found the same way: in that
-folder when building, or `%LOCALAPPDATA%\darner\Achievements\background.png`.
+folder when building, or `Achievements\background.png` in the Darner folder.
 
 ## Translations
 
