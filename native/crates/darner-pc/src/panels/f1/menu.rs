@@ -147,6 +147,8 @@ pub(super) struct Menu {
     swallow: Option<Swallow>,
     /// A line for the next panel (a confirmation or refused change).
     pub(super) note: Option<String>,
+    /// What could not be written into a settings file, and why, until somebody takes it: a preset must not say that it was applied then.
+    pub(super) unsaved: Option<String>,
     /// The menu's own file (style, console, see-through and the start
     /// options), as key and value; `None` until read.
     pub(super) values: Option<std::collections::BTreeMap<String, String>>,
@@ -177,7 +179,10 @@ pub(super) fn set_value(s: &mut State, key: &str, to: Option<&str>) {
     let text: String = v.iter().map(|(k, x)| format!("{k} = {x}\n")).collect();
     s.menu.values = Some(v);
     if let Err(e) = super::save(&super::menu_path(&s.path), &text) {
-        tracing::info!("settings       menu: menu file not written ({e})");
+        tracing::warn!("settings       menu: menu file not written ({e})");
+        let why = crate::panels::f1::base::core::i18n::format("menu.not_saved", &[&e]);
+        s.menu.note = Some(why.clone());
+        s.menu.unsaved = Some(why);
     }
 }
 

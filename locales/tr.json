@@ -1698,6 +1698,7 @@
         "trainer.asked": "{0}: bir sonraki oyun güncellemesinde yapılacak.",
         "trainer.last": "Son işlem: {0}",
         "trainer.not_ready": "Trainer kapalı: oyunun b99f876b sürümünü gerektirir ve betik işlevleri bulunamadı.",
+        "menu.not_saved": "menu_style.ini dosyasına kaydedilemedi: {0}",
         "trainer.not_saved": "trainer.ini dosyasına kaydedilemedi: {0}",
         "trainer.done.not_done": "yapılamadı",
         "trainer.done.healed": "iyileştirildi",

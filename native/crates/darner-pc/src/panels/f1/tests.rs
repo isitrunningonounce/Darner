@@ -502,6 +502,21 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     extra::set(state().as_mut().unwrap(), few, 2);
     assert!(menus().contains("fps_behind = 30"), "{}", menus());
     extra::set(state().as_mut().unwrap(), few, 0);
+    // A file that takes nothing: the menu says so, for the choice is gone at the next start.
+    let own = folder.join("menu_style.ini");
+    let lock = |on: bool| {
+        let mut to = std::fs::metadata(&own).unwrap().permissions();
+        to.set_readonly(on);
+        std::fs::set_permissions(&own, to).unwrap();
+    };
+    lock(true);
+    extra::set(state().as_mut().unwrap(), few, 2);
+    let said = state().as_mut().unwrap().menu.unsaved.take();
+    lock(false);
+    assert!(said.as_ref().is_some_and(|why| why.contains("menu_style.ini")) && state().as_ref().unwrap().menu.note == said, "{said:?}");
+    assert!(!menus().contains("fps_behind"), "{}", menus());
+    extra::set(state().as_mut().unwrap(), few, 0);
+    assert_eq!(state().as_ref().unwrap().menu.unsaved, None);
     // And F10 alone.
     let switch = extra::start("f10_key").unwrap();
     let opens = || crate::panels::F10_OPENS.load(std::sync::atomic::Ordering::Relaxed);

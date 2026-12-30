@@ -229,7 +229,8 @@ fn choose(s: &mut State, o: usize, to: Pick, keep: bool) {
     let went = if keep { settings::choose(key, to) } else { settings::try_out(key, to.map_or("default", |i| opt.def.choices[i].text)) };
     if let Err(why) = went {
         tracing::warn!("menu: {key}: {why}");
-        s.menu.note = Some(why);
+        s.menu.note = Some(why.clone());
+        s.menu.unsaved = Some(why);
     }
     renew(s);
 }

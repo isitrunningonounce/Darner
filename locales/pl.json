@@ -1697,6 +1697,7 @@
         "trainer.asked": "{0}: done at the next game update.",
         "trainer.last": "Last action: {0}",
         "trainer.not_ready": "The trainer is off: it needs build b99f876b of the title, and its script functions were not found.",
+        "menu.not_saved": "Nie zapisano w menu_style.ini: {0}",
         "trainer.not_saved": "Not saved in trainer.ini: {0}",
         "trainer.done.not_done": "not done",
         "trainer.done.healed": "healed",

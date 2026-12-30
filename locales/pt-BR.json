@@ -1697,6 +1697,7 @@
         "trainer.asked": "{0}: aplicado na próxima atualização do jogo.",
         "trainer.last": "Última ação: {0}",
         "trainer.not_ready": "Trainer desativado: requer a build b99f876b do jogo (funções de script não encontradas).",
+        "menu.not_saved": "Não salvo em menu_style.ini: {0}",
         "trainer.not_saved": "Não salvo em trainer.ini: {0}",
         "trainer.done.not_done": "não executado",
         "trainer.done.healed": "vida restaurada",

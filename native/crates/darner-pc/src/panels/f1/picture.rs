@@ -210,12 +210,19 @@ pub(super) fn step_preset(s: &mut State, i: usize, back: bool) {
 pub(super) fn apply_preset(s: &mut State, i: usize, at: usize) {
     set_pending(None);
     let Some(&(name, _)) = STARTS[i].values.get(at) else { return };
+    s.menu.unsaved = None;
     extra::set(s, i, at);
     let Some((_, preset)) = PRESETS.iter().find(|(n, _)| *n == name) else {
         return;
     };
     for set in preset.sets() {
         apply(s, &set);
+    }
+    if let Some(why) = s.menu.unsaved.take() {
+        // (It would be the old one again at the next start.)
+        tracing::warn!("settings       menu: preset {name} is not kept: {why}");
+        s.menu.note = Some(why);
+        return;
     }
     tracing::info!("settings       menu: preset {name} applied");
     s.menu.note = Some(crate::panels::f1::base::core::i18n::text("look.start.picture_preset.done").to_owned());

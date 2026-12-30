@@ -1701,6 +1701,7 @@
         "trainer.asked": "{0}：将在下次游戏更新时执行。",
         "trainer.last": "上次操作：{0}",
         "trainer.not_ready": "修改器已停用：需要游戏版本 b99f876b，且未找到其脚本函数。",
+        "menu.not_saved": "未保存到 menu_style.ini：{0}",
         "trainer.not_saved": "未保存到 trainer.ini：{0}",
         "trainer.done.not_done": "未完成",
         "trainer.done.healed": "已治疗",
