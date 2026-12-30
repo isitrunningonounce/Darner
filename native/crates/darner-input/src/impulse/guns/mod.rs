@@ -69,8 +69,11 @@ pub(crate) fn kick(now: u64, vehicle: bool, pull_left: f32, pull: f32) -> Kick {
     kick_for_weapon(now, vehicle, pull_left, pull, weapon)
 }
 
+/// What the left trigger's motor gets while aiming with a firearm: about a
+/// tenth of its strength at 30 %, three quarters at 100 %. The steps grow
+/// towards the top, as equal ones felt all the same.
 fn aim_level(pull: f32, percent: f32) -> f32 {
-    if pull > 0.18 { 0.32 * (percent / 100.0) * (0.8 + 0.2 * pull.clamp(0.0, 1.0)) } else { 0.0 }
+    if pull > 0.18 { 0.75 * (percent / 100.0).clamp(0.0, 1.0).powf(1.7) * (0.8 + 0.2 * pull.clamp(0.0, 1.0)) } else { 0.0 }
 }
 
 fn kick_for_weapon(now: u64, vehicle: bool, pull_left: f32, pull: f32, held: Option<u32>) -> Kick {
@@ -205,6 +208,18 @@ mod tests {
         reset();
     }
 
+    /// A pad's motor has to be told clearly more for a step to be felt: at
+    /// 30, 50 and 100 % of a third of its strength they felt the same.
+    #[test]
+    fn the_steps_of_the_aim_feedback_differ_enough_to_be_felt() {
+        let at = |percent| aim_level(1.0, percent);
+        assert_eq!(at(0.0), 0.0);
+        assert!((0.08..0.12).contains(&at(30.0)), "{}", at(30.0));
+        assert!(at(50.0) >= 2.0 * at(30.0), "{} {}", at(50.0), at(30.0));
+        assert!(at(100.0) >= 2.5 * at(50.0) && at(100.0) <= 0.75, "{} {}", at(100.0), at(50.0));
+        assert_eq!(aim_level(0.1, 100.0), 0.0);
+    }
+
     #[test]
     fn the_titles_own_left_trigger_stays_whatever_is_held() {
         let _lock = vibration::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -221,7 +236,7 @@ mod tests {
         vibration::set_strength(vibration::AIM_STRENGTH_KEY, 100.0);
         assert_eq!(all.map(left), [0.75; 5]);
         heard(false, Trigger::Vibration { position: 0, amplitude: 1, frequency: 40 });
-        assert_eq!(left(all[0]), 0.32);
+        assert_eq!(left(all[0]), 0.75);
         assert_eq!(left(None), 0.125);
         assert_eq!(kick_for_weapon(now, true, 1.0, 0.0, all[0]), Kick::default());
         reset();
