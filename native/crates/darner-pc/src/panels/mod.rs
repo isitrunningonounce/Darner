@@ -57,6 +57,14 @@ pub(crate) struct Pane {
     pub(crate) size: [u32; 2],
     /// Row by row: blue in the lowest byte, green, red, and how much it covers. The colours are multiplied by that.
     pub(crate) texels: Vec<u32>,
+    /// It comes by itself and goes again ([`notice`]): nobody wants it in a picture of the game.
+    pub(crate) passing: bool,
+}
+
+/// What of these lies over the picture in a frame. `taken`: a picture is taken of that one, for a file.
+pub(crate) fn in_frame(mut panes: Vec<Arc<Pane>>, taken: bool) -> Vec<Arc<Pane>> {
+    panes.retain(|pane| !(taken && pane.passing));
+    panes
 }
 
 /// The menu is open, or what closed it is still held.
@@ -704,7 +712,8 @@ impl Panels {
             Ok((size, texels)) => {
                 let figures: Vec<_> = [1, 5].into_iter().filter_map(|n| self.painted[n].as_ref()).map(|pane| (pane.at, pane.size)).collect();
                 let at = beside(places, self.picture, size, em.round() as u32, &figures);
-                Some(Arc::new(Pane { at, size, texels }))
+                // (Only the notices are down there.)
+                Some(Arc::new(Pane { at, size, texels, passing: matches!(places, [Place::Below]) }))
             }
             Err(why) => {
                 if !std::mem::replace(&mut self.failed, true) {
@@ -744,7 +753,16 @@ pub(crate) use f1::in_front;
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, beside};
+    use std::sync::Arc;
+
+    use super::{Pane, Place, beside, in_frame};
+
+    #[test]
+    fn a_notice_is_not_in_a_picture_that_is_taken() {
+        let pane = |n, passing| Arc::new(Pane { at: [n, 0], size: [1, 1], texels: vec![0], passing });
+        let left = |taken| in_frame(vec![pane(1, false), pane(2, true), pane(3, false)], taken).iter().map(|p| p.at[0]).collect::<Vec<_>>();
+        assert_eq!((left(false), left(true)), (vec![1, 2, 3], vec![1, 3]));
+    }
 
     #[test]
     fn the_box_of_f2_is_in_the_middle_and_makes_way_for_the_figures() {

@@ -552,7 +552,7 @@ impl Overlay {
             let free = picture[i].saturating_sub(size[i]);
             look.way[i].map_or_else(|| corner[i].begins(free, margin), |way| look::on_the_way(way, free, margin))
         });
-        let pane = Arc::new(Pane { at, size, texels });
+        let pane = Arc::new(Pane { at, size, texels, passing: false });
         self.before = Some((says, look, picture, percent, pane.clone()));
         Ok(pane)
     }

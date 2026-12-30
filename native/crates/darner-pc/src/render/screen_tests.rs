@@ -102,7 +102,7 @@ fn panels(size: [u32; 2]) -> Vec<Arc<Pane>> {
 /// A panel whose texels cover nothing, half, all.
 fn panel(at: [u32; 2], size: [u32; 2], n: u32) -> Pane {
     let texels = (0..size[0] * size[1]).map(|i| [0, 0x8020_4060, 0xff00_0000 | (n & 63) << 18 | i][i as usize % 3]).collect();
-    Pane { at, size, texels }
+    Pane { at, size, texels, passing: false }
 }
 
 fn plane(object: &usize, colours: u32) -> Plane {
@@ -184,7 +184,7 @@ fn a_bundle_s_picture_has_no_panels_of_ours_and_the_window_still_does() {
     let Some(gpu) = Gpu::get() else { return };
     let textures = Arc::new(Textures::new(&gpu.device).unwrap());
     let every = Every::default();
-    let whole = |size: [u32; 2]| vec![Arc::new(Pane { at: [0, 0], size, texels: vec![0xffff_ffff; (size[0] * size[1]) as usize] })];
+    let whole = |size: [u32; 2]| vec![Arc::new(Pane { at: [0, 0], size, texels: vec![0xffff_ffff; (size[0] * size[1]) as usize], passing: false })];
     let screen = Screen::new(&gpu.device, gpu.queue.clone(), textures.clone(), Box::new(every.clone()), hidden, whole).unwrap();
     let bundle: &'static Bundle = Box::leak(Box::new(Bundle::new()));
     lock(&screen.0).bundle = bundle;

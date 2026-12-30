@@ -68,5 +68,5 @@ pub(crate) fn painted(output: (u32, u32)) -> Option<crate::panels::Pane> {
         let part = |c: u8| (u32::from(c) * u32::from(a) + 127) / 255;
         u32::from(a) << 24 | part(r) << 16 | part(g) << 8 | part(b)
     };
-    Some(crate::panels::Pane { at: [at.0, at.1], size: [w, h], texels: pixels.into_iter().map(texel).collect() })
+    Some(crate::panels::Pane { at: [at.0, at.1], size: [w, h], texels: pixels.into_iter().map(texel).collect(), passing: false })
 }

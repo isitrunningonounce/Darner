@@ -312,12 +312,14 @@ impl State {
         }
         // (Streamline makes them at the present, or we do, never both.)
         let through = self.chain.as_ref().is_some_and(|c| c.through);
-        let panes = (self.over)(size);
+        // (What came to say something for a moment is not to be in somebody's photo. The next frame has it again.)
+        let taken = self.shots.wants(frame);
+        let panes = crate::panels::in_frame((self.over)(size), taken);
         let bundled = self.bundle.due();
         let engines = Engines { picture: &picture, bright: planes[under].colours == BRIGHT, over: over.as_ref(), size: picture_is, canvas, format, panes: &panes, bundle: bundled };
         // (Intel's makes and shows them itself, at the present.)
         let each = if intels { self.each() } else { 0 };
-        if !through && !intels && self.generates(&engines, self.shots.wants(frame))? {
+        if !through && !intels && self.generates(&engines, taken)? {
             self.shown += 1;
             self.covered += u64::from(over.is_some());
             self.held();
@@ -415,7 +417,7 @@ impl State {
                 }
             }
             let mut now = Use::Target;
-            let read = if self.shots.wants(frame) {
+            let read = if taken {
                 barrier(&list, buffer, now, Use::CopiedFrom);
                 now = Use::CopiedFrom;
                 Some(read_back(&self.device, &list, buffer)?)
