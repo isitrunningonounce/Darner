@@ -126,7 +126,7 @@ fn the_pacing_row_shows_what_the_variable_makes_the_program_do() {
 #[test]
 fn who_generates_frames_is_in_the_simple_view() {
     use super::look::simple;
-    assert!(simple("frame_generator") && simple("frame_generation") && simple("frame_warp") && !simple("fsr4_int8"));
+    assert!(simple("frame_generator") && simple("frame_generation") && simple("frame_warp") && simple("sharper_textures") && !simple("fsr4_int8"));
 }
 
 #[test]

@@ -4386,7 +4386,7 @@ pub(super) fn simple(key: &str) -> bool {
     matches!(
         key,
         "resolution" | "frame_rate" | "frame_generation" | "frame_generator" | "reflex" | "frame_warp"
-            | "upscaler" | "upscaler_mode" | "upscaler_sharpening" | "texture_detail" | "motion_blur" | "exposure" | "color_temperature" | "gamma" | "reflection_quality" | "scaling_mode"
+            | "upscaler" | "upscaler_mode" | "upscaler_sharpening" | "texture_detail" | "sharper_textures" | "motion_blur" | "exposure" | "color_temperature" | "gamma" | "reflection_quality" | "scaling_mode"
     )
 }
 
