@@ -2265,7 +2265,7 @@
         "trainer.ragdoll.label": "Ragdoll yok",
         "trainer.ragdoll.about": "Vurulduğunuzda, itildiğinizde ya da çarpıldığınızda düşmez, sendelemezsiniz.",
         "trainer.ragdoll.pick1": "açık",
-        "trainer.proofs.label": "Şuna karşı korumalı",
+        "trainer.proofs.label": "Hasar bağışıklığı",
         "trainer.proofs.about": "Size zarar vermeyenler: mermi, ateş, patlama ya da üçü birden. Ölümsüzlük zaten hepsini kapsar.",
         "trainer.proofs.pick1": "mermi",
         "trainer.proofs.pick2": "ateş",
