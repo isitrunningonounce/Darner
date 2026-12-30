@@ -791,6 +791,7 @@
         "look.start.fg_backend.label": "影格生成節奏",
         "look.start.fixed": "已由環境變數或命令列固定：此處不變更。",
         "look.start.fixed_by": "已由 {0} 固定：不使用選單中的選擇。",
+        "look.start.held_by_mod": "某個模組自帶鍵盤和滑鼠操作：該模組載入期間，此列不起作用。",
         "look.start.follows_controller": "由「控制」決定：DualSense（原生）一律顯示 PlayStation 按鍵。要在此選擇提示，請將 F1 > 控制 > 控制設為自動、鍵鼠或手把，然後重新啟動。",
         "look.start.fog_filter.about": "開啟：消除光線在霧和煙中移動時遊戲留下的細小圖案。遊戲每幀只計算霧中四分之一的點，其餘取自先前的幀。開銷很小。預設開啟。立即生效。",
         "look.start.fog_filter.label": "霧與煙過濾",

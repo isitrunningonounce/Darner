@@ -792,6 +792,7 @@
         "look.start.fg_backend.label": "Rythme de la génération d’images",
         "look.start.fixed": "Fixé par l’environnement ou la ligne de commande : non modifié ici.",
         "look.start.fixed_by": "Fixé par {0} : le choix du menu n’est pas utilisé.",
+        "look.start.held_by_mod": "Un mod apporte ses propres commandes clavier et souris : cette ligne n’a aucun effet tant que le mod est chargé.",
         "look.start.follows_controller": "Défini par Commandes : DualSense (natif), qui affiche toujours les boutons PlayStation. Pour choisir les icônes ici, réglez F1 > Commandes > Commandes sur Auto, Clavier et souris ou Manette, puis redémarrez.",
         "look.start.fog_filter.about": "Activé : lisse le motif fin que le jeu laisse dans le brouillard et la fumée quand la lumière y bouge. À chaque image, le jeu calcule un point sur quatre de son brouillard et prend les autres dans les images précédentes. Coûte très peu. Activé par défaut. Effet immédiat.",
         "look.start.fog_filter.label": "Filtre du brouillard et de la fumée",

@@ -790,6 +790,7 @@
         "look.start.fg_backend.label": "Reparto de la generación de fotogramas",
         "look.start.fixed": "Fijado por el entorno o la línea de órdenes: aquí no se cambia.",
         "look.start.fixed_by": "Fijado por {0}: no se usa la elección del menú.",
+        "look.start.held_by_mod": "Un mod trae sus propios controles de teclado y ratón: esta fila no hace nada mientras el mod esté cargado.",
         "look.start.follows_controller": "Lo define Controles: DualSense (nativo), que siempre muestra botones de PlayStation. Para elegir los iconos aquí, pon F1 > Controles > Controles en Auto, Teclado y ratón o Mando, y reinicia.",
         "look.start.fog_filter.about": "Activado: suaviza el patrón fino que el juego deja en la niebla y el humo cuando la luz se mueve en ellos. En cada fotograma el juego calcula uno de cada cuatro puntos de su niebla y toma los demás de fotogramas anteriores. Cuesta muy poco. Activado por defecto. Se aplica al momento.",
         "look.start.fog_filter.label": "Filtro de niebla y humo",

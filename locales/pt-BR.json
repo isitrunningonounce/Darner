@@ -788,6 +788,7 @@
         "look.start.fg_backend.label": "Motor da geração de quadros",
         "look.start.fixed": "Travado por variável de ambiente ou linha de comando: não pode ser alterado aqui.",
         "look.start.fixed_by": "Travado por {0}: esta opção do menu é ignorada.",
+        "look.start.held_by_mod": "Um mod traz os próprios controles de teclado e mouse: esta linha não faz nada enquanto o mod estiver carregado.",
         "look.start.follows_controller": "Definido por DualSense (nativo), que sempre mostra ícones PlayStation. Para trocar aqui, mude o Modo de entrada em F1 > Controles e reinicie.",
         "look.start.fog_filter.about": "Ligado: remove o granulado da névoa e fumaça quando a luz se move. Quase não pesa no FPS. Padrão: Ligado. Vale na hora.",
         "look.start.fog_filter.label": "Suavizar névoa e fumaça",

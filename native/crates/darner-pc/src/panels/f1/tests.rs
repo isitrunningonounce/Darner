@@ -599,6 +599,14 @@ fn draw_distance_names_the_rows_set_by_hand() {
     assert_eq!(said(&[("draw_distance", "150%"), near], "object_detail_distance"), None);
 }
 
+/// The rows a mod with its own keyboard and mouse takes the sense from say so, and no others.
+#[test]
+fn the_rows_of_the_controls_say_when_a_mod_has_them() {
+    let held: Vec<&str> = extra::STARTS.iter().map(|o| o.key).filter(|key| look::held_by_a_mod(key, true)).collect();
+    assert_eq!(held, ["controls", "prompts", "pc_controls"]);
+    assert!(!extra::STARTS.iter().any(|o| look::held_by_a_mod(o.key, false)));
+}
+
 /// Nothing here reads `DARNER_CONTROLS`: a launcher from before that still sets it must not lock the rows.
 #[test]
 fn a_launcher_from_before_leaves_the_input_mode_to_the_menu() {

@@ -788,6 +788,7 @@
         "look.start.fg_backend.label": "Wyświetlanie generowanych klatek",
         "look.start.fixed": "Ustawione przez środowisko lub wiersz poleceń: nie można tego zmienić tutaj.",
         "look.start.fixed_by": "Ustawione przez {0}: wybór z menu nie jest używany.",
+        "look.start.held_by_mod": "Mod ma własne sterowanie klawiaturą i myszą: ten wiersz nic nie zmienia, dopóki mod jest wczytany.",
         "look.start.follows_controller": "Ustawia je Sterowanie: DualSense (natywnie), który zawsze pokazuje przyciski PlayStation. Aby wybrać ikony tutaj, ustaw F1 > Sterowanie > Sterowanie na Auto, Klawiatura i mysz lub Pad, a potem uruchom ponownie.",
         "look.start.fog_filter.about": "Wł.: wygładza drobny wzór, który gra zostawia w mgle i dymie tam, gdzie porusza się w nich światło. W każdej klatce gra oblicza jeden na cztery punkty mgły, a pozostałe bierze z wcześniejszych klatek. Kosztuje bardzo mało. Domyślnie wł. Działa od razu.",
         "look.start.fog_filter.label": "Filtr mgły i dymu",

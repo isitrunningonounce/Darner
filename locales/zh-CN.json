@@ -792,6 +792,7 @@
         "look.start.fg_backend.label": "帧生成节奏",
         "look.start.fixed": "已由环境变量或命令行固定：此处不更改。",
         "look.start.fixed_by": "已由 {0} 固定：不使用菜单中的选择。",
+        "look.start.held_by_mod": "某个模组自带键盘和鼠标操作：该模组加载期间，此行不起作用。",
         "look.start.follows_controller": "由“控制”设定：DualSense（原生）始终显示 PlayStation 按键。要在此选择提示，请将 F1 > 控制 > 控制设为自动、键鼠或手柄，然后重启。",
         "look.start.fog_filter.about": "开启：消除光线在雾和烟中移动时游戏留下的细小图案。游戏每帧只计算雾中四分之一的点，其余取自之前的帧。开销很小。默认开启。立即生效。",
         "look.start.fog_filter.label": "雾与烟过滤",

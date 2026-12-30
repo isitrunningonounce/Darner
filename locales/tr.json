@@ -789,6 +789,7 @@
         "look.start.fg_backend.label": "Kare üretimi ritmi",
         "look.start.fixed": "Ortam veya komut satırı tarafından sabitlendi: burada değiştirilmez.",
         "look.start.fixed_by": "{0} ile sabitlendi: menü seçimi kullanılmaz.",
+        "look.start.held_by_mod": "Bir mod kendi klavye ve fare kontrollerini getiriyor: mod yüklüyken bu satırın etkisi yoktur.",
         "look.start.follows_controller": "Kontroller: DualSense (doğrudan) ayarı belirler; bu her zaman PlayStation düğmelerini gösterir. Simgeleri burada seçmek için F1 > Kontroller > Giriş modu ayarını Otomatik, Klavye ve Fare veya Kumanda yapın.",
         "look.start.fog_filter.about": "Açık: ışığın hareket ettiği yerlerde oyunun sis ve dumanda bıraktığı ince deseni düzeltir. Oyun her karede sisin dört noktasından birini hesaplar, diğerlerini önceki karelerden alır. Maliyeti çok düşüktür. Varsayılan olarak açık. Hemen etkili olur.",
         "look.start.fog_filter.label": "Sis ve duman filtresi",

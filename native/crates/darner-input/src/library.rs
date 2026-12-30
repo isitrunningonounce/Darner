@@ -306,6 +306,11 @@ pub(crate) fn controls_are_a_mods() -> bool {
     CONTROLS.load(Relaxed) || somebody_elses()
 }
 
+/// Whether a mod in the program has them, not only the player's word for it.
+pub(crate) fn a_mod_brought_controls() -> bool {
+    CONTROLS.load(Relaxed)
+}
+
 /// The player says so (`DARNER_PC_CONTROLS=external`): for what is not found by itself, a program beside the game or a mod that comes later.
 fn somebody_elses() -> bool {
     static ASKED: OnceLock<bool> = OnceLock::new();

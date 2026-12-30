@@ -319,6 +319,11 @@ pub unsafe fn mods_are_in(base: usize) {
     pad_mod::look();
 }
 
+/// Whether a mod that is loaded has its own keyboard and mouse, so that the player's choice of ours counts for nothing.
+pub fn a_mod_has_the_controls() -> bool {
+    library::a_mod_brought_controls()
+}
+
 /// The console's controller library, by the name the program has for it.
 const LIBRARY: &str = "gameinput.dll";
 

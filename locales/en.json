@@ -825,6 +825,7 @@
         "look.start.fg_backend.label": "Frame generation pacing",
         "look.start.fixed": "Fixed by the environment or the command line: not changed here.",
         "look.start.fixed_by": "Fixed by {0}: the menu’s choice is not used.",
+        "look.start.held_by_mod": "A mod brings its own keyboard and mouse controls: this row does nothing while the mod is loaded.",
         "look.start.follows_controller": "Set by Controls: DualSense (native), which always shows PlayStation buttons. To choose the prompts here, set F1 > Controls > Input mode to Auto, Keyboard & Mouse or Gamepad.",
         "look.start.fog_filter.about": "On: evens out the fine pattern the game leaves in fog and smoke where light moves in them. In each frame the game works out one point in four of its fog and takes the others from earlier frames. Costs very little. Default on. Counts at once.",
         "look.start.fog_filter.label": "Fog and smoke filter",

@@ -792,6 +792,7 @@
         "look.start.fg_backend.label": "Takt der Bildgenerierung",
         "look.start.fixed": "Durch Umgebung oder Befehlszeile festgelegt: hier nicht geändert.",
         "look.start.fixed_by": "Durch {0} festgelegt: die Wahl im Menü wird nicht verwendet.",
+        "look.start.held_by_mod": "Eine Mod bringt ihre eigene Steuerung für Tastatur und Maus mit: Diese Zeile bewirkt nichts, solange die Mod geladen ist.",
         "look.start.follows_controller": "Von Steuerung vorgegeben: DualSense (nativ) zeigt immer PlayStation-Tasten. Um die Anzeige hier zu wählen, stelle F1 > Steuerung > Steuerung auf Auto, Tastatur & Maus oder Gamepad und starte neu.",
         "look.start.fog_filter.about": "An: glättet das feine Muster, das das Spiel in Nebel und Rauch hinterlässt, wo sich Licht darin bewegt. Das Spiel berechnet in jedem Bild nur einen von vier Punkten seines Nebels und nimmt die anderen aus früheren Bildern. Kostet sehr wenig. Standard an. Wirkt sofort.",
         "look.start.fog_filter.label": "Filter für Nebel und Rauch",

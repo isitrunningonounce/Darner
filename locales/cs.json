@@ -788,6 +788,7 @@
         "look.start.fg_backend.label": "Časování generovaných snímků",
         "look.start.fixed": "Hodnotu určuje proměnná prostředí nebo příkazový řádek, proto ji zde nelze změnit.",
         "look.start.fixed_by": "Hodnotu určuje {0}. Volba z nabídky se nepoužije.",
+        "look.start.held_by_mod": "Mod má vlastní ovládání klávesnicí a myší: tento řádek nic nedělá, dokud je mod načtený.",
         "look.start.follows_controller": "Nastaveno v Ovládání: DualSense (nativní) vždy zobrazuje tlačítka PlayStation. Chceš-li zde vybrat nápovědu, nastav F1 > Ovládání > Ovládání na Auto, Klávesnice a myš nebo Gamepad a restartuj.",
         "look.start.fog_filter.about": "Zapnuto: vyhladí jemný vzor, který hra nechává v mlze a kouři tam, kde se v nich pohybuje světlo. V každém snímku hra vypočítá jeden ze čtyř bodů mlhy a ostatní bere z dřívějších snímků. Stojí velmi málo. Ve výchozím stavu zapnuto. Platí hned.",
         "look.start.fog_filter.label": "Filtr mlhy a kouře",

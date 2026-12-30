@@ -1100,6 +1100,12 @@ pub(super) fn kept_from_draw_distance(s: &State, key: &str) -> Option<String> {
     (!own.is_empty()).then(|| own.join(", "))
 }
 
+/// Whether a row does nothing because a mod `brought` its own keyboard and mouse. The log alone said so, and a player looked for the
+/// reason in the menu.
+pub(super) fn held_by_a_mod(key: &str, brought: bool) -> bool {
+    brought && matches!(key, "controls" | "pc_controls" | "prompts")
+}
+
 /// The tabs with the options there are, every option in one of them.
 fn tabs(s: &State) -> Vec<Tab> {
     let find = |key: &str| s.opts.iter().position(|o| o.def.key == key);
@@ -3878,6 +3884,9 @@ fn view(s: &State) -> View {
                 notes.push(t("look.start.follows_controller").to_owned());
             } else if super::extra::fixed(i) {
                 notes.push(crate::panels::f1::base::core::i18n::format("look.start.fixed_by", &[&o.first.unwrap_or("")]));
+            }
+            if held_by_a_mod(o.key, darner_input::a_mod_has_the_controls()) {
+                notes.push(t("look.start.held_by_mod").to_owned());
             }
             if o.key == "controls" {
                 // Darner's fourth value, which the row's text came before.
