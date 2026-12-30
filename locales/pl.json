@@ -695,6 +695,8 @@
         "look.start.depth_of_field.label": "Głębia ostrości",
         "look.start.display_mode.about": "Okno lub pełny ekran bez ramek, od razu i przy każdym uruchomieniu. Alt+Enter również przełącza go w trakcie gry.",
         "look.start.display_mode.label": "PEŁNY EKRAN (BEZ RAMKI)",
+        "look.start.sun_shadows_far.about": "Jak daleko od kamery rysowane są cienie słońca. Auto: około 40 m z ray tracingiem, około 160 m bez niego. 160 m: cienie nie urywają się na drodze przed tobą; kosztuje trochę FPS. Działa od następnego uruchomienia.",
+        "look.start.sun_shadows_far.label": "Zasięg cieni słońca",
         "look.start.distant_rt_shadows.about": "Wł.: dalekie obiekty rzucają cienie ray tracing. Wył.: cztery przebiegi dalekich cieni są pomijane (bez ciemnych pasów i koła w dalekich cieniach). Działa od następnego uruchomienia.",
         "look.start.distant_rt_shadows.label": "Dalekie cienie RT",
         "look.start.dlss_preset.about": "Model DLSS: K, J, M lub L. Wymaga aktualnego pliku DLSS.",

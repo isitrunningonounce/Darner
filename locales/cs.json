@@ -695,6 +695,8 @@
         "look.start.depth_of_field.label": "Hloubka ostrosti",
         "look.start.display_mode.about": "Přepíná mezi oknem a celou obrazovkou bez okrajů. Projeví se ihned i při každém spuštění. Během hraní lze režim přepnout také klávesami Alt+Enter.",
         "look.start.display_mode.label": "Režim zobrazení",
+        "look.start.sun_shadows_far.about": "Jak daleko od kamery se kreslí sluneční stíny. Auto: asi 40 m s ray tracingem, asi 160 m bez něj. 160 m: stíny už nekončí na silnici před vámi; stojí trochu FPS. Projeví se při příštím spuštění.",
+        "look.start.sun_shadows_far.label": "Dosah slunečních stínů",
         "look.start.distant_rt_shadows.about": "Zapnuto: vzdálené objekty vrhají stíny pomocí ray tracingu. Vypnuto: čtyři průchody pro vzdálené stíny se přeskočí, takže v nich nebudou tmavé pruhy ani kruh. Projeví se při příštím spuštění.",
         "look.start.distant_rt_shadows.label": "Vzdálené stíny s ray tracingem",
         "look.start.dlss_preset.about": "Předvolba modelu DLSS: K, J, M nebo L. Vyžaduje novější verzi souboru DLSS.",

@@ -307,7 +307,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         )],
     ),
     // Shadows: the ray-traced ones here, the title's own shadow settings (untested) under them.
-    ("look.tab.shadows", &[("look.section.rt_shadows", &["+distant_rt_shadows"])]),
+    ("look.tab.shadows", &[("look.section.rt_shadows", &["+sun_shadows_far", "+distant_rt_shadows"])]),
     (
         "look.tab.memory",
         &[

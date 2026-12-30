@@ -732,6 +732,8 @@
         "look.start.depth_of_field.label": "Depth of field",
         "look.start.display_mode.about": "Window or borderless full screen, at once and at every start. Alt+Enter also switches it while playing.",
         "look.start.display_mode.label": "FULLSCREEN (NO BORDER)",
+        "look.start.sun_shadows_far.about": "How far from the camera the sun's shadows are drawn. Auto: about 40 m with ray tracing on, about 160 m with it off. 160 m: no shadow ends on the road ahead; costs a little FPS. Takes effect at the next start.",
+        "look.start.sun_shadows_far.label": "Sun shadow distance",
         "look.start.distant_rt_shadows.about": "On: far away objects cast ray-traced shadows. Off: four distant shadow passes are skipped (no dark stripes or circle in far shadows). Takes effect at the next start.",
         "look.start.distant_rt_shadows.label": "Distant RT shadows",
         "look.start.dlss_preset.about": "The DLSS model preset: K, J, M or L. Needs a recent DLSS file.",

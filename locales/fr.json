@@ -699,6 +699,8 @@
         "look.start.depth_of_field.label": "Profondeur de champ",
         "look.start.display_mode.about": "Fenêtre ou plein écran sans bordure, tout de suite et à chaque démarrage. Alt+Entrée bascule aussi en jeu.",
         "look.start.display_mode.label": "PLEIN ÉCRAN (SANS BORDURE)",
+        "look.start.sun_shadows_far.about": "Jusqu'à quelle distance de la caméra les ombres du soleil sont dessinées. Auto : environ 40 m avec le ray tracing, environ 160 m sans. 160 m : les ombres ne s'arrêtent plus sur la route devant vous ; coûte un peu de FPS. Prend effet au prochain démarrage.",
+        "look.start.sun_shadows_far.label": "Distance des ombres du soleil",
         "look.start.distant_rt_shadows.about": "Activé : les objets lointains projettent des ombres en lancer de rayons. Désactivé : quatre passes d’ombres lointaines sont sautées (pas de bandes ni de cercle sombres). Prend effet au prochain démarrage.",
         "look.start.distant_rt_shadows.label": "Ombres RT lointaines",
         "look.start.dlss_preset.about": "Le modèle DLSS : K, J, M ou L. Demande un fichier DLSS récent.",

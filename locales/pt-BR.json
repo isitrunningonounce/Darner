@@ -695,6 +695,8 @@
         "look.start.depth_of_field.label": "Profundidade de campo",
         "look.start.display_mode.about": "Alterna entre Janela e Tela cheia sem borda agora e nas próximas aberturas. Alt+Enter também alterna jogando.",
         "look.start.display_mode.label": "Modo de exibição",
+        "look.start.sun_shadows_far.about": "Até que distância da câmera as sombras do sol são desenhadas. Auto: cerca de 40 m com Ray Tracing, cerca de 160 m sem ele. 160 m: as sombras não terminam mais na estrada à frente; custa um pouco de FPS. Requer reiniciar.",
+        "look.start.sun_shadows_far.label": "Distância das sombras do sol",
         "look.start.distant_rt_shadows.about": "Ligado: objetos distantes projetam sombras com Ray Tracing. Desligado: pula sombras RT distantes para ganhar FPS (sem criar faixas escuras). Requer reiniciar.",
         "look.start.distant_rt_shadows.label": "Sombras RT distantes",
         "look.start.dlss_preset.about": "Escolhe o modelo interno do DLSS (J, K, L ou M). Requer uma DLL recente do DLSS.",

@@ -699,6 +699,8 @@
         "look.start.depth_of_field.label": "景深",
         "look.start.display_mode.about": "窗口或无边框全屏，立即生效且每次启动时生效。游戏中也可用 Alt+Enter 切换。",
         "look.start.display_mode.label": "无边框全屏",
+        "look.start.sun_shadows_far.about": "太阳阴影从镜头起绘制到多远。自动：开启光线追踪时约 40 米，关闭时约 160 米。160 米：前方路面上的阴影不再中断；会略微降低帧率。下次启动时生效。",
+        "look.start.sun_shadows_far.label": "太阳阴影距离",
         "look.start.distant_rt_shadows.about": "开：远处物体投射光线追踪阴影。关：跳过四个远处阴影通道（远处阴影中没有暗条纹或圆圈）。下次启动时生效。",
         "look.start.distant_rt_shadows.label": "远处光追阴影",
         "look.start.dlss_preset.about": "DLSS 模型：K、J、M 或 L。需要较新的 DLSS 文件。",

@@ -696,6 +696,8 @@
         "look.start.depth_of_field.label": "Alan derinliği",
         "look.start.display_mode.about": "Pencere veya kenarlıksız tam ekran, hemen ve her başlangıçta. Alt+Enter oyun sırasında da değiştirir.",
         "look.start.display_mode.label": "TAM EKRAN (KENARLIKSIZ)",
+        "look.start.sun_shadows_far.about": "Güneş gölgelerinin kameradan ne kadar uzağa çizildiği. Otomatik: ışın izleme açıkken yaklaşık 40 m, kapalıyken yaklaşık 160 m. 160 m: gölgeler ilerideki yolda kesilmez; biraz FPS düşürür. Bir sonraki başlatmada etkili olur.",
+        "look.start.sun_shadows_far.label": "Güneş gölgesi mesafesi",
         "look.start.distant_rt_shadows.about": "Açık: uzaktaki nesneler ışın izlemeli gölge bırakır. Kapalı: dört uzak gölge geçişi atlanır (uzak gölgelerde koyu şerit veya daire olmaz). Bir sonraki başlatmada etkili olur.",
         "look.start.distant_rt_shadows.label": "Uzak RT gölgeleri",
         "look.start.dlss_preset.about": "DLSS modeli: K, J, M veya L. Güncel bir DLSS dosyası gerekir.",

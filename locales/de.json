@@ -699,6 +699,8 @@
         "look.start.depth_of_field.label": "Tiefenschärfe",
         "look.start.display_mode.about": "Fenster oder randloses Vollbild, sofort und bei jedem Start. Alt+Eingabe wechselt auch im Spiel.",
         "look.start.display_mode.label": "VOLLBILD (RANDLOS)",
+        "look.start.sun_shadows_far.about": "Wie weit von der Kamera weg Sonnenschatten gezeichnet werden. Auto: etwa 40 m mit Raytracing, etwa 160 m ohne. 160 m: Schatten enden nicht mehr kurz vor dir auf der Straße; kostet etwas FPS. Wirkt ab dem nächsten Start.",
+        "look.start.sun_shadows_far.label": "Reichweite der Sonnenschatten",
         "look.start.distant_rt_shadows.about": "An: weit entfernte Objekte werfen Raytracing-Schatten. Aus: vier ferne Schattendurchgänge entfallen (keine dunklen Streifen oder Kreise in fernen Schatten). Wirkt ab dem nächsten Start.",
         "look.start.distant_rt_shadows.label": "Ferne RT-Schatten",
         "look.start.dlss_preset.about": "Das DLSS-Modell: K, J, M oder L. Braucht eine aktuelle DLSS-Datei.",

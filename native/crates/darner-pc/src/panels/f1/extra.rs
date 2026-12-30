@@ -709,6 +709,8 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "water_light", store: Store::Menu, values: ON_OFF, first: Some("DARNER_WATER_LIGHT") },
     Start { key: "leave_out", store: Store::Menu, values: super::lighting::LEAVE_OUT, first: Some("DARNER_LEAVE_OUT") },
     Start { key: "distant_rt_shadows", store: Store::Menu, values: ON_OFF, first: Some("DARNER_DISTANT_RT_SHADOWS") },
+    // How far the sun's shadows reach (`crate::engine::small`), from the next start.
+    Start { key: "sun_shadows_far", store: Store::Menu, values: &[("auto", "menu.choice.auto"), ("1", "160 m"), ("0", "40 m")], first: Some("DARNER_SUN_SHADOWS_FAR") },
     Start { key: "repainted_textures", store: Store::Menu, values: super::lighting::REPAINTED, first: None },
     Start { key: "chroma_scrub", store: Store::Menu, values: OFF_ON, first: Some("DARNER_AMBIENT_CHROMA_SCRUB") },
     Start { key: "mirror_light", store: Store::Menu, values: super::lighting::MIRROR_LIGHT, first: Some("DARNER_MIRROR_AMBIENT") },

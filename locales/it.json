@@ -696,6 +696,8 @@
         "look.start.depth_of_field.label": "Profondità di campo",
         "look.start.display_mode.about": "Finestra o schermo intero senza bordi, subito e a ogni avvio. Anche Alt+Invio lo cambia durante il gioco.",
         "look.start.display_mode.label": "SCHERMO INTERO (SENZA BORDO)",
+        "look.start.sun_shadows_far.about": "Fino a che distanza dalla telecamera vengono disegnate le ombre del sole. Auto: circa 40 m con il ray tracing, circa 160 m senza. 160 m: le ombre non finiscono più sulla strada davanti; costa qualche FPS. Effetto al prossimo avvio.",
+        "look.start.sun_shadows_far.label": "Distanza delle ombre del sole",
         "look.start.distant_rt_shadows.about": "On: gli oggetti lontani proiettano ombre ray tracing. Off: quattro passate di ombre lontane vengono saltate (niente strisce o cerchio scuri nelle ombre lontane). Effetto al prossimo avvio.",
         "look.start.distant_rt_shadows.label": "Ombre RT lontane",
         "look.start.dlss_preset.about": "Il modello DLSS: K, J, M o L. Serve un file DLSS recente.",

@@ -697,6 +697,8 @@
         "look.start.depth_of_field.label": "Profundidad de campo",
         "look.start.display_mode.about": "Ventana o pantalla completa sin bordes, al momento y en cada inicio. Alt+Intro también lo cambia mientras juegas.",
         "look.start.display_mode.label": "PANTALLA COMPLETA (SIN BORDES)",
+        "look.start.sun_shadows_far.about": "A qué distancia de la cámara se dibujan las sombras del sol. Auto: unos 40 m con trazado de rayos, unos 160 m sin él. 160 m: las sombras ya no se cortan en la carretera; cuesta algunos FPS. Se aplica en el próximo inicio.",
+        "look.start.sun_shadows_far.label": "Distancia de las sombras del sol",
         "look.start.distant_rt_shadows.about": "Activado: los objetos lejanos proyectan sombras con trazado de rayos. Desactivado: se saltan cuatro pasadas de sombras lejanas (sin franjas ni círculo oscuros en sombras lejanas). Se aplica en el próximo inicio.",
         "look.start.distant_rt_shadows.label": "Sombras RT lejanas",
         "look.start.dlss_preset.about": "El modelo DLSS: K, J, M o L. Necesita un archivo DLSS reciente.",
