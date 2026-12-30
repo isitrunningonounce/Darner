@@ -835,9 +835,10 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   that the list of places says so (the entry behind the name's own). The build of a structure of instances, which goes through that list anyway, puts
   the place in for the name. One of instances that was built before still names the old place, and the engine goes on reading some that it
   no longer builds: for hundreds of frames while a world loads, and for the rays of shadows in play. So an old place is kept until each of instances that is
-  in use was built again; one that was neither built nor read for 600 frames does not count. One of at most 64
-  instances that is read, but was not built for 60 frames, is built again by us once something has moved, out of its descriptions, which are kept: into memory of
-  its own, and programs get it when the card is through with it. Else a town that goes by would wait for it. If more than 256 MiB wait, the oldest go anyway, and what is older than
+  in use was built again; one of more than 64 instances that was neither built nor read for 600 frames does not count. One of at most 64
+  instances that was not built for 60 frames is built again by us once something has moved, out of its descriptions, which are kept: into memory of
+  its own, and programs get it when the card is through with it. Else a town that goes by would wait for it. That is so whether it is read or not: after a
+  long pause, in which nothing is built, the first frame reads it at once. If more than 256 MiB wait, the oldest go anyway, and what is older than
   that shows nothing until it is built again. The log says how many MiB waited at most, and how many did not. Structures that are brought up to date stay as they are.
   A size, a copy and a new structure of instances count only once their list was handed over (`handed.rs`): of a list that never runs nothing is there,
   so it is asked for or copied again. Frames count only when the card is through with the lists from before (`ends.rs`). Where there is no memory for the
