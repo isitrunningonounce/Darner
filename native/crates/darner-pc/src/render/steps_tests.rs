@@ -60,6 +60,20 @@ fn pictures_that_are_alike_are_told_from_even_ones() {
     // SAFETY: as above.
     gpu.run(|l| assert!(unsafe { steps.look(&gpu.device, l, (SIZE, format), &[], &one, [6, 5]) }.is_none()));
     assert!(matches!(steps.now, Now::Waits));
+    // On a queue beside the engine's, whose signals begin at one again: what was begun on the other is not waited for.
+    let kind = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+    let (first, made, last) = (drawn(0), [4, 8].map(drawn), drawn(12));
+    (steps.now, steps.frames) = (Now::Whole(2, 5000), EVERY);
+    steps.anew();
+    assert!(matches!(steps.now, Now::Waits) && steps.frames == 0);
+    steps.frames = EVERY;
+    // SAFETY: as above.
+    gpu.run_as(kind, |l| assert!(unsafe { steps.look(&gpu.device, l, (SIZE, format), &[], &first, [1, 0]) }.is_some()));
+    // SAFETY: as above.
+    gpu.run_as(kind, |l| assert!(unsafe { steps.look(&gpu.device, l, (SIZE, format), &made, &last, [2, 1]) }.is_some()));
+    // SAFETY: as above.
+    gpu.run_as(kind, |l| assert!(unsafe { steps.look(&gpu.device, l, (SIZE, format), &made, &last, [3, 2]) }.is_none()));
+    assert!(shares(&steps.looks).0.iter().all(|s| (31..=36).contains(s)), "{:?}", steps.looks);
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }

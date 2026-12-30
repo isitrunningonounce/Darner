@@ -84,14 +84,22 @@ impl Gpu {
 
     /// Records with `f`, runs it and waits for it.
     pub(crate) fn run(&self, f: impl FnOnce(&ID3D12GraphicsCommandList7)) {
+        self.run_as(D3D12_COMMAND_LIST_TYPE_DIRECT, f);
+    }
+
+    /// The same as a list of this kind, on a queue for it.
+    pub(crate) fn run_as(&self, kind: D3D12_COMMAND_LIST_TYPE, f: impl FnOnce(&ID3D12GraphicsCommandList7)) {
+        // SAFETY: a plain creation.
+        let other = (kind != D3D12_COMMAND_LIST_TYPE_DIRECT)
+            .then(|| Gpu { device: self.device.clone(), queue: unsafe { self.device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }) }.expect("a queue") });
         // SAFETY: a list of our own, run to its end before its allocator goes.
         unsafe {
-            let a: ID3D12CommandAllocator = self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).expect("allocator");
-            let l: ID3D12GraphicsCommandList = self.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &a, None).expect("list");
+            let a: ID3D12CommandAllocator = self.device.CreateCommandAllocator(kind).expect("allocator");
+            let l: ID3D12GraphicsCommandList = self.device.CreateCommandList(0, kind, &a, None).expect("list");
             let l: ID3D12GraphicsCommandList7 = l.cast().expect("list 7");
             f(&l);
             l.Close().expect("the list closes");
-            self.execute(&l);
+            other.as_ref().unwrap_or(self).execute(&l);
         }
     }
 

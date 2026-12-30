@@ -349,6 +349,62 @@ fn presents_go_round_with_few_lists_and_let_go_of_what_they_showed() {
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
 
+#[test]
+fn a_list_that_never_went_to_the_card_begins_again() {
+    let Some(gpu) = Gpu::get() else { return };
+    for kind in [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE] {
+        // SAFETY: a plain creation.
+        let queue = unsafe { gpu.device.CreateCommandQueue::<ID3D12CommandQueue>(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }) }.unwrap();
+        let mut air = Air::of(&gpu.device, kind).unwrap();
+        // Two frames fail after theirs was begun, one goes to the card, one more fails, and the next goes again.
+        for flies in [false, false, true, false, true] {
+            let i = air.open(&gpu.device).unwrap();
+            if flies {
+                air.fly(i, &queue).unwrap();
+                air.wait(air.n).unwrap();
+            }
+        }
+        assert_eq!((air.all.len(), air.n), (1, 2), "{kind:?}");
+    }
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+/// The player changes how many are made while the game runs.
+#[test]
+fn generated_pictures_have_a_queue_of_their_own_from_two_to_a_frame_on() {
+    use super::super::generate::Generator::{Dlss, Fsr};
+    let Some(gpu) = Gpu::get() else { return };
+    let textures = Arc::new(Textures::new(&gpu.device).unwrap());
+    let screen = Screen::new(&gpu.device, gpu.queue.clone(), textures, Box::new(Never), hidden, |_| Vec::new()).unwrap();
+    let mut s = lock(&screen.0);
+    for (by, each, own) in [(Dlss, 1, false), (Dlss, 2, true), (Dlss, 3, true), (Dlss, 1, false), (Dlss, 2, true), (Fsr, 2, false), (Dlss, 1, false)] {
+        // Pictures of the last ones are still on their way, and come in a while.
+        // SAFETY: a plain creation.
+        let gate: ID3D12Fence = unsafe { gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.unwrap();
+        let theirs = s.beside.as_mut().map(|beside| {
+            let queue = beside.held_up(&gpu.device, &gate);
+            (queue, beside.made().fence.clone(), beside.made().n)
+        });
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                // SAFETY: a fence of the test's.
+                unsafe { gate.Signal(1) }.unwrap();
+            });
+            s.has_beside(by, each).unwrap();
+            if let Some((_queue, fence, n)) = theirs.filter(|_| !own) {
+                // SAFETY: a plain query.
+                assert!(unsafe { fence.GetCompletedValue() } >= n, "{by} {each}: its queue went before the card was through with it");
+            }
+        });
+        assert_eq!((s.beside.is_some(), s.generated.waits_longer()), (own, own), "{by} {each}");
+    }
+    drop(s);
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
 /// An overlay, say, that keeps the window's buffers when they go: other ones are to be seen all the same.
 #[test]
 fn a_window_whose_old_buffers_somebody_holds_shows_new_ones() {
@@ -838,9 +894,29 @@ fn a_library_makes_pictures_between_those_of_a_window() {
 #[test]
 #[ignore = "keeps the card busy for some seconds, on one with DLSS frame generation: by name, alone"]
 fn generated_pictures_come_evenly_on_a_busy_card() {
+    let each = std::env::var("HUSTLER_DLSSG_EACH").ok().and_then(|n| n.parse().ok()).unwrap_or(2);
+    busy(&|_| each);
+}
+
+/// The player goes from 2x to 3x and back every few frames, on a card that is behind: pictures are on their way each time, on the queue that is left.
+#[test]
+#[ignore = "keeps the card busy for some seconds, on one with DLSS frame generation: by name, alone"]
+fn the_number_of_generated_pictures_changes_while_some_are_on_their_way() {
+    busy(&|n| 1 + (n / 7 % 2) as u32);
+}
+
+/// `asks`: so many pictures are asked for at each frame.
+fn busy(asks: &dyn Fn(u64) -> u32) {
     use super::super::{dlss, nvidia_files};
+    // (As the program does: else Windows wakes the thread that shows them every 15.6 ms, and they are left out.)
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn timeBeginPeriod(period: u32) -> u32;
+    }
+    // SAFETY: a plain call.
+    assert_eq!(unsafe { timeBeginPeriod(1) }, 0);
     let number = |name: &str, or: u32| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
-    let (each, load) = (number("HUSTLER_DLSSG_EACH", 2), f64::from(number("HUSTLER_DLSSG_LOAD", 26)));
+    let (each, load) = (asks(0), f64::from(number("HUSTLER_DLSSG_LOAD", 26)));
     const AHEAD: usize = 2;
     const LISTS: usize = AHEAD + 2;
     let gpu = Gpu::get().unwrap();
@@ -881,7 +957,12 @@ fn generated_pictures_come_evenly_on_a_busy_card() {
     };
     let began = Instant::now();
     const FRAMES: u64 = 200;
+    let (mut changes, mut on_their_way) = (0, 0);
     for n in 0..FRAMES {
+        if n > 0 && asks(n) != asks(n - 1) {
+            generate::ask(asks(n));
+            changes += 1;
+        }
         // SAFETY: lists of ours, begun again once the card is through with them.
         let inputs = unsafe {
             if n >= AHEAD as u64 {
@@ -904,8 +985,12 @@ fn generated_pictures_come_evenly_on_a_busy_card() {
             generate::ran(1 << 40 | n);
         }
         let planes = [plane(&scene, 0), plane(&over, 0)];
+        if n > 0 && asks(n) != asks(n - 1) {
+            on_their_way += u32::from(lock(&screen.0).makes());
+        }
         // SAFETY: pictures of the test's, there for the call.
         unsafe { screen.show(2, planes.as_ptr()) };
+        assert_eq!(lock(&screen.0).beside.is_some(), asks(n) > 1, "frame {n}");
     }
     let took = began.elapsed().as_secs_f64() * 1000.0 / FRAMES as f64;
     // (The card may still be at the last of the lists, which go away with this function.)
@@ -924,6 +1009,14 @@ fn generated_pictures_come_evenly_on_a_busy_card() {
     println!("{pieces} pieces of {long} ms; the card was late with {}", s.generated.late());
     let said = gpu.complaints();
     assert!(s.whys.is_empty() && said.is_empty(), "{}", said.join(" | "));
+    // The first of all and the first after each change have nothing before them.
+    let due: u64 = (1..FRAMES).filter(|&n| asks(n) == asks(n - 1)).map(|n| u64::from(asks(n))).sum();
+    assert_eq!(s.generated.made(), due);
+    if changes > 0 {
+        println!("{changes} changes, with pictures on their way at {on_their_way}");
+        assert!(on_their_way > changes / 2);
+        return;
+    }
     // (Half of them, when they went to the card behind the engine's lists; a fifth at 6x, when they were drawn as late as they were shown.)
     assert!(close <= 10 && gaps.len() as f64 > 0.8 * s.generated.made() as f64, "{close} of 100");
 }

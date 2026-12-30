@@ -95,6 +95,8 @@ struct State {
     air: Air,
     /// While we make pictures: what the window shows goes to the card by a queue of its own ([`Front`]).
     front: Option<Front>,
+    /// Where the generated pictures are made beside the engine's next frame, while they are.
+    beside: Option<generated::Beside>,
     chain: Option<Chain>,
     generated: Generated,
     /// The picture without what lies over it, for Streamline, and whether that wanted anything of the frame before.
@@ -135,6 +137,7 @@ impl Screen {
             pass: Pass::new(device)?,
             air: Air::new(device)?,
             front: None,
+            beside: None,
             chain: None,
             generated: Generated::default(),
             plain: None,
@@ -323,6 +326,10 @@ impl State {
         if let Some(front) = &self.front {
             let n = self.air.mark(&self.queue)?;
             self.air.before(&front.queue, n)?;
+            if let Some(beside) = &self.beside {
+                // (Frame Warp may turn this one with what it turned the last generated ones with.)
+                beside.made().before(&front.queue, beside.made().n)?;
+            }
         }
         let (air, queue) = match &mut self.front {
             Some(front) => (&mut front.air, &front.queue),
@@ -473,6 +480,9 @@ impl State {
     /// Until the card is through with all of ours.
     fn settle(&mut self) -> Result<(), String> {
         self.air.settle(&self.queue)?;
+        if let Some(beside) = &mut self.beside {
+            beside.settle()?;
+        }
         self.front.as_mut().map_or(Ok(()), |front| front.air.settle(&front.queue))
     }
 
@@ -782,6 +792,8 @@ impl Sheet {
 struct Flight {
     allocator: ID3D12CommandAllocator,
     list: ID3D12GraphicsCommandList7,
+    /// It was begun and has not gone to the card: something else failed before it could.
+    open: bool,
     until: u64,
     pictures: Vec<Arc<Tex>>,
     keeps: Vec<Box<dyn std::any::Any + Send>>,
@@ -805,6 +817,7 @@ impl Front {
 
 /// The present's lists.
 struct Air {
+    kind: D3D12_COMMAND_LIST_TYPE,
     fence: ID3D12Fence,
     n: u64,
     all: Vec<Flight>,
@@ -812,9 +825,14 @@ struct Air {
 
 impl Air {
     fn new(device: &ID3D12Device) -> Result<Air, String> {
+        Air::of(device, D3D12_COMMAND_LIST_TYPE_DIRECT)
+    }
+
+    /// Lists for a queue of this kind.
+    fn of(device: &ID3D12Device, kind: D3D12_COMMAND_LIST_TYPE) -> Result<Air, String> {
         // SAFETY: a plain creation.
         let fence = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("a fence for the present"))?;
-        Ok(Air { fence, n: 0, all: Vec::new() })
+        Ok(Air { kind, fence, n: 0, all: Vec::new() })
     }
 
     /// What `queue` is given from now on runs once the card has come to `n`, whose signal is on its way. (0: nothing was ever sent.)
@@ -863,14 +881,15 @@ impl Air {
                 // SAFETY: plain creations. (A new list is open; it is closed so that both kinds begin alike.)
                 let (allocator, list) = unsafe {
                     let allocator: ID3D12CommandAllocator =
-                        device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).map_err(err("memory for the present's list"))?;
+                        device.CreateCommandAllocator(self.kind).map_err(err("memory for the present's list"))?;
                     let list: ID3D12GraphicsCommandList =
-                        device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).map_err(err("the present's list"))?;
-                    let _ = list.SetName(windows::core::w!("the present's list"));
+                        device.CreateCommandList(0, self.kind, &allocator, None).map_err(err("the present's list"))?;
+                    let beside = self.kind == D3D12_COMMAND_LIST_TYPE_COMPUTE;
+                    let _ = list.SetName(if beside { windows::core::w!("the generated pictures' list") } else { windows::core::w!("the present's list") });
                     list.Close().map_err(err("the present's list"))?;
                     (allocator, list.cast::<ID3D12GraphicsCommandList7>().map_err(err("a list that knows barriers"))?)
                 };
-                self.all.push(Flight { allocator, list, until: 0, pictures: Vec::new(), keeps: Vec::new() });
+                self.all.push(Flight { allocator, list, open: false, until: 0, pictures: Vec::new(), keeps: Vec::new() });
                 self.all.len() - 1
             }
         };
@@ -880,9 +899,14 @@ impl Air {
         f.keeps.clear();
         // SAFETY: the card is through with both.
         unsafe {
+            if std::mem::take(&mut f.open) {
+                // (One that is still open cannot begin again. What was recorded is not wanted, nor is what the list thinks of it.)
+                let _ = f.list.Close();
+            }
             f.allocator.Reset().map_err(err("the present's list again"))?;
             f.list.Reset(&f.allocator, None).map_err(err("the present's list again"))?;
         }
+        f.open = true;
         Ok(i)
     }
 
@@ -891,6 +915,7 @@ impl Air {
         let f = &mut self.all[i];
         self.n += 1;
         f.until = self.n;
+        f.open = false;
         // SAFETY: a list of ours, closed here; what it uses is kept with it.
         unsafe {
             f.list.Close().map_err(err("the present's list closes"))?;

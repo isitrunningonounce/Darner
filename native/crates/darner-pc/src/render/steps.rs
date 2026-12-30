@@ -108,6 +108,11 @@ fn shares(looks: &[Vec<f32>]) -> (Vec<u32>, f32) {
 }
 
 impl Steps {
+    /// The signals from here on are another queue's: what was begun is not read any more.
+    pub(super) fn anew(&mut self) {
+        (self.now, self.frames) = (Now::Waits, 0);
+    }
+
     /// Copies what is due from the engine's picture and those made between it and the one before (none: there is nothing between them). What the list needs
     /// until it has run. `until`: the signal behind it; `done`: the card's last one.
     ///

@@ -149,13 +149,15 @@ fn the_library_turns_a_picture() {
     filled(&copies.depth, DXGI_FORMAT_R32_FLOAT, [640, 360], &|_, _| 0.01f32.to_bits());
     let view = test_view(AT, 0.0, 0.0);
     let inputs = Inputs { copies, said: generate::tests::SAID_SMALL, view: Some(view), consumed: ConsumedInput::default() };
-    let mut warp = Warp::default();
     let turn = 1f64.to_radians();
-    for edge in [96, 0] {
+    let kinds = [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE];
+    let mut warps = [Warp::default(), Warp::default()];
+    for (kind, edge) in [(0, 96), (0, 0), (1, 96), (1, 0)] {
+        let warp = &mut warps[kind];
         let mut keeps = Keeps::new();
         let mut said = Ok(());
         let from = Picture { texture: &picture, size: SIZE, format };
-        gpu.run(|l| said = warp.recorded(&gpu.device, l, from, edge, &inputs, &view, &test_view(AT, turn, 0.0), &into, &mut keeps));
+        gpu.run_as(kinds[kind], |l| said = warp.recorded(&gpu.device, l, from, edge, &inputs, &view, &test_view(AT, turn, 0.0), &into, &mut keeps));
         said.unwrap();
         gpu.copy_rows(&into, &buffer, format, SIZE, PITCH, false);
         let bytes = gpu.read_buffer(&buffer, 0, u64::from(PITCH) * 720);
@@ -166,7 +168,7 @@ fn the_library_turns_a_picture() {
         };
         // Turned to the right by 1 degree: 11 pixels further to the left.
         let [red, green] = at(640, 360);
-        println!("edge {edge}: the middle is {red},{green}, the right edge {:?}", at(1278, 360));
+        println!("{:?}, edge {edge}: the middle is {red},{green}, the right edge {:?}", kinds[kind], at(1278, 360));
         assert!((424..=427).contains(&red) && (458..=462).contains(&green), "{red},{green}");
         if edge > 0 {
             assert!(at(1278, 360)[0] > 700, "{:?}", at(1278, 360));
@@ -309,6 +311,115 @@ fn generated_pictures_follow_a_turned_picture() {
         }
         println!("{how:<22} off by, of 255 (and how much of the picture by more than 40): {}", off.join(", "));
     }
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+/// Whether DLSS's generated pictures can be made on a compute queue, beside the frame that is drawn: the same pictures as on the graphics queue, and how
+/// long each takes. By name, alone, with `DARNER_DLSS_PATH` naming a folder that has the library.
+#[test]
+#[ignore = "needs a card with DLSS frame generation and NVIDIA's file"]
+fn a_compute_queue_makes_the_same_generated_pictures() {
+    use crate::render::dlssg::{Feature, For, Work};
+    let gpu = Gpu::get().unwrap();
+    println!("{:?}", dlss::prepare(&gpu.device, &crate::render::nvidia_files::folders()));
+    const SIZE: [u32; 2] = [3840, 2160];
+    const RENDER: [u32; 2] = [1920, 1080];
+    const PITCH: u32 = 3840 * 4;
+    const PICTURES: usize = 12;
+    let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    let texture = |size, format| generate::texture(&gpu.device, &generate::plain(size, format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)).unwrap();
+    let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, u64::from(PITCH) * 2160, D3D12_RESOURCE_FLAG_NONE);
+    let copies = Arc::new(generate::Copies::for_tests(texture(RENDER, DXGI_FORMAT_R32_FLOAT), texture(RENDER, DXGI_FORMAT_R16G16_FLOAT)));
+    gpu.write_buffer(&buffer, 0, &0.0005f32.to_le_bytes().repeat((PITCH / 4 * 1080) as usize));
+    gpu.copy_rows(&copies.depth, &buffer, DXGI_FORMAT_R32_FLOAT, RENDER, PITCH, true);
+    // All moves 8 pixels to the left from picture to picture: where it was is 8 of 3840 further right, in pixels as drawn 4 (a half's 0x4400).
+    gpu.write_buffer(&buffer, 0, &[0u8, 0x44, 0, 0].repeat((PITCH / 4 * 1080) as usize));
+    gpu.copy_rows(&copies.vectors, &buffer, DXGI_FORMAT_R16G16_FLOAT, RENDER, PITCH, true);
+    let pictures: Vec<_> = (0..PICTURES)
+        .map(|n| {
+            let mut rows = vec![255u8; PITCH as usize * 2160];
+            for (i, at) in rows.chunks_exact_mut(4).enumerate() {
+                let (x, y) = ((i % 3840 + 8 * n) as f64, (i / 3840) as f64);
+                let block = ((x / 90.0) as u64 * 7919 + (y / 70.0) as u64 * 104_729) % 151;
+                let wave = 40.0 * (x * 0.05).sin() * (y * 0.04).cos();
+                (0..3).for_each(|c| at[c] = (60.0 + wave + (block * (c as u64 + 3) % 131) as f64) as u8);
+            }
+            gpu.write_buffer(&buffer, 0, &rows);
+            let t = texture(SIZE, format);
+            gpu.copy_rows(&t, &buffer, format, SIZE, PITCH, true);
+            t
+        })
+        .collect();
+    let said = generate::Said { render: RENDER, vectors_size: RENDER, vectors_scale: [1.0; 2], jitter: [0.0; 2], inverted: true, ..generate::tests::SAID_SMALL };
+    let view = test_view(AT, 0.0, 0.0);
+    let inputs = Inputs { copies: copies.clone(), said, view: Some(view), consumed: ConsumedInput::default() };
+    let back = committed(&gpu.device, D3D12_HEAP_TYPE_READBACK, 16, D3D12_RESOURCE_FLAG_NONE);
+    let mut made: Vec<Vec<Vec<u8>>> = Vec::new();
+    for kind in [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE] {
+        // SAFETY (all of it): lists of our own, each run to its end before the next is recorded; textures at home that live as long.
+        unsafe {
+            let queue: ID3D12CommandQueue = gpu.device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }).unwrap();
+            let fence: ID3D12Fence = gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+            let mut heap: Option<ID3D12QueryHeap> = None;
+            gpu.device.CreateQueryHeap(&D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: 2, NodeMask: 0 }, &mut heap).unwrap();
+            let (heap, ticks) = (heap.unwrap(), queue.GetTimestampFrequency().unwrap());
+            let mut runs = 0;
+            let mut run = |f: &mut dyn FnMut(&ID3D12GraphicsCommandList7)| {
+                let a: ID3D12CommandAllocator = gpu.device.CreateCommandAllocator(kind).unwrap();
+                let l: ID3D12GraphicsCommandList7 = gpu.device.CreateCommandList::<_, _, ID3D12GraphicsCommandList>(0, kind, &a, None).unwrap().cast().unwrap();
+                l.EndQuery(&heap, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+                f(&l);
+                l.EndQuery(&heap, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+                l.ResolveQueryData(&heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, &back, 0);
+                l.Close().expect("the list closes");
+                queue.ExecuteCommandLists(&[Some(l.cast().unwrap())]);
+                runs += 1;
+                queue.Signal(&fence, runs).unwrap();
+                fence.SetEventOnCompletion(runs, Default::default()).unwrap();
+                gpu.device.GetDeviceRemovedReason().expect("the device is there");
+                let mut at = std::ptr::null_mut();
+                back.Map(0, None, Some(&mut at)).unwrap();
+                let [from, to] = at.cast::<[u64; 2]>().read();
+                back.Unmap(0, None);
+                (to - from) as f64 * 1000.0 / ticks as f64
+            };
+            let mut feature = None;
+            run(&mut |l| feature = Some(Feature::new(l, For { size: SIZE, format, render: RENDER })));
+            let feature = match feature.unwrap() {
+                Ok(f) => f,
+                Err(why) => panic!("{kind:?}: no feature: {why}"),
+            };
+            let into = [texture(SIZE, format)];
+            let (mut times, mut all) = (Vec::new(), Vec::new());
+            for (n, picture) in pictures.iter().enumerate() {
+                let reads = [picture, &copies.depth, &copies.vectors];
+                let mut said = Ok(());
+                times.push(run(&mut |l| {
+                    turn(l, &reads, Lie::Home, Lie::Read);
+                    turn(l, &[&into[0]], Lie::Home, Lie::Written);
+                    said = Work { feature: &feature, picture, into: &into, inputs: &inputs, view: &view, earlier: &view, reset: n == 0, bright: false, field: None }.record(l);
+                    turn(l, &[&into[0]], Lie::Written, Lie::Home);
+                    turn(l, &reads, Lie::Read, Lie::Home);
+                }));
+                said.unwrap_or_else(|why| panic!("{kind:?}: picture {n}: {why}"));
+                gpu.copy_rows(&into[0], &buffer, format, SIZE, PITCH, false);
+                all.push(gpu.read_buffer(&buffer, 0, u64::from(PITCH) * 2160));
+            }
+            println!("{kind:?}: ms a picture {}", times.iter().map(|t| format!("{t:.2}")).collect::<Vec<_>>().join(" "));
+            made.push(all);
+        }
+    }
+    let mut worst = 0;
+    for (n, (a, b)) in made[0].iter().zip(&made[1]).enumerate() {
+        let (mut most, mut count) = (0, 0u32);
+        a.iter().zip(b).for_each(|(a, b)| (most, count) = (most.max(a.abs_diff(*b)), count + u32::from(a != b)));
+        let empty = b.iter().skip(1).step_by(4).all(|v| *v == b[1]);
+        println!("picture {n}: {count} bytes differ, the most by {most}{}", if empty { "; THE SECOND IS ONE COLOUR" } else { "" });
+        assert!(!empty);
+        worst = worst.max(most);
+    }
+    println!("the most any byte differs: {worst}");
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
