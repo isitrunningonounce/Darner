@@ -1982,6 +1982,22 @@ impl Space {
                 let at = |all: &[Heap]| all.iter().map(|h| h.cpu).collect::<Vec<_>>();
                 if let Some((a, b)) = one_after_the_other(&at(&cards), &at(&others), card as usize) {
                     says(cards.len(), holes, filled);
+                    if want_watch && crate::panels::on_wine() {
+                        // (With falling addresses this is how it always ends, and a heap's pages cannot be watched: ordinary memory takes the heap's place.
+                        // Found by StayPRO's agent.)
+                        drop(others.swap_remove(b));
+                        if let Some(got) = Some(ordinary_at(cards[a].cpu + card as usize, own as usize, true)).filter(|got| *got != OrdinaryAt::Busy) {
+                            given_back(cards.len() - 1);
+                            let why = (got == OrdinaryAt::Plain).then_some("MEM_WRITE_WATCH unavailable");
+                            return Ok((vec![(card, cards.swap_remove(a))], card, why));
+                        }
+                        // (Something else was quicker. The next try's heap may lie there again.)
+                        self.counts.heaps.fetch_sub(own, Relaxed);
+                        others.push(self.heap_of(own, ordinary, D3D12_HEAP_FLAG_NONE)?);
+                        let Some((a, b)) = one_after_the_other(&at(&cards), &at(&others), card as usize) else { continue };
+                        given_back(cards.len() - 1);
+                        return Ok((vec![(card, cards.swap_remove(a)), (own, others.swap_remove(b))], card, Some("ordinary memory came from a heap")));
+                    }
                     given_back(cards.len() - 1);
                     return Ok((vec![(card, cards.swap_remove(a)), (own, others.swap_remove(b))], card, Some("ordinary memory came from a heap")));
                 }
@@ -3532,7 +3548,6 @@ mod tests {
         let Some(gpu) = Gpu::get() else { return };
         let space = Space::new(&gpu.device).expect("the space");
         if space.copies
-            || crate::panels::on_wine()
             || crate::render::cached::lasting_watch_off().is_some()
             || crate::render::cached::checked()
             || crate::render::cached::lasting_diff_mode() != 0
