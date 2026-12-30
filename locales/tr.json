@@ -1120,7 +1120,7 @@
         "look.basic.optimize.about": "Bir grafik hedefi seçin ya da hangi kalite ayarının 30 FPS'i koruyabildiğini test edin.",
         "look.basic.expert.about": "Tüm ayarları ya da yalnızca başlıcalarını gösterir. Arama her zaman tüm ayarları bulur.",
         "look.basic.profile.about": "Başka bir oyuncu profiline geçin ya da yeni bir profil ekleyin. Her profilin kendi kayıtları ve ayarları vardır.",
-        "look.basic.zip": "Log zip'i",
+        "look.basic.zip": "Zip'le",
         "look.basic.live_scene": "Canlı sahne",
         "look.basic.fullscreen": "Tam ekran için {0} basılı tutun",
         "look.basic.dlss5_off": "DLSS 5 kapalı",
