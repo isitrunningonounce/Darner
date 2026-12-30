@@ -1,0 +1,295 @@
+//! What the light goes by, without a game: which arguments of the engine's ours find, which structures its rays take, and when it stands back. On the
+//! card: every pipeline (`--ignored`, a driver takes minutes for them the first time).
+use windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue;
+use windows::core::Interface;
+
+use super::super::plan::Source;
+use super::super::testgpu::Gpu;
+use super::places::{Title, bindings, signature};
+use super::tracer::JOBS;
+use super::*;
+
+/// Every program finds all it reads, for pictures of each size, on a signature whose one parameter without an entry of the engine's is our memory.
+#[test]
+fn every_program_beside_the_game_s_finds_its_arguments() {
+    if !programs::there() {
+        return;
+    }
+    for level in 0..world::SIZES.len() {
+        for (title, names) in JOBS {
+            let codes: Vec<_> = names.iter().map(|name| programs::code(name, level).unwrap()).collect();
+            let (_, plan, ours) = signature(title, &codes).unwrap_or_else(|why| panic!("{names:?}: {why}"));
+            let [stage] = &plan.stages[..] else { panic!("one stage") };
+            assert!(stage.root_uavs.is_empty(), "nobody else sets our memory");
+            let params = stage.srvs.iter().chain(&stage.uavs).map(|run| run.param).chain(stage.cbvs.iter().map(|c| c.param)).chain(stage.raw_srvs.iter().map(|r| r.param));
+            assert!(params.into_iter().all(|p| p != ours), "{names:?}");
+            // Two entries of one table never stand at one register.
+            let mut places: Vec<_> = stage.uavs.iter().flat_map(|run| run.views.iter().map(|v| (run.param, v.0))).collect();
+            let many = places.len();
+            places.sort_unstable();
+            places.dedup();
+            assert_eq!(places.len(), many, "{names:?}");
+        }
+        for name in ["settings", "lampsDrawn", "guides"] {
+            assert!(programs::code(name, level).is_ok_and(|code| code.starts_with(b"DXBC")), "{name}");
+        }
+        assert!(programs::code("nothing of the kind", level).is_err());
+    }
+    assert_eq!(Title::ALL.len(), JOBS.len());
+}
+
+/// A program beside the wrong one of the engine's is refused by name, not given what lies at that register there.
+#[test]
+fn a_program_beside_the_wrong_one_is_refused() {
+    if !programs::there() {
+        return;
+    }
+    let code = |name| programs::code(name, 0).unwrap();
+    let why = bindings(&Title::TILES, &[code("gbufferFullA")]).err().expect("the lists of tiles have no surfaces");
+    assert!(why.contains("has no place") && why.contains(&format!("{:016x}", Title::TILES.hash)), "{why}");
+    // What begins off 16 bytes is only read with the word that says by how much.
+    let with = bindings(&Title::MATERIALS, &[code("materials")]).unwrap();
+    assert!(with.words.iter().any(|w| w.1 == Source::RawShifts) == !with.raw_srvs.is_empty() || with.raw_srvs.is_empty());
+}
+
+#[test]
+fn each_of_the_game_s_programs_has_one_part() {
+    use places::hash;
+    let mut all: Vec<u64> = JOBS.iter().map(|b| b.0.hash).chain(hash::OF_PROBES).chain([hash::SUN_LAST]).chain(hash::MIRROR_TRACES).collect();
+    let many = all.len();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), many);
+    assert!(JOBS.iter().all(|b| knows(b.0.hash)) && knows(hash::SUN_LAST));
+    // (Those are only left out.)
+    assert!(!hash::OF_PROBES.iter().any(|h| knows(*h)) && !hash::MIRROR_TRACES.iter().any(|h| knows(*h)) && !knows(0));
+}
+
+#[test]
+fn rays_only_go_through_what_is_built_and_of_now() {
+    const STILL: u64 = 0x1000;
+    const MOVES: u64 = 0x2000;
+    let there = |at: u64| (at == STILL).then_some(7).or((at == MOVES).then_some(8));
+    let of = |at, frame| choose(Named { frame: 100, at }, frame, there);
+    let both = of([STILL, MOVES], 101).unwrap();
+    assert_eq!((both.at, both.instances, both.second), ([STILL, MOVES], [7, 8], true));
+    // Without the second, or with the first again, the first stands in for it and is not asked twice.
+    for at in [[STILL, 0], [STILL, STILL], [STILL, 0x3000]] {
+        let one = of(at, 100).unwrap();
+        assert_eq!((one.at, one.instances, one.second), ([STILL; 2], [7; 2], false), "{at:x?}");
+    }
+    // Nothing near is built, or it is long gone, or nobody named any.
+    assert!(of([0, MOVES], 100).is_err_and(|why| why.contains("not built")));
+    assert!(of([0x3000, MOVES], 100).is_err_and(|why| why.contains("not built")));
+    assert!(of([STILL, MOVES], 100 + BESIDE).is_ok() && of([STILL, MOVES], 101 + BESIDE).is_err_and(|why| why.contains("long gone")));
+}
+
+#[test]
+fn a_frame_is_ours_only_behind_ray_reconstruction_and_with_room() {
+    let here = Here::new();
+    let level = 0;
+    let begins = |size, frame| here.begins(level, size, frame);
+    let quality = [1707, 960];
+    assert!(begins(quality, 10).is_err_and(|why| why.contains("Ray Reconstruction")));
+    here.pictured(quality, 10, true);
+    let first = begins(quality, 11).unwrap();
+    assert!(first.anew && first.groups == world::cover(quality));
+    here.gathered(11, Ok(()));
+    assert!(here.runs(11) && here.runs(12) && here.runs(11 + BESIDE) && !here.runs(12 + BESIDE));
+    here.pictured(quality, 11, true);
+    assert!(!begins(quality, 12).unwrap().anew);
+    here.gathered(12, Ok(()));
+    // Another size: what was kept is of the old one.
+    here.pictured(quality, 12, true);
+    assert!(begins([1280, 720], 13).unwrap().anew);
+    // Larger than the memory there is: the game's own light, and nothing of its is left out any more.
+    let refused = begins([5120, 2880], 13).err().unwrap();
+    assert!(refused.contains("5120 x 2880"), "{refused}");
+    here.gathered(13, Err(refused));
+    assert!(!here.runs(13));
+    // DLSS without it made the last one, or nobody made any for long.
+    here.pictured(quality, 14, false);
+    assert!(begins(quality, 15).is_err());
+    here.pictured(quality, 20, true);
+    assert!(begins(quality, 20 + UNSEEN).is_ok() && begins(quality, 21 + UNSEEN).is_err());
+    // After a pause what was kept is old.
+    here.gathered(28, Ok(()));
+    here.pictured(quality, 40, true);
+    assert!(begins(quality, 41).unwrap().anew);
+}
+
+/// What water mirrors is made where its rays begin, and put where the engine's last pass over it is: of the same frame, or the one recorded beside it.
+#[test]
+fn water_is_not_put_where_none_was_made() {
+    let here = Here::new();
+    assert!(!here.has_water(0) && !here.has_water(1));
+    here.water_made(7);
+    assert!(here.has_water(7) && here.has_water(8) && !here.has_water(9) && !here.has_water(5));
+}
+
+/// On, off and on again: what stood before does not count, and the reason is told once and then taken back.
+#[test]
+fn it_goes_and_comes_back_anew() {
+    let here = Here::new();
+    let quality = [1707, 960];
+    let frame = |n| {
+        here.pictured(quality, n, true);
+        let begins = here.begins(0, quality, n + 1);
+        here.gathered(n + 1, begins.as_ref().map(|_| ()).map_err(Clone::clone));
+        begins.unwrap().anew
+    };
+    assert!(frame(1) && !frame(2));
+    // (Off: no reason to tell, and nothing of ours is left out or put anywhere from now on.)
+    here.stands_back(String::new());
+    assert!(!here.runs(3) && held(&here.why).is_none());
+    assert!(frame(3) && !frame(4) && here.runs(5));
+    here.stands_back("a reason".into());
+    assert_eq!(held(&here.why).as_deref(), Some("a reason"));
+    assert!(!here.runs(5) && frame(5) && held(&here.why).is_none());
+}
+
+/// Its key is for looking at both in turn, so what it holds stays a while; the menu's Off gives it back at once, as nobody waits for it.
+#[test]
+fn off_by_the_key_it_can_come_back_at_once() {
+    assert_eq!(stays(false, false), Duration::ZERO);
+    assert_eq!((stays(false, true), stays(true, false), stays(true, true)), (COMPARES, IDLE, IDLE));
+    assert!(COMPARES >= Duration::from_secs(30));
+}
+
+/// "VIPT on" is said when its light is on the screen, not when the key goes down; and if it does not come the player hears why.
+#[test]
+fn the_player_hears_what_came_of_the_key() {
+    let here = Here::new();
+    let nothing = String::new();
+    assert_eq!((here.news(None, false), here.news(Some(&nothing), false)), (None, None));
+    let missing = "it needs Ray Reconstruction: turn it on".to_owned();
+    assert_eq!(here.news(Some(&missing), false).unwrap(), format!("VIPT: {missing}"));
+    assert!(here.news(None, true).is_some_and(|text| text.contains("refused")));
+    here.gathered(2, Ok(()));
+    assert_eq!(here.news(None, false).as_deref(), Some(WHOLE));
+    here.split.store(true, Relaxed);
+    assert_eq!(here.news(None, false).as_deref(), Some(BOTH));
+    here.stands_back(String::new());
+    assert_eq!(here.news(None, false), None);
+}
+
+/// Side by side the engine's probes and mirrors are made as ever: its half of the picture needs them.
+#[test]
+fn beside_the_game_s_own_light_nothing_is_left_out() {
+    let here = Here::new();
+    here.pictured([1707, 960], 1, true);
+    here.gathered(2, here.begins(0, [1707, 960], 2).map(|_| ()));
+    assert!(here.runs(2) && here.leaves_out(2));
+    here.split.store(true, Relaxed);
+    assert!(here.runs(2) && !here.leaves_out(2));
+}
+
+/// The game's own clock runs two seconds of ours for each of its minutes and goes over midnight: what is kept stays. A jump lets go of it, until the sky has followed.
+#[test]
+fn light_of_another_hour_is_let_go() {
+    let here = Here::new();
+    let quality = [1707, 960];
+    here.pictured(quality, 1, true);
+    let anew = |n| {
+        let begins = here.begins(0, quality, n);
+        here.gathered(n, begins.as_ref().map(|_| ()).map_err(Clone::clone));
+        begins.unwrap().anew
+    };
+    assert!(anew(1));
+    for (n, (h, m)) in [(2, (23, 58)), (3, (23, 59)), (4, (0, 3)), (5, (0, 4))] {
+        here.clock(h, m);
+        assert!(!anew(n), "{h}:{m}");
+    }
+    here.clock(12, 0);
+    assert!(anew(6) && !anew(7));
+    // (Back in time, too. The sky takes seconds to follow: then it goes again, and at last no more.)
+    here.clock(9, 0);
+    let at = held(&here.jumped).as_ref().unwrap().at;
+    let after = |ms| here.hour_is_new(at + Duration::from_millis(ms));
+    assert!(after(0) && !after(100) && after(1600) && !after(3900) && after(15000) && !after(15001) && after(30000));
+    assert!(!after(60000) && held(&here.jumped).is_none());
+    // Off when the time changed, and on ten seconds later: at once, and then for what is left of them. On after a minute: once.
+    for (hour, on, left) in [(20, 10_000, [14_100, 22_100]), (4, 60_000, [0; 2])] {
+        here.clock(hour, 0);
+        let at = held(&here.jumped).as_ref().unwrap().at;
+        let after = |ms| here.hour_is_new(at + Duration::from_millis(ms));
+        assert!(after(on) && !after(on + 100));
+        assert!(left == [0; 2] || left.iter().all(|&ms| after(ms) && !after(ms + 100)));
+        assert!(!after(90_000) && held(&here.jumped).is_none());
+    }
+}
+
+/// Passes beside the gather go by its size once that stands, and by the most there can be before.
+#[test]
+fn other_lists_wait_until_the_size_stands() {
+    let here = Here::new();
+    let quality = [1707, 960];
+    here.pictured(quality, 0, true);
+    for frame in 0..STANDS {
+        assert_eq!(here.groups(0), world::most(0, held(&here.last).size), "frame {frame}");
+        here.begins(0, quality, 1).unwrap();
+    }
+    assert_eq!(here.groups(0), world::cover(quality));
+    // (The picture is of another size already.)
+    here.pictured([1280, 720], 0, true);
+    assert_ne!(here.groups(0), world::cover(quality));
+}
+
+/// Off, nothing is held and no recorder looks.
+#[test]
+fn off_it_is_nothing() {
+    assert!(!settings::on() && !open() && !HERE.any.load(Relaxed) && held(&HERE.tracer).is_none());
+    assert_eq!((status(), line()), ("Off".into(), String::new()));
+}
+
+#[test]
+#[ignore = "a driver takes minutes for these programs the first time"]
+fn every_pipeline_can_be_made() {
+    let Some(gpu) = Gpu::get() else { return };
+    if !programs::there() {
+        return;
+    }
+    let level = std::env::var("DARNER_VIPT_LEVEL").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let began = Instant::now();
+    let tracer = Tracer::make(&gpu.device, level, &|| false).unwrap();
+    println!("made after {} ms", began.elapsed().as_millis());
+    assert!(tracer.drawn.is_some() && tracer.world_at() != 0);
+    assert!(JOBS.iter().all(|(title, names)| tracer.beside(title.hash).unwrap().runs(&names.iter().map(|n| (*n, [1; 3])).collect::<Vec<_>>()).len() == names.len()));
+    // Given up while it is made, it is an error and not half of it.
+    assert!(Tracer::make(&gpu.device, level, &|| true).is_err());
+    // Turned off while it waits for room, it takes none.
+    assert!(world::made(&gpu.device, 1 << 20, &|| true).is_err() && world::made(&gpu.device, 1 << 20, &|| false).is_ok());
+    // With `HUSTLER_D3D_DEBUG=1` Direct3D's debug layer looked on.
+    println!("the debug layer listens: {}", gpu.device.cast::<ID3D12InfoQueue>().is_ok());
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{said:#?}");
+}
+
+/// Every entry ours read or write beside a program of the engine's is one it reads or writes too, or lies in the table all of them share. And both
+/// near scenes are where [`super::record`] asks for them.
+#[test]
+#[ignore = "needs the pack of the game's programs"]
+fn the_game_s_programs_have_those_entries_themselves() {
+    use super::super::desc::Stage;
+    use super::super::pack;
+    let pack = pack::Pack::open(&pack::tests::real()).unwrap();
+    // What only the frame's own table has, which is the same for all of these: the scale of light for the surface of water, which the program that
+    // begins its rays does not read, and the map of where waves throw light, whose number is taken down where the materials' are.
+    const SHARED: [(u64, u8, u32); 3] = [(places::hash::WATER_RAYS[0], 0, 22), (places::hash::WATER_RAYS[1], 0, 22), (places::hash::MATERIALS, 0, 93)];
+    let mut missing = Vec::new();
+    for title in Title::ALL {
+        let program = pack.program(title.hash, Stage::Compute).unwrap_or_else(|why| panic!("{:016x}: {why}", title.hash));
+        let b = &program.bindings;
+        let mut has: Vec<(u8, u32)> = b.cbvs.iter().map(|c| (c.slot, c.entry)).chain(b.raw_srvs.iter().map(|r| (r.slot, r.entry))).collect();
+        has.extend(b.srvs.iter().chain(&b.uavs).map(|v| (v.1.slot, v.1.entry)).chain(b.slot_entries.iter().copied()));
+        let of = |(slot, entry)| (title.hash, slot, entry);
+        missing.extend(title.entries().filter(|e| !has.contains(e)).map(of).filter(|m| !SHARED.contains(m)).map(|(h, slot, entry)| format!("{h:016x} {slot}:{entry}")));
+    }
+    assert!(missing.is_empty(), "{missing:?}");
+    let rays = pack.program(places::hash::PROBE_TRACE, Stage::Compute).unwrap();
+    let scenes: Vec<_> = rays.bindings.structures.iter().map(|s| (s.slot, s.entry)).collect();
+    assert_eq!(scenes[..2], [(1, 1), (1, 3)]);
+    for left_out in places::hash::OF_PROBES.iter().chain(&places::hash::MIRROR_TRACES) {
+        assert!(pack.has(*left_out, Stage::Compute), "{left_out:016x}");
+    }
+}

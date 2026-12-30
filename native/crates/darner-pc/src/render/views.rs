@@ -1628,6 +1628,11 @@ impl Views {
         }
     }
 
+    /// The card's address of the shifts (t253), for programs with a root signature of their own.
+    pub(super) fn shifts_at(&self) -> u64 {
+        self.shifts.va
+    }
+
     pub(crate) fn frame(&self) {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
         self.places.frame();

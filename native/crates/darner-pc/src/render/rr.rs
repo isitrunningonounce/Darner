@@ -219,6 +219,11 @@ impl State {
     }
 }
 
+/// Its library refused so often that it is left alone until the next start.
+pub(super) fn given_up() -> bool {
+    GIVEN_UP.load(Relaxed)
+}
+
 /// Whether the library has it, or why not.
 pub(super) fn there() -> Result<(), String> {
     if THERE.load(Relaxed) { Ok(()) } else { Err(held(&NOT_THERE).clone().unwrap_or_else(|| "DLSS is not there".into())) }

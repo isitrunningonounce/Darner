@@ -1587,6 +1587,11 @@ pub(crate) fn tick() {
     if crate::bug_bundle::wants_place() {
         tell_where_the_player_stands();
     }
+    if crate::render::vipt::seen() {
+        if let (Some(h), Some(m)) = (call(N::GetClockHours, &[]), call(N::GetClockMinutes, &[])) {
+            crate::render::vipt::clock(h[0] as u32, m[0] as u32);
+        }
+    }
     cutscene_poll();
     // Keys bound to game actions: input, not a trainer option (Don't tempt me keeps them).
     held_controls_tick();
