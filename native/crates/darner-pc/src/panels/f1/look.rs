@@ -172,7 +172,7 @@ pub(super) enum Item {
     ImportControls,
     /// Starts the game again (two presses): at once (`look.restart`), after
     /// preloading the shaders (`look.preload`) or after clearing them
-    /// (`look.clear_shaders`); the text keys' prefix.
+    /// (`look.clear_shaders`), or once without mods (`look.no_mods`); the text keys' prefix.
     Restart(&'static str),
     /// Keyboard driving (takes effect after a restart).
     KeyboardDriving,
@@ -1756,7 +1756,7 @@ const BAR_MENUS: &[BarMenuRow] = &[
 
 /// The save button's chevron menu and its least width: the bar's right group is the
 /// design's fixed one, not a row of [`BAR_MENUS`].
-const SAVE_MORE: &[Option<Item>] = &[Some(Item::Restart("look.save_restart")), Some(Item::SaveQuit)];
+const SAVE_MORE: &[Option<Item>] = &[Some(Item::Restart("look.save_restart")), Some(Item::Restart("look.no_mods")), Some(Item::SaveQuit)];
 const SAVE_MORE_WIDTH: f32 = 230.0;
 
 /// The row of [`BAR_MENUS`] a bar place triggers (none for the right group).
@@ -2000,6 +2000,10 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
                 "look.save_restart" => {
                     super::tools::save_now(s);
                     super::extra::restart()
+                }
+                "look.no_mods" => {
+                    super::tools::save_now(s);
+                    super::extra::restart_without_mods()
                 }
                 _ => {
                     super::picture::apply_pending(s);

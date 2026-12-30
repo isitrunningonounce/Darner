@@ -1675,6 +1675,37 @@ fn restart_then(switch: Option<&str>) -> bool {
     restart_with(switch, None)
 }
 
+/// F1's restart without mods: they are left out of the new start ([`crate::mods::NO_MODS`]), and back in the one after it.
+pub(super) fn restart_without_mods() -> bool {
+    WITHOUT_MODS.store(true, std::sync::atomic::Ordering::Relaxed);
+    let done = restart();
+    WITHOUT_MODS.store(false, std::sync::atomic::Ordering::Relaxed);
+    done
+}
+
+/// Whether the restart at hand is [`restart_without_mods`]'s.
+static WITHOUT_MODS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What [`crate::mods::NO_MODS`] is for a new start, when this run has `now`: `Some(None)` takes it away, `None` leaves it as it is.
+fn mods_of_next(now: Option<&str>, without: bool) -> Option<Option<&'static str>> {
+    use crate::mods::ONCE;
+    match now.map(str::trim) {
+        _ if without => Some(Some(ONCE)),
+        Some(ONCE) => Some(None),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_start_without_mods_is_one_start() {
+    assert_eq!(mods_of_next(None, true), Some(Some("once")));
+    assert_eq!(mods_of_next(Some("once"), false), Some(None));
+    // Set by the player: it stays theirs.
+    assert_eq!(mods_of_next(Some("1"), false), None);
+    assert_eq!(mods_of_next(None, false), None);
+}
+
 /// F1's benchmark (`crate::panels::f1::base::optimise`): ends this run and starts darner again as profile `id`
 /// (`DARNER_PROFILE`), the Benchmark profile or the player's own to go back to. False if the
 /// new run could not be started.
@@ -1702,6 +1733,11 @@ fn restart_full(switch: Option<&str>, forget: Option<&str>, profile: Option<&str
     // decides again from the menu, so a changed Controls row is not overruled.
     for var in SET_BY_CONTROLLER.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         cmd.env_remove(var);
+    }
+    match mods_of_next(std::env::var(crate::mods::NO_MODS).ok().as_deref(), WITHOUT_MODS.load(std::sync::atomic::Ordering::Relaxed)) {
+        Some(Some(once)) => _ = cmd.env(crate::mods::NO_MODS, once),
+        Some(None) => _ = cmd.env_remove(crate::mods::NO_MODS),
+        None => {}
     }
     if let Some(profile) = profile {
         cmd.env("DARNER_PROFILE", profile);

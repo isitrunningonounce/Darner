@@ -1,7 +1,8 @@
 //! Native mods: every `.dll` and `.asi` in Darner's `mods` folders
 //! ([`dirs_of`]: those a start without this program reads, and `mods` beside
 //! this program) is loaded before the title starts. Ported from LarpCity's
-//! and Darner's `apps/darner/src/mods.rs`. `DARNER_NO_MODS=1` turns the folders off.
+//! and Darner's `apps/darner/src/mods.rs`. `DARNER_NO_MODS=1` turns them off, the
+//! loaders beside `darner.exe` too; F1's restart without mods is that for one start ([`ONCE`]).
 //!
 //! A mod's loader that goes by the name of one of Windows' libraries
 //! ([`PROXIES`]) and lies beside `darner.exe`, one folder up from this
@@ -273,8 +274,23 @@ fn misplaced(program: &Path, is_file: impl Fn(&Path) -> bool) -> Vec<&'static st
     NOT_FROM_THERE.into_iter().filter(|name| is_file(&above.join(name)) && !is_file(&program.join(name))).collect()
 }
 
-/// Loads the [`PROXIES`], then the `.dll` and `.asi` mods ([`dirs_of`], [`load_folders`]), the mods unless `DARNER_NO_MODS=1`.
+/// The variable that leaves the mods out, and what F1's restart without mods sets it to: the restart after that one is not handed it.
+pub(crate) const NO_MODS: &str = "DARNER_NO_MODS";
+pub(crate) const ONCE: &str = "once";
+
+/// Whether [`NO_MODS`] as it is set leaves the mods out.
+fn left_out(set: Option<&str>) -> bool {
+    set.is_some_and(|set| matches!(set.trim(), "1" | ONCE))
+}
+
+/// Loads the [`PROXIES`], then the `.dll` and `.asi` mods ([`dirs_of`], [`load_folders`]); neither if [`NO_MODS`] says so.
 pub fn load_mods() {
+    if let Ok(set) = std::env::var(NO_MODS)
+        && left_out(Some(&set))
+    {
+        tracing::info!("mods: off ({NO_MODS}={}); one that lies in the folder native beside this program is Windows' to load, and is", set.trim());
+        return;
+    }
     let program = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
     let folder = |variable: &str| std::env::var_os(variable).filter(|value| !value.is_empty()).map(PathBuf::from);
     let darners = program.as_deref().and_then(darners).map(Path::to_owned);
@@ -285,10 +301,6 @@ pub fn load_mods() {
         if !misplaced.is_empty() {
             tracing::warn!("mods: {} beside darner.exe: the game does not load it from there, it runs from the folder native", misplaced.join(", "));
         }
-    }
-    if std::env::var("DARNER_NO_MODS").is_ok_and(|v| v.trim() == "1") {
-        tracing::info!("mods: off (DARNER_NO_MODS=1)");
-        return;
     }
     let dirs = dirs_of(folder("DARNER_MODS_DIR"), program.as_deref(), folder("LOCALAPPDATA").as_deref());
     let there: Vec<String> = dirs.iter().filter(|dir| dir.is_dir()).map(|dir| dir.display().to_string()).collect();
@@ -347,6 +359,12 @@ mod tests {
         assert_eq!(lacks(b"no program", found), None);
         assert!(found("KERNEL32.dll") && found("api-ms-win-crt-runtime-l1-1-0.dll") && !found("nobody-has-this-1.dll"));
         assert_eq!(why_not(Some(vec!["a.dll".into(), "b.dll".into()])), "it needs a.dll, b.dll, not found on this PC");
+    }
+
+    #[test]
+    fn mods_are_left_out_for_good_or_for_one_start() {
+        assert!(super::left_out(Some("1")) && super::left_out(Some(" once ")));
+        assert!(!super::left_out(None) && !super::left_out(Some("0")) && !super::left_out(Some("")));
     }
 
     #[test]

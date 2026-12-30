@@ -697,6 +697,7 @@ Needs `darner-coop`, `darner-mp` in the native program. Settings: `online\menyoo
 | Close |  | nat-menu |
 | Save changes |  | nat-menu |
 | Save and restart, save and close the game |  | works |
+| Restart without mods | `DARNER_NO_MODS=once` | saves and starts the game once without the mods; the next start has them again |
 
 ## Tools (T; More actions)
 
