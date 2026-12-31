@@ -448,8 +448,14 @@ impl Tracker {
     }
 
     fn entry(&mut self, tex: &Arc<Tex>) -> &mut State {
+        self.entry_for(tex, true)
+    }
+
+    fn entry_for(&mut self, tex: &Arc<Tex>, touch: bool) -> &mut State {
         self.states.entry(tex.id).or_insert_with(|| {
-            tex.touch();
+            if touch {
+                tex.touch();
+            }
             let n = shape(tex).iter().product::<u32>() as usize;
             State { tex: tex.clone(), now: vec![Layout::Home; n].into(), want: vec![Layout::Home; n].into(), wrote: false }
         })
@@ -519,7 +525,13 @@ impl Tracker {
 
     /// A command of ours (a copy) takes the part at home; [`Self::after_visit`] says that it is over.
     pub(crate) fn visit(&mut self, tex: &Arc<Tex>, range: Range) {
-        tex.touch();
+        self.visit_as(tex, range, true);
+    }
+
+    fn visit_as(&mut self, tex: &Arc<Tex>, range: Range, touch: bool) {
+        if touch {
+            tex.touch();
+        }
         if let Some(state) = self.states.get_mut(&tex.id) {
             Self::turn(&mut self.pending, &mut self.memory, state, range, |_| Layout::Home);
         }
@@ -527,17 +539,19 @@ impl Tracker {
 
     /// Work that says itself what it does with a texture finds all of it in `COMMON`; [`Self::after_visit`] says that it is over.
     pub(crate) fn open(&mut self, tex: &Arc<Tex>) {
-        self.visit_open(tex, Range::whole(tex));
+        self.visit_open_as(tex, Range::whole(tex), true);
     }
 
     /// The same for a part.
-    fn visit_open(&mut self, tex: &Arc<Tex>, range: Range) {
+    fn visit_open_as(&mut self, tex: &Arc<Tex>, range: Range, touch: bool) {
         // (A compute queue's list may not take such depth away from where it rests.)
         if tex.rest == Rest::All || tex.rest == Rest::Both && self.compute {
-            return self.visit(tex, range);
+            return self.visit_as(tex, range, touch);
         }
-        tex.touch();
-        self.entry(tex);
+        if touch {
+            tex.touch();
+        }
+        self.entry_for(tex, touch);
         let state = self.states.get_mut(&tex.id).expect("just there");
         Self::turn(&mut self.pending, &mut self.memory, state, range, |_| Layout::Open);
     }
@@ -550,7 +564,20 @@ impl Tracker {
         if self.compute {
             wrote_there();
         }
-        self.visit_open(tex, range);
+        self.visit_open_as(tex, range, true);
+    }
+
+    /// Like [`Self::visit`] / [`Self::visit_to_write`] for relocating a texture beside or back onto the card without
+    /// counting the relocation copy itself as an engine write (`Tex::touch`).
+    pub(crate) fn visit_for_move(&mut self, tex: &Arc<Tex>, range: Range, write: bool) {
+        if write && tex.rest == Rest::Both {
+            if self.compute {
+                wrote_there();
+            }
+            self.visit_open_as(tex, range, false);
+        } else {
+            self.visit_as(tex, range, false);
+        }
     }
 
     /// What was at home for a command goes back to what the engine said.
@@ -992,6 +1019,30 @@ mod tests {
             });
             let said = gpu.complaints();
             assert!(said.is_empty(), "one queue: {one}: {}", said.join(" | "));
+        }
+    }
+
+    /// Relocating a texture (`visit_for_move`) emits the required layout barriers (including `Rest::Both` depth
+    /// going through `COMMON`) without touching `Tex::used`, so a texture placed beside the card keeps `is_least()`.
+    #[test]
+    fn visit_for_move_preserves_stale_state_including_rest_both() {
+        let Some(gpu) = Gpu::get() else { return };
+        for rest in [Rest::All, Rest::Graphics, Rest::Both] {
+            if rest == Rest::Both && !read_by_both(&gpu.device) {
+                continue;
+            }
+            let textures = Textures::new(&gpu.device).expect("textures").resting(rest);
+            let depth = texture(&textures, 1, 1, 118, DEPTH);
+            depth.used.was(7);
+            assert!(depth.used.goes_first());
+            let mut t = Tracker::default();
+            t.enter();
+            let whole = Range::whole(&depth);
+            t.visit_for_move(&depth, whole, true);
+            assert_eq!(t.layout(&depth, 0), if rest == Rest::Both { Layout::Open } else { Layout::Home });
+            t.after_visit(&depth, whole);
+            assert_eq!(t.layout(&depth, 0), Layout::Home);
+            assert!(depth.used.is_least() && depth.used.last() == 7, "rest={rest:?}");
         }
     }
 
