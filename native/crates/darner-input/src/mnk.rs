@@ -2610,7 +2610,7 @@ fn on_phone(phone: Phone, held: impl Fn(u8) -> bool) -> PadState {
 /// The wheel in the radio's menu goes to the station before or after, as it does in Darner.
 fn on_radio(held: impl Fn(u8) -> bool) -> u32 {
     let press = |vk, bit| if held(vk) { bit } else { 0 };
-    press(WHEEL_UP, LEFT) | press(WHEEL_DOWN, RIGHT)
+    press(WHEEL_UP, LEFT_SHOULDER) | press(WHEEL_DOWN, RIGHT_SHOULDER)
 }
 
 fn positional_mode(wheel: bool, manual: bool, locked: bool, radio: bool) -> u8 {
@@ -3215,7 +3215,7 @@ mod tests {
 
     #[test]
     fn the_wheel_goes_through_the_radios_stations() {
-        assert_eq!([WHEEL_UP, WHEEL_DOWN, 1].map(|vk| on_radio(|key| key == vk)), [LEFT, RIGHT, 0]);
+        assert_eq!([WHEEL_UP, WHEEL_DOWN, 1].map(|vk| on_radio(|key| key == vk)), [LEFT_SHOULDER, RIGHT_SHOULDER, 0]);
     }
 
     #[test]
