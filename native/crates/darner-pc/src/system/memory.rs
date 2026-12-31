@@ -112,8 +112,7 @@ fn repeats(recent: &mut VecDeque<(usize, usize)>, at: usize, bytes: usize) -> us
     count
 }
 
-/// Gives it back, and what was in it is gone. Whether it went: pages under a shown heap refuse the decommit, and the caller keeps them for its own
-/// reuse instead.
+/// Gives it back, and what was in it is gone. Whether it went.
 pub(super) fn empty(at: usize, bytes: usize) -> bool {
     let began = Instant::now();
     // SAFETY: pages of a range of ours that nobody uses any more (the caller's).
