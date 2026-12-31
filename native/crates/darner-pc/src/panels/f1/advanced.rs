@@ -43,7 +43,7 @@ pub(super) const WAITING: &[&str] = &[
 
 /// The tab's rows that work, each handed to the next start as its variable.
 pub(super) const WORKING: &[&str] =
-    &["dlc_owned", "early_depth", "card_buffers_min_kb", "recording_threads", "rain_range", "record_guard", "skip_title_asserts"];
+    &["dlc_owned", "early_depth", "job_split", "card_buffers_min_kb", "recording_threads", "rain_range", "record_guard", "skip_title_asserts"];
 
 /// Whether the start option `i` is one of [`WAITING`]: shown dimmed, with
 /// the note `look.start.waiting`, and not changed.

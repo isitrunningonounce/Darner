@@ -23,13 +23,13 @@
 //!
 //! `DARNER_PC_JOB_ORDER=0` leaves all of it as the engine has it. What was measured is in the log either way.
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 use darner_game::hooks::{Hooks, PhaseRing};
 use windows::Win32::System::Threading::{
-    GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_TIME_CRITICAL,
+    GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_TIME_CRITICAL,
 };
 
 /// The engine numbers its kinds of jobs; there are fewer than so many. And no more than so many wait at once.
@@ -38,6 +38,8 @@ const MOST: usize = 128;
 
 /// The least a job has to take to go ahead of its turn (microseconds): a shorter one cannot hold the frame up by much, wherever it stands.
 const LONG: u32 = 3_000;
+/// The same while phases are split: lower, so `cascade shadows 2` (~2.0-2.7 ms) goes ahead instead of often finishing last.
+const SPLIT_LONG: u32 = 1_800;
 
 /// What is known of a kind of job, in microseconds; moments are counted from when the frame's first job was queued.
 #[derive(Default)]
@@ -99,6 +101,8 @@ struct State {
     threads: usize,
     /// Whether anything is changed.
     on: bool,
+    /// Whether phases are split ([`super::splits::active`]): the order and priorities then follow the split's rules.
+    split: bool,
     kinds: [Kind; KINDS],
     since: Instant,
     /// The frame under way: when its first job was queued (microseconds after `since`), how many there are, and which was done last, and when: that times
@@ -120,22 +124,44 @@ static MADE: AtomicUsize = AtomicUsize::new(0);
 #[derive(Clone, Copy, Debug, Default)]
 struct Waits {
     takes: u32,
+    /// Critical-path scheduling weight: equals `takes` for standalone jobs, or
+    /// `takes + waiting downstream split chain` for split producers (`A1`/`A2`/`P11A`).
+    weight: u32,
     ready: bool,
 }
 
-/// Which of the jobs that wait (the oldest first) one of `threads` threads is to record now: the oldest, unless there is one that can begin and takes at
-/// least [`LONG`], and at least half as long as the rest would keep the others busy. (How long a job takes has in it what its thread stood, so the rest
-/// looks longer than it is, and what begins just in time ends the frame.) The longest of those, if there are several.
+/// Which of the jobs that wait (the oldest first) one of `threads` threads is to record now: the oldest, unless there is one that can begin and has a
+/// critical-path weight of at least [`LONG`], and at least half as long as the rest would keep the others busy. (How long a job takes has in it what its thread
+/// stood, so the rest looks longer than it is, and what begins just in time ends the frame.) The heaviest of those, if there are several.
 fn choice(waits: &[Waits], threads: u32) -> usize {
+    choice_from(waits, threads, LONG)
+}
+
+/// [`choice`], with the least weight that goes ahead.
+fn choice_from(waits: &[Waits], threads: u32, least: u32) -> usize {
     let all: u64 = waits.iter().map(|w| u64::from(w.takes)).sum();
     let others = 2 * u64::from(threads.max(2) - 1);
-    let mut chosen = (0, LONG - 1);
+    let mut chosen = (0, least - 1);
     for (k, w) in waits.iter().enumerate() {
-        if w.ready && w.takes > chosen.1 && u64::from(w.takes) * others >= all - u64::from(w.takes) {
-            chosen = (k, w.takes);
+        let score = w.weight.max(w.takes);
+        if w.ready && score > chosen.1 && u64::from(score) * others >= all - u64::from(w.takes) {
+            chosen = (k, score);
         }
     }
     chosen.0
+}
+
+/// Maximum number of threads allowed to work on hoisted (out-of-order) jobs at once.
+/// Leaves FIFO threads advancing the ring head while letting all 5 native workers hoist heavy phases
+/// at 7+ total workers (`3` on 5W, `3` on 6W, `5` on 7-8W where added workers drain FIFO).
+fn max_ahead_for(threads: u32) -> u32 {
+    if threads <= 1 {
+        0
+    } else if threads >= 7 {
+        5.min(threads - 1)
+    } else {
+        threads.div_ceil(2).min(threads - 1)
+    }
 }
 
 /// From when on a job can begin, after one that was thought to at `before` was taken at `taken` and began at `began`. If its thread stood in between it could
@@ -181,6 +207,27 @@ pub(crate) fn above_the_rest() -> THREAD_PRIORITY {
     *RANK.get_or_init(|| if std::thread::available_parallelism().map_or(1, |n| n.get()) > 12 { THREAD_PRIORITY_TIME_CRITICAL } else { THREAD_PRIORITY_HIGHEST })
 }
 
+/// Tiered priority for a recording job: critical-path lighting / RT BVH jobs get
+/// `HIGHEST` (+2) and other long recording jobs (`>= LONG`) get `ABOVE_NORMAL`
+/// (+1), avoiding a multi-thread `TIME_CRITICAL` (+15) storm that starves
+/// `Submission::work`, D3D12 driver threads, and audio.
+fn priority_for(kind: usize, takes: u32) -> Option<THREAD_PRIORITY> {
+    if takes < SPLIT_LONG {
+        return None;
+    }
+    let critical = matches!(
+        kind,
+        1 | 25 | 69
+            | super::splits::KIND_LIGHT_A1
+            | super::splits::KIND_LIGHT_A2
+            | super::splits::KIND_LIGHT_B
+            | super::splits::KIND_LIGHT_C
+            | super::splits::KIND_P11_A
+            | 78
+    );
+    Some(if critical { THREAD_PRIORITY_HIGHEST } else { THREAD_PRIORITY_ABOVE_NORMAL })
+}
+
 /// The calling thread goes before the engine's others from now on. What it was before, if it has to be put back.
 fn raise(long: bool) -> Option<i32> {
     let rank = if long { above_the_rest() } else { THREAD_PRIORITY_HIGHEST };
@@ -192,6 +239,122 @@ fn raise(long: bool) -> Option<i32> {
     }
 }
 
+/// Raises the calling thread to `rank` if it runs lower. Returns what it was before, if it has to be put back.
+/// Under Wine without `CAP_SYS_NICE`, probes once and skips future no-op wineserver syscalls if priority does not change.
+fn raise_to(rank: THREAD_PRIORITY) -> Option<i32> {
+    use std::sync::atomic::AtomicU8;
+    // 0 = unknown, 1 = works, 2 = no-op on this Wine host
+    static STATUS: AtomicU8 = AtomicU8::new(0);
+    let status = STATUS.load(Relaxed);
+    if status == 2 {
+        return None;
+    }
+    // SAFETY: the calling thread's own.
+    unsafe {
+        let me = GetCurrentThread();
+        let own = GetThreadPriority(me);
+        if !(-15..rank.0).contains(&own) {
+            return None;
+        }
+        if SetThreadPriority(me, rank).is_err() {
+            if status == 0 && crate::panels::on_wine() {
+                STATUS.store(2, Relaxed);
+            }
+            return None;
+        }
+        if status == 0 && crate::panels::on_wine() {
+            let after = GetThreadPriority(me);
+            if after == own {
+                STATUS.store(2, Relaxed);
+                return None;
+            }
+            STATUS.store(1, Relaxed);
+        }
+        Some(own)
+    }
+}
+
+/// Prevents hoisting split consumers (`Part B`, `Part C`, `P11-B`) ahead of
+/// their waiting OR in-flight producers (`Part A1`/`A2`, `P11-A`), and
+/// scores split producers by their critical-path chain weight so short producers
+/// like `A2` (`~2 ms`) still hoist at `t = 0` to unblock `B` and `C`.
+fn apply_split_dependencies(kinds: &[usize], waits: &mut [Waits], four_way: bool, p11_ready: bool, past_46_ready: bool, a1_done: bool) {
+    use super::splits::{KIND_LIGHT_A1, KIND_LIGHT_A2, KIND_LIGHT_B, KIND_LIGHT_C, KIND_P11_A, KIND_P11_B};
+    const KIND_POST_EFFECTS: usize = 15;
+    let has_a1 = kinds.contains(&KIND_LIGHT_A1);
+    let has_a2 = kinds.contains(&KIND_LIGHT_A2);
+    let has_b = kinds.contains(&KIND_LIGHT_B);
+    let has_c = kinds.contains(&KIND_LIGHT_C);
+    let has_p11a = kinds.contains(&KIND_P11_A);
+    let has_p11b = kinds.contains(&KIND_P11_B);
+    let splits_left = has_a1 || has_a2 || has_b || has_c || has_p11a || has_p11b;
+    let mut b_takes = 0u32;
+    let mut c_takes = 0u32;
+    let mut p11b_takes = 0u32;
+    for (&k, w) in kinds.iter().zip(waits.iter()) {
+        match k {
+            KIND_LIGHT_B => b_takes = b_takes.max(w.takes),
+            KIND_LIGHT_C => c_takes = c_takes.max(w.takes),
+            KIND_P11_B => p11b_takes = p11b_takes.max(w.takes),
+            _ => {}
+        }
+    }
+    for (&k, w) in kinds.iter().zip(waits.iter_mut()) {
+        match k {
+            KIND_LIGHT_A1 => {
+                let tail = if four_way { c_takes } else { b_takes.max(c_takes) };
+                w.weight = w.takes.saturating_add(tail);
+            }
+            KIND_LIGHT_A2 => {
+                w.weight = w.takes.saturating_add(b_takes.max(c_takes));
+            }
+            KIND_P11_A => {
+                w.weight = w.takes.saturating_add(p11b_takes);
+            }
+            KIND_LIGHT_B => {
+                if (if four_way { has_a2 } else { has_a1 }) || !past_46_ready {
+                    w.ready = false;
+                } else {
+                    w.ready = true;
+                    w.weight = w.takes.max(SPLIT_LONG);
+                }
+            }
+            KIND_LIGHT_C => {
+                if has_a1 || has_a2 || !past_46_ready || (four_way && !a1_done) {
+                    w.ready = false;
+                } else {
+                    w.ready = true;
+                    w.weight = w.takes.max(SPLIT_LONG);
+                }
+            }
+            KIND_P11_B => {
+                if has_p11a || !p11_ready {
+                    w.ready = false;
+                } else {
+                    // Once P11-A finishes, hoist P11-B immediately instead of stranding it at the back of the ring.
+                    w.ready = true;
+                    w.weight = w.takes.max(SPLIT_LONG);
+                }
+            }
+            KIND_POST_EFFECTS => {
+                // Once all split lighting/water legs are popped, hoist `scene, post effects` off the FIFO tail
+                // so it stops finishing last 70-87% of frames when its dependencies are already ready.
+                if !splits_left && w.ready && w.takes >= 1_200 {
+                    w.weight = w.takes.max(SPLIT_LONG);
+                }
+            }
+            _ => {
+                // Once all split lighting/water legs are popped, hoist remaining medium-long ready tail phases
+                // (e.g. `cascade shadows 2` #25, `job 14` #14, `g-buffer, lod` #70, `depth prepass` #65) in LPT order
+                // so they stop stranding at the back of the FIFO ring.
+                if !splits_left && w.ready && w.takes >= 1_500 {
+                    w.weight = w.takes.max(SPLIT_LONG);
+                }
+            }
+        }
+    }
+}
+
 impl State {
     fn new(ring: &'static PhaseRing, names: &'static [(u32, &'static str)], lock: usize, threads: usize, on: bool) -> State {
         State {
@@ -200,6 +363,7 @@ impl State {
             lock,
             threads,
             on,
+            split: false,
             kinds: [const { Kind { takes: AtomicU32::new(0), taken: AtomicU32::new(0), ready: AtomicU32::new(0), begins: AtomicU32::new(0) } }; KINDS],
             since: Instant::now(),
             began: AtomicU64::new(0),
@@ -242,9 +406,20 @@ impl State {
     /// # Safety
     /// The engine's ring, locked by the calling thread, and its jobs.
     unsafe fn take(&self, ring: usize) -> Option<Took> {
+        // SAFETY: by contract.
+        unsafe { self.take_for(ring, !self.split || super::threads::is_native_recording_worker()) }
+    }
+
+    /// As [`Self::take`], with explicit `native` worker flag: added workers (`5..7`)
+    /// stay on FIFO order so hoisted heavy jobs run on native workers (`0..4`)
+    /// without the 16-YMM spill trampoline penalty.
+    ///
+    /// # Safety
+    /// The engine's ring, locked by the calling thread, and its jobs.
+    unsafe fn take_for(&self, ring: usize, native: bool) -> Option<Took> {
         let r = self.ring;
         let now = self.now();
-        // SAFETY (all of it): by contract. A job is a record that stays, with its kind's number in it.
+        // SAFETY (all of it): by contract. A job is a record that stays, with its phase at +0 and kind at +r.task_id.
         unsafe {
             let count = ((ring + r.count_at) as *const u32).read_volatile() as usize;
             let read = ((ring + r.read_at) as *const u32).read_volatile() as usize;
@@ -253,28 +428,75 @@ impl State {
             }
             let slots = (ring - r.slots_before) as *mut usize;
             let job = |k: usize| slots.add((read + 1 + k) % r.len).read();
-            let kind = |job: usize| ((job + r.task_id) as *const u32).read() as usize;
+            let raw_kind = |job: usize| ((job + r.task_id) as *const u32).read() as usize;
             // Up to the first that is none: behind a frame's jobs there is one for each thread, which sends it to sleep until the next frame.
             let mut waits = [Waits::default(); MOST];
+            let mut kinds_waiting = [0usize; MOST];
             let mut n = 0;
             while n < count.min(MOST) && job(n) != 0 {
-                if let Some(k) = self.kinds.get(kind(job(n))) {
-                    waits[n] = Waits { takes: k.takes.load(Relaxed), ready: k.ready.load(Relaxed) <= now };
+                let task = job(n);
+                let phase = (task as *const usize).read_unaligned();
+                let kind = if self.split { super::splits::virtual_kind(phase).unwrap_or_else(|| raw_kind(task)) } else { raw_kind(task) };
+                kinds_waiting[n] = kind;
+                if let Some(k) = self.kinds.get(kind) {
+                    let measured = k.takes.load(Relaxed);
+                    let takes = if measured != 0 { measured } else { super::splits::seed_takes_us(kind) };
+                    let sem_ready = if !self.split || phase == 0 {
+                        true
+                    } else {
+                        let dep_sem = (phase as *const usize).read();
+                        dep_sem == 0 || (*(dep_sem as *const AtomicI32)).load(Acquire) < 0
+                    };
+                    waits[n] = Waits { takes, weight: takes, ready: sem_ready && k.ready.load(Relaxed) <= now };
                 }
                 n += 1;
             }
             if n == 0 {
                 return None;
             }
+            if self.split {
+                apply_split_dependencies(
+                    &kinds_waiting[..n],
+                    &mut waits[..n],
+                    super::splits::is_4way(),
+                    super::splits::p11_ready(),
+                    super::splits::past_46_ready(),
+                    super::splits::a1_done(),
+                );
+            }
             let threads = (self.threads as *const u32).read_volatile();
-            let chosen = if self.on && self.ahead.load(Relaxed) < threads / 2 { choice(&waits[..n], threads) } else { 0 };
+            let (ahead, least) = if self.split { (max_ahead_for(threads), SPLIT_LONG) } else { (threads / 2, LONG) };
+            let chosen = if self.on && native && self.ahead.load(Relaxed) < ahead { choice_from(&waits[..n], threads, least) } else { 0 };
             if chosen > 0 {
                 put_first(slots, r.len, read, chosen);
                 self.ahead.fetch_add(1, Relaxed);
             }
-            let kind = kind(job(0));
+            let kind = kinds_waiting[chosen];
             self.kinds.get(kind)?.taken.store(now, Relaxed);
             Some(Took { kind, ahead: chosen > 0 })
+        }
+    }
+
+    fn est_takes(&self, kind: usize) -> u32 {
+        let measured = self.kinds[kind].takes.load(Relaxed);
+        if measured != 0 { measured } else { super::splits::seed_takes_us(kind) }
+    }
+
+    fn effective_takes(&self, kind: usize) -> u32 {
+        use super::splits::{KIND_LIGHT_A1, KIND_LIGHT_A2, KIND_LIGHT_B, KIND_LIGHT_C, KIND_P11_A, KIND_P11_B};
+        let base = self.est_takes(kind);
+        match kind {
+            KIND_LIGHT_A1 => {
+                let tail = if super::splits::is_4way() {
+                    self.est_takes(KIND_LIGHT_C)
+                } else {
+                    self.est_takes(KIND_LIGHT_B).max(self.est_takes(KIND_LIGHT_C))
+                };
+                base.saturating_add(tail)
+            }
+            KIND_LIGHT_A2 => base.saturating_add(self.est_takes(KIND_LIGHT_B).max(self.est_takes(KIND_LIGHT_C))),
+            KIND_P11_A => base.saturating_add(self.est_takes(KIND_P11_B)),
+            _ => base,
         }
     }
 
@@ -284,15 +506,23 @@ impl State {
         let began = self.now();
         kind.ready.store(ready_at(kind.ready.load(Relaxed), kind.taken.load(Relaxed), began), Relaxed);
         kind.begins.store(average(kind.begins.load(Relaxed), began.max(1)), Relaxed);
-        let own = if self.on { raise(kind.takes.load(Relaxed) >= LONG) } else { None };
+        let own = if !self.on {
+            None
+        } else if self.split {
+            priority_for(took.kind, self.effective_takes(took.kind)).and_then(raise_to)
+        } else {
+            raise(kind.takes.load(Relaxed) >= LONG)
+        };
         let answer = f();
         if let Some(own) = own {
             // SAFETY: the calling thread's own.
             let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY(own)) };
         }
         let ended = self.now();
+        let blocked = super::splits::blocked_us_for_kind(took.kind);
+        let work = ended.saturating_sub(began).saturating_sub(blocked).max(1);
         // (Two threads with jobs of the same kind may lose one of two readings: it is an average of many.)
-        kind.takes.store(average(kind.takes.load(Relaxed), ended.saturating_sub(began).max(1)), Relaxed);
+        kind.takes.store(average(kind.takes.load(Relaxed), work), Relaxed);
         self.last.fetch_max(ended.min(u32::MAX / 256) * 256 + took.kind as u32, Relaxed);
         if took.ahead {
             self.ahead.fetch_sub(1, Relaxed);
@@ -301,6 +531,9 @@ impl State {
     }
 
     fn name(&self, kind: usize) -> String {
+        if let Some(name) = super::splits::virtual_name(kind) {
+            return name.to_string();
+        }
         self.names.iter().find(|(id, _)| *id as usize == kind).map_or_else(|| format!("job {kind}"), |(_, name)| name.to_string())
     }
 
@@ -381,7 +614,9 @@ pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), S
     let on = std::env::var("DARNER_PC_JOB_ORDER").map_or(true, |v| v.trim() != "0");
     let to = i32::from_le_bytes(ring.take.bytes[1..].try_into().expect("four bytes"));
     let lock = (base + ring.take.rva + 5).wrapping_add_signed(to as isize);
-    let _ = STATE.set(State::new(ring, phases.names, lock, base + ring.threads, on));
+    let mut state = State::new(ring, phases.names, lock, base + ring.threads, on);
+    state.split = super::splits::active();
+    let _ = STATE.set(state);
     // SAFETY (all of it): by contract; ours take and give what the engine's do.
     unsafe {
         super::before(base, &phases.invoke, record as *const () as usize, &RECORD, WHAT)?;
@@ -398,7 +633,7 @@ mod tests {
     use super::*;
 
     fn ready(takes: &[u32]) -> Vec<Waits> {
-        takes.iter().map(|&takes| Waits { takes, ready: true }).collect()
+        takes.iter().map(|&takes| Waits { takes, weight: takes, ready: true }).collect()
     }
 
     /// Eight threads that each take their next job when they are done with one: when the last is done, and when the first dozen of the ring are. Each job:
@@ -412,7 +647,7 @@ mod tests {
             let free = (0..8).min_by_key(|&i| threads[i].0).unwrap();
             let now = threads[free].0;
             threads[free].1 = false;
-            let asked: Vec<_> = waits.iter().map(|&(_, (takes, from))| Waits { takes, ready: from <= now }).collect();
+            let asked: Vec<_> = waits.iter().map(|&(_, (takes, from))| Waits { takes, weight: takes, ready: from <= now }).collect();
             let k = if order && threads.iter().filter(|t| t.1).count() < 4 { choice(&asked, 8) } else { 0 };
             let (place, (takes, from)) = waits.remove(k);
             threads[free] = (now.max(from) + takes, k > 0);
@@ -584,9 +819,23 @@ mod tests {
         let took: Vec<_> = (0..4).map(|_| ring.take().1.unwrap()).collect();
         assert_eq!(took.iter().map(|t| t.kind).collect::<Vec<_>>(), [1, 2, 3, 4]);
         assert_eq!(ring.take().1, Some(Took { kind: 90, ahead: false }), "four of eight are ahead");
-        // One of them is done.
         ring.state.record(took[2], || ());
         assert_eq!(ring.take().1, Some(Took { kind: 5, ahead: true }));
+        assert_eq!(ring.take().1, Some(Took { kind: 90, ahead: false }));
+    }
+
+    #[test]
+    fn five_go_ahead_while_phases_are_split() {
+        let mut ring = Ring::new(9, true);
+        ring.state.split = true;
+        ring.takes(&[(1, 9_000), (2, 8_000), (3, 7_000), (4, 6_000), (5, 5_000), (6, 4_000), (90, 10)]);
+        ring.queue(&[Some(90), Some(90), Some(6), Some(5), Some(4), Some(3), Some(2), Some(1)]);
+        let took: Vec<_> = (0..5).map(|_| ring.take().1.unwrap()).collect();
+        assert_eq!(took.iter().map(|t| t.kind).collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+        assert_eq!(ring.take().1, Some(Took { kind: 90, ahead: false }), "five of eight are ahead");
+        // One of them is done.
+        ring.state.record(took[2], || ());
+        assert_eq!(ring.take().1, Some(Took { kind: 6, ahead: true }));
         assert_eq!(ring.take().1, Some(Took { kind: 90, ahead: false }));
     }
 
@@ -599,6 +848,14 @@ mod tests {
         let own = rank();
         for (kind, raised) in [(1, above_the_rest()), (2, THREAD_PRIORITY_HIGHEST)] {
             assert_eq!(ring.state.record(Took { kind, ahead: false }, rank), raised.0);
+            assert_eq!(rank(), own);
+        }
+        // While phases are split the tiers are others: long ones a step up, short ones not at all.
+        let mut split = Ring::new(0, true);
+        split.state.split = true;
+        split.takes(&[(1, LONG), (2, SPLIT_LONG - 1)]);
+        for (kind, raised) in [(1, THREAD_PRIORITY_HIGHEST.0), (2, own)] {
+            assert_eq!(split.state.record(Took { kind, ahead: false }, rank), raised);
             assert_eq!(rank(), own);
         }
         let off = Ring::new(0, false);
@@ -622,5 +879,144 @@ mod tests {
         assert!(line.starts_with("recording: 4 frames of 2 jobs; all done "), "{line}");
         assert!(line.contains("last done: lighting 100 %; the longest: lighting "), "{line}");
         assert_eq!(s.line(), None);
+    }
+
+    #[test]
+    fn split_consumers_are_not_hoisted_ahead_of_producers() {
+        use super::super::splits::{KIND_LIGHT_A1, KIND_LIGHT_A2, KIND_LIGHT_B, KIND_LIGHT_C, KIND_P11_A, KIND_P11_B};
+        let kinds = [90, KIND_LIGHT_B, KIND_LIGHT_C, KIND_LIGHT_A2, KIND_LIGHT_A1, KIND_P11_B, KIND_P11_A];
+        let mut waits = ready(&[200, 9_000, 8_000, 6_000, 4_500, 7_000, 4_800]);
+        apply_split_dependencies(&kinds, &mut waits, true, false, false, false);
+        assert!(!waits[1].ready, "Part B must wait while Part A2 is queued");
+        assert!(!waits[2].ready, "Part C must wait while A1/A2 are queued");
+        assert!(waits[3].ready && waits[4].ready, "A2 and A1 are immediately ready");
+        assert!(!waits[5].ready, "P11-B must wait while P11-A is queued");
+        assert!(waits[6].ready, "P11-A is immediately ready");
+        assert_eq!(kinds[choice_from(&waits, 8, SPLIT_LONG)], KIND_LIGHT_A2, "heaviest ready producer A2 goes first");
+
+        // While A2 is in-flight (`past_46_ready = false`), B MUST NOT prematurely hoist and sleep on condvar!
+        let kinds_inflight = [90, 69, KIND_LIGHT_B, KIND_LIGHT_C];
+        let mut waits_inflight = ready(&[200, 4_000, 9_000, 8_000]);
+        apply_split_dependencies(&kinds_inflight, &mut waits_inflight, true, false, false, false);
+        assert!(!waits_inflight[2].ready, "Part B must NOT hoist while A2 is still in-flight before 0x47");
+        assert!(!waits_inflight[3].ready, "Part C must NOT hoist while A1/A2 are still in-flight");
+        assert_eq!(kinds_inflight[choice_from(&waits_inflight, 5, SPLIT_LONG)], 69, "batch lod hoists instead of stalling a worker on B");
+
+        // Once A2 has passed 0x46 (`past_46_ready = true`), B unlocks, while C still waits for A1 (`a1_done = false`).
+        let kinds2 = [90, KIND_LIGHT_B, KIND_LIGHT_C, KIND_LIGHT_A1];
+        let mut waits2 = ready(&[200, 9_000, 8_000, 4_500]);
+        apply_split_dependencies(&kinds2, &mut waits2, true, true, true, false);
+        assert!(waits2[1].ready, "Part B unlocks once A2 passed 0x46");
+        assert!(!waits2[2].ready, "Part C still waits for A1");
+
+        // Once A1 is popped and finished (`a1_done = true`) and `past_46_ready = true`, C unlocks immediately.
+        let kinds3 = [90, KIND_LIGHT_C];
+        let mut waits3 = [Waits { takes: 200, weight: 200, ready: true }, Waits { takes: 2_600, weight: 2_600, ready: false }];
+        apply_split_dependencies(&kinds3, &mut waits3, true, true, true, true);
+        assert!(waits3[1].ready && waits3[1].weight >= SPLIT_LONG, "Part C hoists once A1+A2 milestones complete");
+
+        // Once all split legs are gone, ready tail phases (`post effects` #15, `job 14` #14, `cascade shadows 2` #25) hoist off the FIFO tail.
+        let kinds4 = [90, 91, 15];
+        let mut waits4 = ready(&[200, 200, 1_500]);
+        apply_split_dependencies(&kinds4, &mut waits4, true, true, true, true);
+        assert!(waits4[2].weight >= SPLIT_LONG);
+        assert_eq!(kinds4[choice_from(&waits4, 5, SPLIT_LONG)], 15);
+
+        let kinds5 = [90, 91, 14, 25];
+        let mut waits5 = ready(&[200, 200, 1_900, 2_900]);
+        apply_split_dependencies(&kinds5, &mut waits5, true, true, true, true);
+        assert!(waits5[2].weight >= SPLIT_LONG && waits5[3].weight >= SPLIT_LONG);
+        assert_eq!(kinds5[choice_from(&waits5, 7, SPLIT_LONG)], 25, "cascade shadows 2 hoists first in LPT tail order");
+    }
+
+    #[test]
+    fn added_workers_keep_fifo_so_native_workers_take_hoisted_heavy_jobs() {
+        let mut ring = Ring::new(0, true);
+        ring.state.split = true;
+        ring.takes(&[(90, 200), (1, 12_000)]);
+        ring.queue(&[Some(90), Some(1)]);
+        // Added worker (native = false) pops FIFO head (90) rather than hoisting (1).
+        let took_added = unsafe { ring.state.take_for(ring.lock(), false) };
+        assert_eq!(took_added, Some(Took { kind: 90, ahead: false }));
+        // Advance ring as the engine does after popping slot 0.
+        let r = ring.state.ring;
+        ring.set(r.read_at, (ring.at(r.read_at) + 1) % r.len as u32);
+        ring.set(r.count_at, ring.at(r.count_at) - 1);
+        ring.queue(&[Some(90), Some(11)]);
+        ring.takes(&[(11, 10_000)]);
+        // Native worker (native = true) hoists the heaviest waiting job (1).
+        let took_native = unsafe { ring.state.take_for(ring.lock(), true) };
+        assert_eq!(took_native.map(|t| t.kind), Some(1));
+    }
+
+    #[test]
+    fn tiered_priority_avoids_time_critical_storm() {
+        use super::super::splits::{KIND_LIGHT_A2, KIND_LIGHT_C, KIND_P11_A};
+        assert_eq!(priority_for(1, SPLIT_LONG), Some(THREAD_PRIORITY_HIGHEST));
+        assert_eq!(priority_for(KIND_LIGHT_A2, SPLIT_LONG), Some(THREAD_PRIORITY_HIGHEST));
+        assert_eq!(priority_for(KIND_LIGHT_C, SPLIT_LONG), Some(THREAD_PRIORITY_HIGHEST));
+        assert_eq!(priority_for(KIND_P11_A, SPLIT_LONG), Some(THREAD_PRIORITY_HIGHEST));
+        assert_eq!(priority_for(69, SPLIT_LONG), Some(THREAD_PRIORITY_HIGHEST));
+        assert_eq!(priority_for(78, SPLIT_LONG), Some(THREAD_PRIORITY_HIGHEST));
+        assert_eq!(priority_for(14, SPLIT_LONG), Some(THREAD_PRIORITY_ABOVE_NORMAL));
+        assert_eq!(priority_for(1, SPLIT_LONG - 1), None);
+        assert_ne!(priority_for(1, SPLIT_LONG), Some(THREAD_PRIORITY_TIME_CRITICAL));
+    }
+
+    #[test]
+    fn split_producers_hoist_by_critical_path_chain_weight() {
+        use super::super::splits::{KIND_LIGHT_A1, KIND_LIGHT_A2, KIND_LIGHT_B, KIND_LIGHT_C, KIND_P11_A, KIND_P11_B};
+        // A2 alone (2.1 ms) is below SPLIT_LONG (3.0 ms), but unblocks B (2.7 ms) and C (3.4 ms) -> 5.5 ms chain weight,
+        // so it must hoist ahead of a standalone 4.8 ms batch-lod job on 5 workers!
+        let kinds = [90, 69, KIND_LIGHT_A2, KIND_LIGHT_B, KIND_LIGHT_C];
+        let mut waits = ready(&[200, 4_800, 2_100, 2_700, 3_400]);
+        apply_split_dependencies(&kinds, &mut waits, true, false, false, false);
+        assert_eq!(waits[2].weight, 5_500);
+        assert_eq!(kinds[choice_from(&waits, 5, SPLIT_LONG)], KIND_LIGHT_A2);
+
+        // A1 (3.8 ms) + C (3.4 ms) = 7.2 ms beats A2 (5.5 ms) and P11A (4.0 + 2.3 = 6.3 ms) beats standalone 5.5 ms.
+        let kinds2 = [90, 69, KIND_LIGHT_A1, KIND_LIGHT_A2, KIND_LIGHT_B, KIND_LIGHT_C, KIND_P11_A, KIND_P11_B];
+        let mut waits2 = ready(&[200, 5_500, 3_800, 2_100, 2_700, 3_400, 4_000, 2_300]);
+        apply_split_dependencies(&kinds2, &mut waits2, true, false, false, false);
+        assert_eq!(waits2[2].weight, 7_200);
+        assert_eq!(waits2[6].weight, 6_300);
+        assert_eq!(kinds2[choice_from(&waits2, 5, SPLIT_LONG)], KIND_LIGHT_A1);
+    }
+
+    #[test]
+    fn max_ahead_for_preserves_fifo_workers() {
+        assert_eq!(max_ahead_for(0), 0);
+        assert_eq!(max_ahead_for(1), 0);
+        assert_eq!(max_ahead_for(2), 1);
+        assert_eq!(max_ahead_for(5), 3);
+        assert_eq!(max_ahead_for(6), 3);
+        assert_eq!(max_ahead_for(7), 5);
+        assert_eq!(max_ahead_for(8), 5);
+    }
+
+    #[test]
+    fn ready_split_consumers_hoist_immediately_below_long() {
+        use super::super::splits::KIND_P11_B;
+        let kinds = [90, 91, 92, KIND_P11_B];
+        // P11-B takes 2.5 ms (below LONG, 3.0 ms) and had a stale late ready time, but P11-A already finished (`p11_ready=true`).
+        let mut waits = [
+            Waits { takes: 200, weight: 200, ready: true },
+            Waits { takes: 200, weight: 200, ready: true },
+            Waits { takes: 200, weight: 200, ready: true },
+            Waits { takes: 2_500, weight: 2_500, ready: false },
+        ];
+        apply_split_dependencies(&kinds, &mut waits, true, true, true, true);
+        assert!(waits[3].ready, "P11-B must unlock immediately once P11-A finishes");
+        assert!(waits[3].weight >= SPLIT_LONG, "ready split consumer must qualify for hoisting");
+        assert_eq!(kinds[choice_from(&waits, 6, SPLIT_LONG)], KIND_P11_B);
+    }
+
+    #[test]
+    fn critical_priorities_include_batch_lod_and_split_legs() {
+        use super::super::splits::{KIND_LIGHT_C, KIND_P11_A};
+        assert_eq!(priority_for(69, SPLIT_LONG), Some(THREAD_PRIORITY_HIGHEST));
+        assert_eq!(priority_for(KIND_P11_A, SPLIT_LONG), Some(THREAD_PRIORITY_HIGHEST));
+        assert_eq!(priority_for(KIND_LIGHT_C, SPLIT_LONG), Some(THREAD_PRIORITY_HIGHEST));
+        assert_eq!(priority_for(69, SPLIT_LONG - 1), None);
     }
 }

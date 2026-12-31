@@ -37,6 +37,7 @@ mod requests;
 pub mod shapes;
 mod shared_shader;
 mod small;
+pub(crate) mod splits;
 mod tables;
 mod textures;
 pub mod threads;
@@ -118,6 +119,12 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         textures::install(base)?;
         small::install(base, hooks)?;
         jobs::install(base)?;
+        if splits::wanted()
+            && let Some(sub) = hooks.subrender
+        {
+            let run_phases_hooked = threads::ensure_run_phases_detoured(base, sub.run_phases);
+            splits::install(base, sub.run_phases, run_phases_hooked);
+        }
         order::install(base, hooks)?;
         effects::install(base)?;
         first_person::install(base, hooks)?;

@@ -795,6 +795,8 @@
         "look.start.dsp_gain.label": "场景扬声器音量",
         "look.start.dualsense.about": "通过 USB 和蓝牙支持 DualSense 和 DualShock 4。",
         "look.start.dualsense.label": "PlayStation 手柄",
+        "look.start.job_split.about": "On: the game's lighting and water drawing is prepared in parts by several processor threads at once. May raise FPS where the processor holds the game back. New and little tested: turn it off if the game freezes, crashes or lighting looks wrong. Default off. Takes effect at the next start.",
+        "look.start.job_split.label": "拆分光照工作（实验性）",
         "look.start.early_depth.about": "开：被其他像素遮挡的像素在着色前就被丢弃，与主机上相同。更快。关闭仅用于测试。下次启动时生效。",
         "look.start.early_depth.label": "提前深度测试",
         "look.start.english_keyboard.about": "开启：游戏窗口使用英文（美国）键盘布局，其他语言的输入法不会抢占按键。",

@@ -791,6 +791,8 @@
         "look.start.dsp_gain.label": "HLASITOST REPRODUKTORŮ VE HŘE",
         "look.start.dualsense.about": "Podpora ovladačů DualSense a DualShock 4 přes USB a Bluetooth.",
         "look.start.dualsense.label": "Ovladače PlayStation",
+        "look.start.job_split.about": "On: the game's lighting and water drawing is prepared in parts by several processor threads at once. May raise FPS where the processor holds the game back. New and little tested: turn it off if the game freezes, crashes or lighting looks wrong. Default off. Takes effect at the next start.",
+        "look.start.job_split.label": "Rozdělit práci na osvětlení (experimentální)",
         "look.start.early_depth.about": "Zapnuto: zakryté pixely se vyřadí ještě před stínováním stejně jako na konzoli. To zrychluje vykreslování. Vypnutí slouží k testování. Projeví se při příštím spuštění.",
         "look.start.early_depth.label": "Časný test hloubky",
         "look.start.english_keyboard.about": "Zapnuto: okno hry používá anglické rozložení klávesnice (USA), aby klávesy nezachytávala vstupní metoda jiného jazyka.",

@@ -791,6 +791,8 @@
         "look.start.dsp_gain.label": "GŁOŚNOŚĆ GŁOŚNIKÓW W ŚWIECIE",
         "look.start.dualsense.about": "DualSense i DualShock 4 przez USB i Bluetooth.",
         "look.start.dualsense.label": "Pady PlayStation",
+        "look.start.job_split.about": "On: the game's lighting and water drawing is prepared in parts by several processor threads at once. May raise FPS where the processor holds the game back. New and little tested: turn it off if the game freezes, crashes or lighting looks wrong. Default off. Takes effect at the next start.",
+        "look.start.job_split.label": "Podział pracy oświetlenia (eksperymentalne)",
         "look.start.early_depth.about": "Wł.: piksele zasłonięte przez inne są odrzucane przed pokolorowaniem, jak na konsoli. Szybciej. Wył. służy do testów. Działa od następnego uruchomienia.",
         "look.start.early_depth.label": "Wczesny test głębi",
         "look.start.english_keyboard.about": "Wł.: okno gry używa angielskiego (US) układu klawiatury, by wprowadzanie w innym języku nie przejmowało klawiszy.",

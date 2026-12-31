@@ -789,6 +789,8 @@
     "look.start.dsp_gain.label": "ГРОМКОСТЬ ДИНАМИКОВ В МИРЕ",
     "look.start.dualsense.about": "DualSense и DualShock 4 по USB и Bluetooth.",
     "look.start.dualsense.label": "Геймпады PlayStation",
+    "look.start.job_split.about": "On: the game's lighting and water drawing is prepared in parts by several processor threads at once. May raise FPS where the processor holds the game back. New and little tested: turn it off if the game freezes, crashes or lighting looks wrong. Default off. Takes effect at the next start.",
+    "look.start.job_split.label": "Разделить расчёт освещения (эксперимент)",
     "look.start.early_depth.about": "Вкл: пиксели, скрытые за другими, отбрасываются до раскраски, как на консоли. Быстрее. Выкл — для тестов. Применяется при следующем запуске.",
     "look.start.early_depth.label": "Ранний тест глубины",
     "look.start.english_keyboard.about": "Вкл: в окне игры используется английская (США) раскладка, чтобы ввод на другом языке не перехватывал клавиши.",

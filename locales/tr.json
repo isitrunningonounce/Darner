@@ -792,6 +792,8 @@
         "look.start.dsp_gain.label": "DÜNYADAKİ HOPARLÖR SESİ",
         "look.start.dualsense.about": "USB ve Bluetooth üzerinden DualSense ve DualShock 4.",
         "look.start.dualsense.label": "PlayStation kumandaları",
+        "look.start.job_split.about": "On: the game's lighting and water drawing is prepared in parts by several processor threads at once. May raise FPS where the processor holds the game back. New and little tested: turn it off if the game freezes, crashes or lighting looks wrong. Default off. Takes effect at the next start.",
+        "look.start.job_split.label": "Aydınlatma işini böl (deneysel)",
         "look.start.early_depth.about": "Açık: başka piksellerin arkasında kalan pikseller, konsoldaki gibi boyanmadan önce atılır. Daha hızlı. Kapalı testler içindir. Bir sonraki başlatmada uygulanır.",
         "look.start.early_depth.label": "Erken derinlik testi",
         "look.start.english_keyboard.about": "Açık: oyun penceresinde İngilizce (ABD) klavye düzeni kullanılır, böylece başka bir dilin girişi tuşları almaz.",

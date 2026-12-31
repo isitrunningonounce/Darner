@@ -124,7 +124,7 @@ impl Live {
 }
 
 const SHARDS: usize = 64;
-const TRACK_CACHE_LEN: usize = 256;
+const TRACK_CACHE_LEN: usize = 4096;
 const VIEW_CACHE_LEN: usize = 64;
 
 #[derive(Default)]
@@ -194,7 +194,8 @@ static TRACK: [Shard<usize, &'static TrackCells>; SHARDS] = [const { Shard::EMPT
 extern "C" fn track_cell(entry: usize, slot: usize, kind: usize) -> *const AtomicU64 {
     let at = ((slot - BUILT) * 2 + kind).min(5);
     let cells = TRACK_CACHE.with(|cache| {
-        let cached = &cache[cache_slot((entry >> 4) as u64, TRACK_CACHE_LEN)];
+        let used = if super::splits::wanted() { TRACK_CACHE_LEN } else { 256 };
+        let cached = &cache[cache_slot((entry >> 4) as u64, used)];
         let (key, cells) = cached.get();
         if key == entry && let Some(cells) = cells {
             return cells;
@@ -653,9 +654,52 @@ extern "system" fn run_phases(list: usize, b: usize, c: usize, d: usize) -> u64 
         live.added_elements(s.wait_semaphores, |element, _| unsafe { (element as *mut usize).write(create(0)) });
         darner_loader::replay_for(live.added);
     });
+    super::splits::before_run_phases(list);
     // SAFETY: the address the detour stored, of the function's moved start.
     let original: extern "system" fn(usize, usize, usize, usize) -> u64 = unsafe { std::mem::transmute(RUN_PHASES.load(Ordering::Acquire)) };
-    original(list, b, c, d)
+    let result = original(list, b, c, d);
+    super::splits::after_run_phases();
+    result
+}
+
+/// Whether the calling recording thread is one of the title's five native
+/// workers (index byte < 5), which execute inline texture-track and
+/// shadow-view accesses without the 16-YMM spill trampolines.
+#[inline]
+pub(super) fn is_native_recording_worker() -> bool {
+    let Some(live) = LIVE.get() else { return true };
+    let block = super::thread_block();
+    if block == 0 {
+        return true;
+    }
+    // SAFETY: `block` is the calling thread's static TLS block and `index_at` is verified for this build.
+    let index = unsafe { *((block + live.table.index_at) as *const u8) };
+    (index as usize) < BUILT
+}
+
+/// Ensures `frame_run_render_phases` is detoured through [`run_phases`] even
+/// when the title keeps its native five recording threads (so phase splits
+/// work alongside native Async Compute).
+///
+/// # Safety
+/// `base` is the mapped image before any title thread runs.
+pub(super) unsafe fn ensure_run_phases_detoured(base: usize, rva: usize) -> bool {
+    if RUN_PHASES.load(Ordering::Acquire) != 0 {
+        return true;
+    }
+    // SAFETY: by contract.
+    let Some(end) = unsafe { darner_loader::function_ends(base, &[rva as u32]) }[0] else {
+        tracing::warn!("recording threads: title+{rva:#x} is no function of the image; phase splits unavailable");
+        return false;
+    };
+    // SAFETY: by contract.
+    match unsafe { darner_loader::detour_found(base + rva, base + end as usize, run_phases as *const () as usize, &RUN_PHASES) } {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("recording threads: frame_run_render_phases detour failed: {e}; phase splits unavailable");
+            false
+        }
+    }
 }
 
 /// The function of `reset` as it was.
@@ -971,6 +1015,13 @@ unsafe fn async_compute_off(s: &Subrender, base: usize) -> Result<(), String> {
     unsafe { darner_loader::patch(base + site.rva, site.old, &new) }.map_err(|e| format!("async compute's switch at title+{:#x} not patched: {e}", site.rva))
 }
 
+fn with_last(site: &darner_game::subrender::Site, last: &[u8]) -> Vec<u8> {
+    let mut new = site.old.to_vec();
+    let at = new.len() - last.len();
+    new[at..].copy_from_slice(last);
+    new
+}
+
 /// Steps 3 to 5, the count last: with any of them missing the title keeps
 /// its five threads.
 fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result<usize, String> {
@@ -992,12 +1043,6 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
     let detour = |what: &str, rva: usize, hook: usize, original: &AtomicUsize| -> Result<(), String> {
         let (start, end) = ends(&[rva])?[0];
         unsafe { darner_loader::detour_found(start, end, hook, original) }.map_err(|e| format!("{what} at title+{rva:#x} not placed: {e}"))
-    };
-    let with_last = |site: &darner_game::subrender::Site, last: &[u8]| -> Vec<u8> {
-        let mut new = site.old.to_vec();
-        let at = new.len() - last.len();
-        new[at..].copy_from_slice(last);
-        new
     };
 
     // 3. The setters.

@@ -474,6 +474,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 "look.section.renderer",
                 &[
                     "+early_depth",
+                    "+job_split",
                     "+relay",
                     "+card_steps",
                     "+placed_fills",

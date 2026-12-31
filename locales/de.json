@@ -795,6 +795,8 @@
         "look.start.dsp_gain.label": "LAUTSPRECHER IN DER WELT",
         "look.start.dualsense.about": "DualSense und DualShock 4 über USB und Bluetooth.",
         "look.start.dualsense.label": "PlayStation-Controller",
+        "look.start.job_split.about": "On: the game's lighting and water drawing is prepared in parts by several processor threads at once. May raise FPS where the processor holds the game back. New and little tested: turn it off if the game freezes, crashes or lighting looks wrong. Default off. Takes effect at the next start.",
+        "look.start.job_split.label": "Beleuchtung aufteilen (experimentell)",
         "look.start.early_depth.about": "An: Pixel, die hinter anderen verborgen sind, werden vor dem Färben verworfen, wie auf der Konsole. Schneller. Aus ist für Tests. Gilt ab dem nächsten Start.",
         "look.start.early_depth.label": "Früher Tiefentest",
         "look.start.english_keyboard.about": "Ein: im Spielfenster wird ein englisches (US-)Tastaturlayout verwendet, damit eine andere Spracheingabe die Tasten nicht abfängt.",

@@ -828,6 +828,8 @@
         "look.start.dsp_gain.label": "WORLD SPEAKER VOLUME",
         "look.start.dualsense.about": "DualSense and DualShock 4 support over USB and Bluetooth.",
         "look.start.dualsense.label": "PlayStation pads",
+        "look.start.job_split.about": "On: the game's lighting and water drawing is prepared in parts by several processor threads at once. May raise FPS where the processor holds the game back. New and little tested: turn it off if the game freezes, crashes or lighting looks wrong. Default off. Takes effect at the next start.",
+        "look.start.job_split.label": "Split lighting work (experimental)",
         "look.start.early_depth.about": "On: pixels hidden behind others are dropped before they are coloured, as on the console. Faster. Off is for tests. Takes effect at the next start.",
         "look.start.early_depth.label": "Early depth test",
         "look.start.english_keyboard.about": "On: an English (US) keyboard layout is used in the game window, so another language's input does not take the keys.",

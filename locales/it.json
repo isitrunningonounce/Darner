@@ -792,6 +792,8 @@
         "look.start.dsp_gain.label": "VOLUME DEGLI ALTOPARLANTI NEL MONDO",
         "look.start.dualsense.about": "DualSense e DualShock 4 via USB e Bluetooth.",
         "look.start.dualsense.label": "Controller PlayStation",
+        "look.start.job_split.about": "On: the game's lighting and water drawing is prepared in parts by several processor threads at once. May raise FPS where the processor holds the game back. New and little tested: turn it off if the game freezes, crashes or lighting looks wrong. Default off. Takes effect at the next start.",
+        "look.start.job_split.label": "Suddividi l'illuminazione (sperimentale)",
         "look.start.early_depth.about": "Attivo: i pixel nascosti dietro altri vengono scartati prima di essere colorati, come su console. Più veloce. Disattivo serve per i test. Ha effetto al prossimo avvio.",
         "look.start.early_depth.label": "Test di profondità anticipato",
         "look.start.english_keyboard.about": "Attivo: la finestra del gioco usa un layout di tastiera inglese (USA), così l’input di un’altra lingua non prende i tasti.",
