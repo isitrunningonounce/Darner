@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use darner_game::hooks::{Hooks, ViewStateLayout};
 use darner_loader::callhook::{self, Regs};
@@ -22,10 +22,19 @@ const DEFAULT_TP_DIST: u32 = 2;
 /// How many preferred distances the view state holds (`ViewStateLayout::pref_dists_at`).
 const PREF_DISTS: usize = 5;
 const NATIVE_FP_PROMPT_HASH: u32 = 0x5596_A781;
+const NATIVE_CYCLE_PROMPT_HASH: u32 = 0xBD4A_4D8D;
 const FP_BLINK_LAYER: u32 = 0x11;
 // Build b99f876b prompt-manager fired list offsets (`title+0x42242BA`).
 const PROMPT_FIRED_COUNT_AT: usize = 0xE94;
 const PROMPT_FIRED_LIST_AT: usize = 0xE98;
+// Build b99f876b `CanActivate()` refusal sites for the camera-cycle prompt (`0xBD4A4D8D`, `title+0x36CA710`).
+const NATIVE_PROMPT_ALLOW_RVA: usize = 0x36C_A407;
+const CYCLE_PROMPT_SLOTS_REFUSAL_RVA: usize = 0x36C_A71C;
+const CYCLE_PROMPT_FLAG_REFUSAL_RVA: usize = 0x36C_A753;
+const CYCLE_PROMPT_PATCHES: [(usize, [u8; 5], [u8; 5], &str); 2] = [
+    (CYCLE_PROMPT_SLOTS_REFUSAL_RVA, [0xB8, 0x63, 0x03, 0x00, 0x00], [0xB8, 0x01, 0x00, 0x00, 0x00], "slots"),
+    (CYCLE_PROMPT_FLAG_REFUSAL_RVA, [0xB9, 0x64, 0x03, 0x00, 0x00], [0xB9, 0x01, 0x00, 0x00, 0x00], "flag"),
+];
 // Build b99f876b `camGameplayDirector` and metadata offsets (`title+0x420F3E0`).
 const GP_META_AT: usize = 0x270;
 const GP_META_FP_BLINK_AT: usize = 0x190;
@@ -55,6 +64,14 @@ static OFFERED: AtomicBool = AtomicBool::new(false);
 /// Only that is queued, not the value: the settings read [`on`] when they
 /// take it, so a direct [`set`] racing the prompt cannot leave a stale value.
 static NATIVE_SYNC: AtomicBool = AtomicBool::new(false);
+/// Preferred 3P chase-cam distance saved on entry into 1P, and one-shot restore
+/// applied once back in normal 3P gameplay after `X` exits 1P (so the title's own
+/// cycle handler cannot advance the slot by +1).
+static SAVED_TP_DIST: AtomicU32 = AtomicU32::new(0);
+static RESTORE_TP_DIST: AtomicU32 = AtomicU32::new(0);
+/// The title's image, once the places of [`CYCLE_PROMPT_PATCHES`] are known to fit, else 0; and whether the prompt is let through now.
+static CYCLE_PROMPT_AT: AtomicUsize = AtomicUsize::new(0);
+static CYCLE_PROMPT_FREE: AtomicBool = AtomicBool::new(false);
 static VS_RT: OnceLock<ViewStateRuntime> = OnceLock::new();
 
 thread_local! {
@@ -81,6 +98,25 @@ pub fn on() -> bool {
     ON.load(Ordering::Acquire)
 }
 
+/// The camera button leaves first person, for which its prompt has to be there: the title refuses it in that view and just after. So it is let through
+/// from the switch on until the distance from before is back, and players who never use first person keep the title's own prompt.
+///
+/// Each place is a `mov` of an answer, 1 for yes and anything else for no. Only two bytes of it differ, so a thread that comes by in the middle of the
+/// change gets one answer or the other, or another no.
+fn free_cycle_prompt(free: bool) {
+    let base = CYCLE_PROMPT_AT.load(Ordering::Acquire);
+    if base == 0 || CYCLE_PROMPT_FREE.swap(free, Ordering::AcqRel) == free {
+        return;
+    }
+    for (rva, old, new, label) in CYCLE_PROMPT_PATCHES {
+        let (from, to) = if free { (old, new) } else { (new, old) };
+        // SAFETY: the bytes at the place were compared in [`install`] and are compared again; see above for a thread that runs them.
+        if let Err(error) = unsafe { callhook::patch_bytes(base + rva, &from, &to) } {
+            tracing::warn!(%error, label, free, "first-person: the camera button's prompt could not be changed");
+        }
+    }
+}
+
 /// Consumes a pending toggle triggered by the title's native 1P/3P prompt so
 /// the settings can keep the F1 row aligned without rewriting `settings.ini`
 /// (`crate::settings::follow_first_person`).
@@ -99,9 +135,10 @@ struct ViewStateOps {
     update_presets: unsafe fn(*mut u8),
     is_gameplay_dominant: fn() -> bool,
     native_fp_pressed: fn() -> bool,
+    native_cycle_pressed: fn() -> bool,
 }
 
-fn title_native_fp_pressed() -> bool {
+fn title_prompt_pressed(hash: u32) -> bool {
     let Some(rt) = VS_RT.get() else {
         return false;
     };
@@ -117,8 +154,16 @@ fn title_native_fp_pressed() -> bool {
             return false;
         }
         let f = std::mem::transmute::<usize, extern "C" fn(u32, u64, u32) -> u8>(rt.prompt_fired);
-        f(count, list, NATIVE_FP_PROMPT_HASH) != 0
+        f(count, list, hash) != 0
     }
+}
+
+fn title_native_fp_pressed() -> bool {
+    title_prompt_pressed(NATIVE_FP_PROMPT_HASH)
+}
+
+fn title_native_cycle_pressed() -> bool {
+    title_prompt_pressed(NATIVE_CYCLE_PROMPT_HASH)
 }
 
 fn title_is_gameplay_dominant() -> bool {
@@ -303,18 +348,34 @@ unsafe fn step_view_state(vs: *mut u8, layout: &ViewStateLayout, ops: &ViewState
         let blocked_for_entry = suppress_frame != 0 || ped_forbids_fp != 0 || (override_active != 0 && override_target == THIRD_PERSON as i32);
         let suppressed = blocked_for_entry || suspended_fp != 0 || director_override != 0 || ext_suppress;
 
+        // Only consume `RESTORE_TP_DIST` when it can actually be applied, so a scripted camera
+        // starting right after exit does not silently discard the saved chase-cam distance.
+        if mode == THIRD_PERSON && gameplay_dominant && director_override == 0 && use_pref_dist != 0 {
+            let restore_dist = RESTORE_TP_DIST.swap(0, Ordering::AcqRel);
+            if restore_dist != 0 {
+                (ops.apply_dist_mode)(vs, restore_dist, 1);
+                (ops.update_presets)(vs);
+            }
+        }
+
         // Mirror `view_state::Update`'s native prompt guards before syncing option state,
         // then let the title's own prompt handler apply the toggle right below.
         if (ops.native_fp_pressed)() {
             if director_override == 0 {
                 if mode == THIRD_PERSON {
                     if !blocked_for_entry {
+                        let d = (ops.get_pref_dist)(vs);
+                        if d != 0 {
+                            SAVED_TP_DIST.store(d, Ordering::Relaxed);
+                        }
                         log_transition(mode, FIRST_PERSON, "prompt");
                         store(true);
                         APPLIED.store(true, Ordering::Relaxed);
                         NATIVE_SYNC.store(true, Ordering::Release);
                     }
                 } else {
+                    SAVED_TP_DIST.store(0, Ordering::Relaxed);
+                    RESTORE_TP_DIST.store(0, Ordering::Relaxed);
                     log_transition(mode, THIRD_PERSON, "prompt");
                     prefer_third_person(vs, layout);
                     store(false);
@@ -327,11 +388,37 @@ unsafe fn step_view_state(vs: *mut u8, layout: &ViewStateLayout, ops: &ViewState
 
         if on() {
             let applied = APPLIED.load(Ordering::Relaxed);
+            // Pressing the camera-cycle prompt (`X` / `0xBD4A4D8D`) while in 1P exits back to 3P
+            // and restores the pre-1P chase-cam distance on the next normal 3P frame so the title's
+            // own cycle handler does not advance it by +1.
+            if applied && mode == FIRST_PERSON && director_override == 0 && (ops.native_cycle_pressed)() {
+                let saved = SAVED_TP_DIST.swap(0, Ordering::AcqRel);
+                let dist = if saved != 0 { saved } else { (ops.get_pref_dist)(vs) };
+                let dist = if dist == 0 { DEFAULT_TP_DIST } else { dist };
+                log_transition(mode, THIRD_PERSON, "cycle-prompt");
+                store(false);
+                APPLIED.store(false, Ordering::Relaxed);
+                NATIVE_SYNC.store(true, Ordering::Release);
+                RESTORE_TP_DIST.store(dist, Ordering::Release);
+                (ops.set_view_mode)(vs, THIRD_PERSON);
+                if use_pref_dist != 0 {
+                    (ops.apply_dist_mode)(vs, dist, 1);
+                }
+                user_toggled_ptr.write(1);
+                pref_tp_ptr.write(1);
+                (ops.update_presets)(vs);
+                return;
+            }
             // Wait until gameplay camera is dominant (skipping boot/AFK cinematics,
             // cutscenes, wardrobe/barber scripted cameras), then enter or restore 1P.
-            // The title disables 3P distance cycling (`+0x84 = 0`) while `mode == 2`,
-            // so only `NATIVE_FP_PROMPT_HASH` (handled above) exits 1P from in-game.
+            // Both `NATIVE_FP_PROMPT_HASH` and `NATIVE_CYCLE_PROMPT_HASH` (`X`, above) exit 1P.
             if gameplay_dominant && !suppressed && (!applied || mode == THIRD_PERSON) {
+                if mode == THIRD_PERSON {
+                    let d = (ops.get_pref_dist)(vs);
+                    if d != 0 {
+                        SAVED_TP_DIST.store(d, Ordering::Relaxed);
+                    }
+                }
                 log_transition(mode, FIRST_PERSON, "option");
                 (ops.set_view_mode)(vs, FIRST_PERSON);
                 user_toggled_ptr.write(1);
@@ -351,6 +438,7 @@ unsafe fn step_view_state(vs: *mut u8, layout: &ViewStateLayout, ops: &ViewState
             return;
         }
 
+        SAVED_TP_DIST.store(0, Ordering::Relaxed);
         APPLIED.store(false, Ordering::Relaxed);
         log_transition(mode, THIRD_PERSON, "option");
         prefer_third_person(vs, layout);
@@ -394,9 +482,11 @@ unsafe extern "C" fn view_state_pre_toggle_returned(_rax: u64, slot: *mut u64) {
         update_presets: title_update_presets,
         is_gameplay_dominant: title_is_gameplay_dominant,
         native_fp_pressed: title_native_fp_pressed,
+        native_cycle_pressed: title_native_cycle_pressed,
     };
     // SAFETY: `vs` is the live view-state object on the update thread.
     unsafe { step_view_state(vs as *mut u8, &rt.layout, &OPS) };
+    free_cycle_prompt(on() || RESTORE_TP_DIST.load(Ordering::Acquire) != 0);
     // (A prompt's toggle reaches F1's row; when the settings are busy, it waits for the next update.)
     if NATIVE_SYNC.load(Ordering::Acquire) {
         crate::settings::follow_first_person();
@@ -480,6 +570,18 @@ pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), S
         ),
     }
 
+    // The camera button's prompt is let through only while first person is on ([`free_cycle_prompt`]). Its places are looked at here, so that another build
+    // of the title goes without.
+    if p.native_prompt_allow_patch == NATIVE_PROMPT_ALLOW_RVA {
+        // SAFETY: mapped code of the title.
+        let fits = |&(rva, old, _, _): &(usize, [u8; 5], [u8; 5], &str)| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, 5) } == old;
+        if CYCLE_PROMPT_PATCHES.iter().all(fits) {
+            CYCLE_PROMPT_AT.store(base, Ordering::Release);
+        } else {
+            tracing::warn!("first-person: the camera button's prompt is not where it should be; the button does not leave first person");
+        }
+    }
+
     // SAFETY: mapped image before title threads start; `redirect_call` verifies call target.
     match unsafe { callhook::redirect_call(base + p.register_prompt_call, base + p.register_prompt_target, register_prompt_entered) } {
         Ok(()) => tracing::debug!(
@@ -512,6 +614,9 @@ pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), S
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU8;
+
+    /// The switch and what belongs to it are one for the whole program.
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn transitions_are_logged_only_when_first_person_changes() {
@@ -570,6 +675,12 @@ mod tests {
         MOCK_NATIVE_FP_PRESSED.load(Ordering::Relaxed)
     }
 
+    static MOCK_NATIVE_CYCLE_PRESSED: AtomicBool = AtomicBool::new(false);
+
+    fn mock_native_cycle_pressed() -> bool {
+        MOCK_NATIVE_CYCLE_PRESSED.load(Ordering::Relaxed)
+    }
+
     const MOCK_OPS: ViewStateOps = ViewStateOps {
         set_view_mode: mock_set_view_mode,
         get_pref_dist: mock_get_pref_dist,
@@ -577,6 +688,7 @@ mod tests {
         update_presets: mock_update_presets,
         is_gameplay_dominant: mock_is_gameplay_dominant,
         native_fp_pressed: mock_native_fp_pressed,
+        native_cycle_pressed: mock_native_cycle_pressed,
     };
 
     fn make_vs() -> Vec<u8> {
@@ -604,6 +716,7 @@ mod tests {
 
     #[test]
     fn native_view_state_toggle_handles_suppressions_prompt_sync_and_exit() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut vs = make_vs();
         let ext_flag = AtomicU8::new(1);
         set(false);
@@ -721,6 +834,7 @@ mod tests {
 
     #[test]
     fn a_direct_setting_racing_the_prompt_leaves_no_stale_menu_sync() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // The prompt switched first person on (`store`), a direct `set(false)`
         // from F7 or F10 landed, and only then was the sync queued.
         store(true);
@@ -762,5 +876,106 @@ mod tests {
         // Invalid manager or context pointers skip injection.
         assert!(!should_inject_native_fp_prompt(true, 0, CAM_CYCLE_HASH, VALID_PTR));
         assert!(!should_inject_native_fp_prompt(true, VALID_PTR, CAM_CYCLE_HASH, 0));
+    }
+
+    #[test]
+    fn cycle_prompt_exits_first_person_and_preserves_distance_across_frames() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let layout = &TEST_LAYOUT;
+        for start_dist in [1u32, 2, 3] {
+            let mut vs = make_vs();
+            wr32(&mut vs, layout.mode_at, THIRD_PERSON);
+            for at in (layout.pref_dists_at..layout.pref_dists_at + PREF_DISTS * 4).step_by(4) {
+                wr32(&mut vs, at, start_dist);
+            }
+            SAVED_TP_DIST.store(0, Ordering::Relaxed);
+            RESTORE_TP_DIST.store(0, Ordering::Relaxed);
+            APPLIED.store(false, Ordering::Relaxed);
+            MOCK_GAMEPLAY_DOM.store(true, Ordering::Relaxed);
+            MOCK_NATIVE_FP_PRESSED.store(false, Ordering::Relaxed);
+            MOCK_NATIVE_CYCLE_PRESSED.store(false, Ordering::Relaxed);
+            store(true);
+
+            // Frame 1: enter 1P via option, saving `start_dist`.
+            unsafe { step_view_state(vs.as_mut_ptr(), layout, &MOCK_OPS) };
+            assert_eq!(rd32(&vs, layout.mode_at), FIRST_PERSON);
+            assert_eq!(SAVED_TP_DIST.load(Ordering::Relaxed), start_dist);
+
+            // Frame 2: press X (`native_cycle_pressed`), exit back to 3P keeping `start_dist`.
+            MOCK_NATIVE_CYCLE_PRESSED.store(true, Ordering::Relaxed);
+            unsafe { step_view_state(vs.as_mut_ptr(), layout, &MOCK_OPS) };
+            MOCK_NATIVE_CYCLE_PRESSED.store(false, Ordering::Relaxed);
+            assert_eq!(rd32(&vs, layout.mode_at), THIRD_PERSON);
+            assert_eq!(rd32(&vs, layout.pref_dists_at), start_dist);
+            assert_eq!(RESTORE_TP_DIST.load(Ordering::Relaxed), start_dist);
+
+            // Simulate title's cycle handler advancing slot by +1 between frames.
+            let bumped = if start_dist >= 3 { 1 } else { start_dist + 1 };
+            for at in (layout.pref_dists_at..layout.pref_dists_at + PREF_DISTS * 4).step_by(4) {
+                wr32(&mut vs, at, bumped);
+            }
+
+            // Frame 3: pending restore puts `start_dist` back once in normal 3P gameplay.
+            wr32(&mut vs, 0xAC, 0);
+            unsafe { step_view_state(vs.as_mut_ptr(), layout, &MOCK_OPS) };
+            assert_eq!(rd32(&vs, layout.mode_at), THIRD_PERSON);
+            assert_eq!(rd32(&vs, 0xAC), start_dist);
+            assert_eq!(RESTORE_TP_DIST.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[test]
+    fn cycle_prompt_respects_director_override_and_fp_prompt_wins() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let layout = &TEST_LAYOUT;
+        let mut vs = make_vs();
+        wr32(&mut vs, layout.mode_at, FIRST_PERSON);
+        SAVED_TP_DIST.store(3, Ordering::Relaxed);
+        RESTORE_TP_DIST.store(0, Ordering::Relaxed);
+        APPLIED.store(true, Ordering::Relaxed);
+        store(true);
+        MOCK_GAMEPLAY_DOM.store(true, Ordering::Relaxed);
+        MOCK_NATIVE_CYCLE_PRESSED.store(true, Ordering::Relaxed);
+        MOCK_NATIVE_FP_PRESSED.store(false, Ordering::Relaxed);
+
+        // With `director_override`, X must not exit 1P or discard `SAVED_TP_DIST`.
+        vs[layout.director_override_at] = 1;
+        unsafe { step_view_state(vs.as_mut_ptr(), layout, &MOCK_OPS) };
+        assert_eq!(rd32(&vs, layout.mode_at), FIRST_PERSON);
+        assert_eq!(SAVED_TP_DIST.load(Ordering::Relaxed), 3);
+
+        // When the game's own FP prompt fires in the same frame, it clears stale saved/restore state.
+        vs[layout.director_override_at] = 0;
+        MOCK_NATIVE_FP_PRESSED.store(true, Ordering::Relaxed);
+        unsafe { step_view_state(vs.as_mut_ptr(), layout, &MOCK_OPS) };
+        MOCK_NATIVE_FP_PRESSED.store(false, Ordering::Relaxed);
+        MOCK_NATIVE_CYCLE_PRESSED.store(false, Ordering::Relaxed);
+        assert!(!on());
+        assert_eq!(SAVED_TP_DIST.load(Ordering::Relaxed), 0);
+        assert_eq!(RESTORE_TP_DIST.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn restore_tp_dist_is_kept_during_director_override() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let layout = &TEST_LAYOUT;
+        let mut vs = make_vs();
+        wr32(&mut vs, layout.mode_at, THIRD_PERSON);
+        vs[layout.director_override_at] = 1;
+        store(false);
+        APPLIED.store(false, Ordering::Relaxed);
+        RESTORE_TP_DIST.store(1, Ordering::Relaxed);
+        MOCK_GAMEPLAY_DOM.store(true, Ordering::Relaxed);
+
+        // Scripted camera active: restore must remain pending.
+        unsafe { step_view_state(vs.as_mut_ptr(), layout, &MOCK_OPS) };
+        assert_eq!(RESTORE_TP_DIST.load(Ordering::Relaxed), 1);
+
+        // Scripted camera ends: restore is applied and cleared.
+        wr32(&mut vs, 0xAC, 0);
+        vs[layout.director_override_at] = 0;
+        unsafe { step_view_state(vs.as_mut_ptr(), layout, &MOCK_OPS) };
+        assert_eq!(RESTORE_TP_DIST.load(Ordering::Relaxed), 0);
+        assert_eq!(rd32(&vs, 0xAC), 1);
     }
 }
