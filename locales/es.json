@@ -158,7 +158,7 @@
         "look.bind.shoot_key": "Disparar, alternativa (RT)",
         "look.bind.sprint": "Saltar (A)",
         "look.bind.sprint.moved": "Correr (A)",
-        "look.bind.view": "Mapa / Vista (Back)",
+        "look.bind.view": "Abrir el mapa (botón View)",
         "look.bind.walk": "Caminar (mantener)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

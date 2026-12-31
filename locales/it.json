@@ -157,7 +157,7 @@
         "look.bind.shoot_key": "Spara, riserva (RT)",
         "look.bind.sprint": "Salta (A)",
         "look.bind.sprint.moved": "Scatto (A)",
-        "look.bind.view": "Mappa / Visuale (Back)",
+        "look.bind.view": "Apri la mappa (pulsante View)",
         "look.bind.walk": "Cammina (tieni premuto)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

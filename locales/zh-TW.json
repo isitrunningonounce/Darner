@@ -159,7 +159,7 @@
         "look.bind.shoot_key": "射擊備用鍵 (RT)",
         "look.bind.sprint": "跳躍 (A)",
         "look.bind.sprint.moved": "衝刺 (A)",
-        "look.bind.view": "地圖 / 視角 (Back)",
+        "look.bind.view": "開啟地圖 (View 鍵)",
         "look.bind.walk": "步行（按住）",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

@@ -157,7 +157,7 @@
         "look.bind.shoot_key": "Ateş, yedek (RT)",
         "look.bind.sprint": "Zıpla (A)",
         "look.bind.sprint.moved": "Koş (A)",
-        "look.bind.view": "Harita / Görünüm (Back)",
+        "look.bind.view": "Haritayı aç (View tuşu)",
         "look.bind.walk": "Yürü (basılı tut)",
         "look.bind.trigger_strength_down": "Tetik gücünü azalt",
         "look.bind.screenshot": "Ekran görüntüsü",

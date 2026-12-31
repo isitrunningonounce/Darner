@@ -156,7 +156,7 @@
         "look.bind.shoot_key": "Náhradní tlačítko střelby (RT)",
         "look.bind.sprint": "Skok (A)",
         "look.bind.sprint.moved": "Sprint (A)",
-        "look.bind.view": "Mapa / pohled (Back)",
+        "look.bind.view": "Otevřít mapu (tlačítko View)",
         "look.bind.walk": "Chůze (podržet)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

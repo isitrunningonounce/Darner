@@ -160,7 +160,7 @@
         "look.bind.shoot_key": "Tir, secours (RT)",
         "look.bind.sprint": "Sauter (A)",
         "look.bind.sprint.moved": "Sprint (A)",
-        "look.bind.view": "Carte / Vue (Back)",
+        "look.bind.view": "Ouvrir la carte (bouton View)",
         "look.bind.walk": "Marcher (maintenir)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

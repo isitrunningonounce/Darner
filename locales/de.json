@@ -160,7 +160,7 @@
         "look.bind.shoot_key": "Schießen, Ersatz (RT)",
         "look.bind.sprint": "Springen (A)",
         "look.bind.sprint.moved": "Sprinten (A)",
-        "look.bind.view": "Karte / Ansicht (Back)",
+        "look.bind.view": "Karte öffnen (View-Taste)",
         "look.bind.walk": "Gehen (halten)",
         "look.bind.trigger_strength_down": "Trigger strength down",
         "look.bind.screenshot": "Screenshot",

@@ -204,7 +204,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta {
         key: "view",
         aliases: &["back", "select"],
-        label: "Map / View (Back)",
+        label: "Open the map (View button)",
         about: "Tap: open the map. Hold: the prompts that ask to hold it, such as showing a new marker on the map.",
         default_text: "V",
     },

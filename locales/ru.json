@@ -154,7 +154,7 @@
     "look.bind.shoot_key": "Стрельба, запасная (RT)",
     "look.bind.sprint": "Прыжок (A)",
     "look.bind.sprint.moved": "Бег (A)",
-    "look.bind.view": "Карта / Вид (Back)",
+    "look.bind.view": "Открыть карту (кнопка View)",
     "look.bind.walk": "Шаг (удерживать)",
     "look.bind.trigger_strength_down": "Trigger strength down",
     "look.bind.screenshot": "Screenshot",

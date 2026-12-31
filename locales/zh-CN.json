@@ -160,7 +160,7 @@
         "look.bind.shoot_key": "射击备用键 (RT)",
         "look.bind.sprint": "跳跃 (A)",
         "look.bind.sprint.moved": "冲刺 (A)",
-        "look.bind.view": "地图 / 视角 (Back)",
+        "look.bind.view": "打开地图 (View 键)",
         "look.bind.walk": "步行（按住）",
         "look.bind.trigger_strength_down": "降低扳机按键力度",
         "look.bind.screenshot": "截图",

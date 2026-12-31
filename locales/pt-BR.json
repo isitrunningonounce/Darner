@@ -156,7 +156,7 @@
         "look.bind.shoot_key": "Atirar — tecla extra (RT)",
         "look.bind.sprint": "Pular (A)",
         "look.bind.sprint.moved": "Correr (A)",
-        "look.bind.view": "Mapa / Visão (Back)",
+        "look.bind.view": "Abrir o mapa (botão View)",
         "look.bind.walk": "Caminhar (segurar)",
         "look.bind.trigger_strength_down": "Diminuir força dos gatilhos",
         "look.bind.screenshot": "Captura de tela",
