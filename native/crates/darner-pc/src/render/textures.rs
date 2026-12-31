@@ -736,21 +736,31 @@ impl Textures {
     }
 
     /// Which are to lie elsewhere from this frame's end on, and their objects: those beside the card that something was done with since they lie there,
-    /// and if the card is `full` (in that frame) some of those on it that nobody wrote for long ([`stale::go_beside`]).
-    pub(super) fn moves(&self, full: Option<u32>) -> Vec<(usize, Arc<Tex>)> {
+    /// and if the card is tight (`need`) some of those on it that nobody wrote for long ([`stale::go_beside`]).
+    pub(super) fn moves(&self, need: Option<stale::Need>) -> Vec<(usize, Arc<Tex>)> {
         let mut these = Vec::new();
         if self.beside.load(Relaxed) {
             let all = self.by_object.read().unwrap_or_else(|e| e.into_inner());
             self.beside.store(all.values().any(|t| t.beside), Relaxed);
             these.extend(all.iter().filter(|(_, t)| t.beside && !t.used.is_least()).map(|(&o, t)| (o, t.clone())));
         }
-        if let Some(now) = full {
+        if let Some(need) = need {
+            // Compute `over_with` across all live textures first so active frame targets and overlapping engine addresses are visible.
+            let all = self.all();
+            let over = stale::over_with(&lies(&all), need.now());
             // (What the title's processor reads in place is written for it; one with samples is no picture that waits for anybody.)
-            let all: Vec<_> = self.all().into_iter().filter(|(_, t)| !t.beside && t.in_place.is_none() && t.title.samples == 1).collect();
-            let idle: Vec<_> = all.iter().map(|(_, t)| stale::Idle { bytes: t.bytes, last: t.used.last(), back: t.back }).collect();
-            let go = stale::go_beside(&idle, now);
+            let candidates: Vec<_> = all
+                .into_iter()
+                .zip(over)
+                .filter(|((_, t), _)| !t.beside && t.in_place.is_none() && t.title.samples == 1)
+                .collect();
+            let idle: Vec<_> = candidates
+                .iter()
+                .map(|((_, t), over)| stale::Idle { bytes: t.bytes, last: t.used.last(), back: t.back, over: *over })
+                .collect();
+            let go = stale::go_beside(&idle, need);
             if super::limit::ordinary_has(go.iter().map(|&i| idle[i].bytes).sum()) {
-                these.extend(go.into_iter().map(|i| all[i].clone()));
+                these.extend(go.into_iter().map(|i| candidates[i].0.clone()));
             }
         }
         these
@@ -1420,6 +1430,31 @@ mod tests {
         assert!(all.get(0x1000).is_none());
         assert_eq!((all.counts.again.load(Relaxed), all.counts.released.load(Relaxed), all.counts.failed.load(Relaxed)), (1, 1, 0));
         println!("{}", all.line());
+    }
+
+    #[test]
+    fn moves_drains_over_with_frame_duplicates_when_short_and_keeps_static_maps() {
+        let Some(gpu) = Gpu::get() else { return };
+        let all = Textures::new(&gpu.device).expect("textures");
+        let now = 5 * stale::OLD;
+        // 8 active frame-sized targets establish the frame size (1280x720).
+        for n in 0..8 {
+            all.of(0x400 + n, &words(3, 1280, 720, 1, 1, 28, 1, TARGET)).unwrap().used.was(now);
+        }
+        // A duplicate frame-sized target unused for OLD (3600) frames is over_with and eligible.
+        let dup = all.of(0x100, &words(3, 1280, 720, 1, 1, 28, 1, TARGET)).unwrap();
+        dup.used.was(now - stale::OLD);
+        // A frame-sized target unused only for OLD_PICTURE (1200) stays on-card to avoid short-pause bounce.
+        let recent_dup = all.of(0x150, &words(3, 1280, 720, 1, 1, 28, 1, TARGET)).unwrap();
+        recent_dup.used.was(now - stale::OLD_PICTURE);
+        // A larger square map unused for 4*OLD is NOT over_with (may still be read by shaders).
+        let map = all.of(0x200, &words(3, 2048, 2048, 1, 1, 28, 1, TARGET)).unwrap();
+        map.used.was(now - 4 * stale::OLD);
+
+        let short: Vec<usize> = all.moves(Some(stale::Need::Short(now))).into_iter().map(|(o, _)| o).collect();
+        assert_eq!(short, [0x100], "under Short, only the over_with (>= OLD) frame duplicate moves");
+        let full: Vec<usize> = all.moves(Some(stale::Need::Full(now))).into_iter().map(|(o, _)| o).collect();
+        assert_eq!(full, [0x100, 0x200], "under Full, over_with goes before the larger static map");
     }
 
     fn cases_first() -> [u32; 14] {

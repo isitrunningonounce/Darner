@@ -1513,9 +1513,9 @@ fn a_picture_nobody_writes_lies_beside_a_full_card_until_it_is_written() {
         unsafe { d.rec.clear(1, false, false) };
         d.rec.segment();
     };
-    let ends = |d: &mut Desk, full: Option<u32>| {
+    let ends = |d: &mut Desk, need: Option<super::super::stale::Need>| {
         // SAFETY: as above.
-        unsafe { d.rec.move_pictures(full) };
+        unsafe { d.rec.move_pictures(need) };
         d.rec.segment();
         d.r.textures.frame();
         d.r.views.frame();
@@ -1540,17 +1540,19 @@ fn a_picture_nobody_writes_lies_beside_a_full_card_until_it_is_written() {
     d.r.textures.of(depth, &deep).expect("a depth texture");
     let now = 40 * OLD;
     let ago = |d: &Desk, frames: u32| [api, depth].map(|o| d.r.textures.get(o).expect("there").used.was(now - frames));
-    // With room on the card nothing goes, and nothing that was written lately.
+    // With room on the card nothing goes, nothing that was written lately, and non-over_with textures stay when only Short.
     ago(&d, OLD);
     ends(&mut d, None);
     assert_eq!(looks(&d), (false, 0xff00_ff00));
+    ends(&mut d, Some(super::super::stale::Need::Short(now)));
+    assert_eq!(looks(&d), (false, 0xff00_ff00));
     ago(&d, OLD - 1);
-    ends(&mut d, Some(now));
+    ends(&mut d, Some(super::super::stale::Need::Full(now)));
     assert_eq!(looks(&d), (false, 0xff00_ff00));
     // Both go, and what they were on the card is gone when the frames are.
     ago(&d, OLD);
     let before = [api, depth].map(|o| Arc::downgrade(&d.r.textures.get(o).expect("there")));
-    ends(&mut d, Some(now));
+    ends(&mut d, Some(super::super::stale::Need::Full(now)));
     assert_eq!(looks(&d), (true, 0xff00_ff00), "{}", d.r.textures.line());
     assert!(d.r.textures.get(api).is_some_and(|t| t.beside && t.used.is_least() && t.used.last() == now - OLD));
     assert!(d.r.textures.get(depth).is_some_and(|t| t.beside && t.twins[0].is_some() && t.used.is_least() && t.used.last() == now - OLD));
@@ -1559,7 +1561,7 @@ fn a_picture_nobody_writes_lies_beside_a_full_card_until_it_is_written() {
     ends(&mut d, None);
     assert!(looks(&d).0 && d.r.textures.get(depth).is_some_and(|t| t.beside), "{}", d.r.textures.line());
     assert!(d.r.textures.line().contains("(2 went there, 0 came back"), "{}", d.r.textures.line());
-    (0..7).for_each(|_| ends(&mut d, Some(now)));
+    (0..7).for_each(|_| ends(&mut d, Some(super::super::stale::Need::Full(now))));
     assert!(before.iter().all(|t| t.strong_count() == 0));
     assert!(looks(&d).0, "it stays there");
     assert!(d.r.textures.line().contains("(2 went there, 0 came back"), "{}", d.r.textures.line());
@@ -1571,10 +1573,10 @@ fn a_picture_nobody_writes_lies_beside_a_full_card_until_it_is_written() {
     assert!(d.r.textures.get(depth).is_some_and(|t| t.beside));
     // It stays for twice as long now.
     ago(&d, OLD);
-    ends(&mut d, Some(now));
+    ends(&mut d, Some(super::super::stale::Need::Full(now)));
     assert!(!looks(&d).0);
     ago(&d, 2 * OLD);
-    ends(&mut d, Some(now));
+    ends(&mut d, Some(super::super::stale::Need::Full(now)));
     assert_eq!(looks(&d), (true, 0xff00_00ff));
     d.quiet();
 }

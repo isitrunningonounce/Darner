@@ -389,8 +389,7 @@ What is surely over with counts least for Windows (`SetResidencyPriority`), so i
 size after 1,200 frames, others after 3,600. (Sizes are compared rounded up to 32: the second set is 3840x2176 beside a frame of 3840x2160.) It counts as before as soon as something is done with it. With room on the card nothing changes. On an
 RTX 3060 Ti it made no difference that could be measured: Windows leaves what lies on the card there, whatever it counts, and what is made last lies outside.
 
-So a full card gets its room another way (`Recorder::move_pictures`). Every 30 frames, when less than 256 MiB is left of what Windows gives us, the largest
-textures nobody wrote for 3,600 frames are copied into the PC's own memory, 32 MiB at a time, and the card's is given up. The engine's object, its views and
+So a tight card gets its room another way (`Recorder::move_pictures`). Every 30 frames, when less than 768 MiB is left of what Windows gives us (`limit::SHORT`), what is surely `over_with` and nobody wrote for 3,600 frames is copied into the PC's own memory, 32 MiB at a time, and the card's is given up; when less than 256 MiB is left, any remaining largest textures nobody wrote for 3,600 frames follow after `over_with`. The engine's object, its views and
 their slots show the new one from then on, so whoever still reads it finds the same picture, only more slowly. Once something is written into it, or copied out
 of it, it lies on the card again at that frame's end, and it stays there twice as long each time. The log's line of the textures says how many lie beside the
 card, how many went and came back, and how many were written too late: by a list that still had the one before, whose bytes are lost. That was never seen.

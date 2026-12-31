@@ -998,7 +998,7 @@ extern "system" fn frame_ends() -> u64 {
             r.rows_in_place();
             // (A picture's new place is in use from here on, and filled by a list of the graphics queue's: what runs on a compute queue would not wait for it.)
             if crate::engine::threads::one_queue() {
-                r.move_pictures(super::stale::full());
+                r.move_pictures(super::stale::need());
             }
             if super::listing::on() {
                 super::listing::lay("-buffers.txt".into(), s.buffers.all().into_bytes());
