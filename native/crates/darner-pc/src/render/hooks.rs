@@ -12,6 +12,7 @@ use std::cell::{Cell, UnsafeCell};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -1028,13 +1029,33 @@ extern "system" fn frame_ends() -> u64 {
         super::work::frame();
         super::alike::frame(&s.r.space);
         s.forgotten();
-        if s.frame_end.says() {
+        if s.frame_end.says() && !lines_are_asked_for() {
             let began = std::time::Instant::now();
             s.say();
             super::slow::spent(super::slow::On::Report, began.elapsed());
         }
     });
     original!(O_FRAME_END, fn() -> u64,)
+}
+
+/// The many lines take 2 to 4 ms, and on a PC short of memory far longer: a thread of its own writes them, and the frame goes on. If it still writes
+/// the last ones, one more turn is kept for it and others are left out. `false`: there is no such thread.
+fn lines_are_asked_for() -> bool {
+    static WRITER: OnceLock<Option<SyncSender<()>>> = OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let (ask, asked) = sync_channel(1);
+        let work = move || {
+            for () in asked {
+                let Some(s) = STATE.get() else { continue };
+                if catch_unwind(AssertUnwindSafe(|| s.say())).is_err() {
+                    s.panicked("the lines for the log");
+                }
+            }
+        };
+        let there = std::thread::Builder::new().name("pc-lines".into()).spawn(work);
+        there.inspect_err(|e| tracing::warn!("the frame's end writes the lines for the log itself: {e}")).ok().map(|_| ask)
+    });
+    writer.as_ref().is_some_and(|ask| !matches!(ask.try_send(()), Err(TrySendError::Disconnected(()))))
 }
 
 impl State {

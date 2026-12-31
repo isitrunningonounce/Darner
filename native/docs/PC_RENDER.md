@@ -1204,7 +1204,7 @@ when the usual time and the longest of all are taken away, the card's memory aga
 again what it learnt). Then what the PC did meanwhile: the longest of the engine's last ticks and how much of it its thread was
 at work (`tick.rs`), and (`meanwhile.rs`) how many processors this program and all others had, the pages Windows put in place for it and what it read. Many
 pages at once mean memory that was taken away or is new; a tick mostly not at work waited for somebody. `compiling programs`: a pipeline that was not on disk; `programs from disk that stood still`: Windows'
-lock; `lines for the log`: the many lines every 300 frames; `waiting for the textures' books`: a thread had to wait for another one that had them, for
+lock; `lines for the log`: the many lines every 300 frames, if there is no thread for them; `waiting for the textures' books`: a thread had to wait for another one that had them, for
 example while textures nobody shows were let go (`files.rs`, `trim`).
 
 If next to nothing is there, the engine itself was slow. `DARNER_PC_RENDER_LOOKS=1` shows with what (`render/looks.rs`): a thread waits for the next picture,
@@ -1244,7 +1244,7 @@ was lost, so the log can still name them then.
   bundle's thread polls the fences, then maps and converts. A list that never goes to the card, or a lost device, is a note in the bundle. With nothing asked
   for, a present and a submission each read one flag.
 
-* Every `DARNER_PC_RENDER_EVERY` frames (300) each part writes a line of counts. What was refused, and why, is in the first and the last line.
+* Every `DARNER_PC_RENDER_EVERY` frames (300, and then no sooner than 5 s after the last) each part writes a line of counts, on a thread of its own (`pc-lines`). What was refused, and why, is in the first and the last line.
 * F2, F9 and the menu say how busy the card is: the driver's word, or how much of a usual frame the graphics queue worked on our lists (`work.rs`),
   whichever is more. A pause makes the driver's far too little. Lists have that clock only while one of these is open.
 * `DARNER_PC_RENDER_TIMES=1`: the card's own time for each program, target and kind of work (`clock.rs`); `=2` names more. Without it eight frames of every
@@ -1333,7 +1333,7 @@ was lost, so the log can still name them then.
 | `DARNER_D3D12_DEBUG=1` | the debug layer of Direct3D (very slow) |
 | `DARNER_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name, and of what size an indirect draw or dispatch was; every instance of a ray list is looked at (slow) |
 | `DARNER_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
-| `DARNER_PC_RENDER_EVERY=<frames>` | how often the counts are logged |
+| `DARNER_PC_RENDER_EVERY=<frames>` | how often the counts are logged, however short the frames are |
 | `DARNER_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
 | `DARNER_PC_RENDER_LATE_FRAMES=<ms>` | the data of every frame is copied so much later (to find work that does not wait for it) |
 | `DARNER_PC_RENDER_LOOKS=1` | while a long frame goes on, the log gets the stacks of all threads ("Long frames") |
