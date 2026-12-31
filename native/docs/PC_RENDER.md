@@ -344,7 +344,8 @@ from): `sun_holds` leaves the pack's there. Packs for other cards bind their vie
 with a made-up shadow map, and, given a player's pack, beside the title's own program: 16 random pictures come out the same.
 
 The sun's ray traced shadows (`RTShadowTrace32*`, twenty programs of `shaders/replace`) cut leaves out of their cards: `sun_uv_alpha.hlsli` tests the
-leaf's texture at a hit, as the lamps' pass does. They come with the pack, not from here: the lists of lighting tiles they read have another word since
+leaf's texture at a hit, as the lamps' pass does. The same test gives the beams of some bridges their shadow, which
+are not opaque and of a type the title's walk lets every ray through (issue 1368). They come with the pack, not from here: the lists of lighting tiles they read have another word since
 then, and a copy with the old one would undo that. `renewed/leaves.rs` runs the test itself on this PC's card.
 
 ### Leaves at night

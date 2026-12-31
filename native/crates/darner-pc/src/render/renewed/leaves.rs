@@ -27,6 +27,9 @@ struct Record {
 
 const CARD: Record = Record { flags: 3, turned: false, vertices: FLOATS, other: 0, moved: 0.0, cutoff: 0.5 };
 
+/// Part of a steel bridge, as one was recorded.
+const BEAM: Record = Record { flags: 0x1880_0100, cutoff: 0.1, ..CARD };
+
 impl Record {
     fn words(&self) -> [u32; 29] {
         let mut w = [0; 29];
@@ -43,7 +46,7 @@ impl Record {
 fn leaves_are_cut_out_of_their_cards() {
     // What is hit: a record, a triangle of its two, and how far towards its second and third corner. Whether the sun is held back there.
     let (there, gap) = (true, false);
-    let cases: [(Record, u32, [f32; 2], bool, &str); 17] = [
+    let cases: [(Record, u32, [f32; 2], bool, &str); 23] = [
         (CARD, 1, [0.0, 0.0], there, "the first corner"),
         (CARD, 1, [1.0, 0.0], gap, "the second"),
         (CARD, 1, [0.0, 1.0], gap, "the third"),
@@ -62,6 +65,13 @@ fn leaves_are_cut_out_of_their_cards() {
         (Record { other: 1, ..CARD }, 1, [1.0, 0.0], there, "corners in a view of another kind"),
         (Record { moved: f32::NAN, ..CARD }, 1, [1.0, 0.0], there, "no number"),
         (CARD, 2, [1.0, 0.0], there, "a triangle there is none of"),
+        // The type the walk lets through: solid where its texture is, and gone where this cannot read it.
+        (BEAM, 1, [0.0, 0.0], there, "a beam"),
+        (BEAM, 1, [1.0, 0.0], gap, "a hole in one"),
+        (Record { cutoff: 0.0, ..BEAM }, 1, [0.0, 0.0], gap, "a beam with no cutout"),
+        (Record { flags: 1 << 14, ..BEAM }, 1, [0.0, 0.0], gap, "one of a kind the local lights leave out"),
+        (Record { other: 1, ..BEAM }, 1, [0.0, 0.0], gap, "one with corners in a view of another kind"),
+        (Record { flags: 1, ..BEAM }, 1, [0.0, 0.0], gap, "another type, glass say"),
     ];
     let shared = include_str!("../../../../../../shaders/replace/view_heap_layout.hlsli");
     let test = include_str!("../../../../../../shaders/replace/sun_uv_alpha.hlsli").replace("#include \"view_heap_layout.hlsli\"", shared);
@@ -73,7 +83,7 @@ fn leaves_are_cut_out_of_their_cards() {
         static const float3 HITS[] = {{ {hits} }};
         [numthreads(1, 1, 1)] void main(uint3 at : SV_DispatchThreadID) {{
             float3 hit = HITS[at.x];
-            said.Store(at.x * 4u, sun_uv_alpha_passes(records, 0u, at.x * 116u, uint(hit.x), hit.yz, 0.0f, clamps) ? 1u : 2u);
+            said.Store(at.x * 4u, sun_uv_alpha_casts(records, 0u, at.x * 116u, uint(hit.x), hit.yz, 0.0f, clamps, (records.Load(at.x * 116u) & 7u) == 3u) ? 1u : 2u);
         }}"
     );
     let (Some(gpu), Some(code)) = (Gpu::get(), compiled("cs_6_6", &source)) else { return };

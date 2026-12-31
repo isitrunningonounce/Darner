@@ -6,6 +6,11 @@
 // alpha test 1). This is that test for the sun. A record of another kind than that test reads stays the solid hit it was;
 // so does what the local lights' second test (by a palette) would drop, as the sun's programs have no palette bound.
 //
+// Type 0 is the other way round: the sun's walk lets every ray through it. Most of it is opaque and never comes here, but
+// some steel is not (the beams of bridges, with a cutoff of 0.1), and threw no shadow while the bolted plates between
+// them did (issue 1368). The local lights test it like any other. So does this now: it holds the sun back where its
+// texture is there. One this test cannot read stays without a shadow, as it was.
+//
 // It binds nothing the programs did not bind before. (What it answers is tried on the card in the native renderer's
 // render/renewed/leaves.rs.)
 #include "view_heap_layout.hlsli"
@@ -69,38 +74,42 @@ float sun_alpha_mip(uint smaller, float radius)
     return log2(max(1.0f, min(256.0f * radius, float(smaller) / 64.0f)));
 }
 
-bool sun_uv_alpha_passes(ByteAddressBuffer records, uint shift, uint record,
-                         uint primitive, float2 bary, float radius, SamplerState samp)
+// Whether a candidate throws a shadow. `solid`: what the walk's own body says by its type.
+bool sun_uv_alpha_casts(ByteAddressBuffer records, uint shift, uint record,
+                        uint primitive, float2 bary, float radius, SamplerState samp, bool solid)
 {
     uint record_bytes;
     records.GetDimensions(record_bytes);
     if ((shift & ~12u) != 0u || record_bytes < shift + 88u || record > record_bytes - shift - 88u)
-        return true;
+        return solid;
     record += shift;
     float cutoff = asfloat(records.Load(record + 84u));
     if (!(cutoff > 0.0f))
-        return true;
+        return solid;
 
     // The local-light decoder never sees these flags. Do not drop a sun caster.
-    if (records.Load(record) & 0x3c000u)
-        return true;
+    uint flags = records.Load(record);
+    if (flags & 0x3c000u)
+        return solid;
+    if (!solid && (flags & 7u) != 0u)
+        return false;
 
     // The sun's committed-hit path (7ec122fc9eedf367, _15303) can use
     // a typed Buffer<float4> at +12 instead of a packed raw stream.
     uint4 geometry = records.Load4(record + 12u);
     if (geometry.z != 0u && (geometry.w & 0x80000000u) == 0u)
-        return true;
+        return solid;
 
     uint2 slots = geometry.xy & 0x07ffffffu;
     uint texture_slot = records.Load(record + 52u) & 0x07ffffffu;
     if (any(slots >= TITLE_LIMIT) || texture_slot >= TITLE_LIMIT)
-        return true;
+        return solid;
 
     // A raw view has a byte bias of 0, 4, 8 or 12, a texture none.
     uint index_shift = view_shifts.Load(slots.x * 4u);
     uint bias = view_shifts.Load(slots.y * 4u);
     if (((index_shift | bias) & ~12u) != 0u || view_shifts.Load(texture_slot * 4u) != 0u)
-        return true;
+        return solid;
 
     ByteAddressBuffer indices = ResourceDescriptorHeap[NonUniformResourceIndex(slots.x)];
     ByteAddressBuffer vertices = ResourceDescriptorHeap[NonUniformResourceIndex(slots.y)];
@@ -108,11 +117,11 @@ bool sun_uv_alpha_passes(ByteAddressBuffer records, uint shift, uint record,
     indices.GetDimensions(index_bytes);
     vertices.GetDimensions(vertex_bytes);
     if (index_bytes < index_shift + 12u || vertex_bytes < bias + 16u)
-        return true;
+        return solid;
 
     uint3 ids;
     if (!sun_triangle_indices(indices, index_shift, index_bytes - index_shift, primitive, ids))
-        return true;
+        return solid;
     if (records.Load(record + 4u) & 64u)
         ids = ids.zyx;
 
@@ -124,7 +133,7 @@ bool sun_uv_alpha_passes(ByteAddressBuffer records, uint shift, uint record,
     // 16-bit IDs, a 25-bit base and at most 60 bytes per vertex cannot wrap.
     uint3 offsets = bias + base + ids * stride;
     if (stride < width || any(offsets > vertex_bytes - width) || (!is_float && vertex_bytes < bias + 128u))
-        return true;
+        return solid;
 
     float scale = is_float ? 1.0f : asfloat(vertices.Load(bias + 124u));
     float2 uv0 = sun_vertex_uv(vertices, offsets.x, is_float, scale);
@@ -140,13 +149,13 @@ bool sun_uv_alpha_passes(ByteAddressBuffer records, uint shift, uint record,
     // The sampler the sun's programs have does not repeat a texture. Many trees' cards lie outside 0 to 1:
     // clamped they read the empty border, and the whole tree loses its shadow.
     if (!all(isfinite(unwrapped)))
-        return true;
+        return solid;
     float2 texcoord = frac(unwrapped);
     Texture2D<float4> material = ResourceDescriptorHeap[NonUniformResourceIndex(texture_slot)];
     uint tex_width, tex_height;
     material.GetDimensions(tex_width, tex_height);
     uint smaller = min(tex_width, tex_height);
     if (smaller == 0u)
-        return true;
+        return solid;
     return material.SampleLevel(samp, texcoord, sun_alpha_mip(smaller, radius)).w >= cutoff;
 }

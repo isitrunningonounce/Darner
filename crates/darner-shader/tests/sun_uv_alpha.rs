@@ -36,14 +36,14 @@ fn sun_shadow_record_branches_test_the_candidate_uv_before_commit() {
         while let Some(line) = lines.next() {
             if line.contains("3u == (7u & asuint(asfloat(heap_") {
                 let decision = line.split_whitespace().next().unwrap();
-                let guard = format!("if ({decision} != 0u && !sun_uv_alpha_passes(");
-                assert!(lines.next().unwrap().starts_with(&guard), "{header} {line}");
-                assert_eq!(lines.next().unwrap(), format!("{decision} = 0u;"), "{header}");
+                let next = lines.next().unwrap();
+                assert!(next.starts_with(&format!("{decision} = sun_uv_alpha_casts(")), "{header} {line}");
+                assert!(next.ends_with(&format!(", {decision} != 0u) ? 4294967295u : 0u;")), "{header} {next}");
                 bodies += 1;
             }
         }
         assert_eq!(bodies, queries, "{header}");
-        assert_eq!(source.matches("sun_uv_alpha_passes(").count(), queries, "{header}");
+        assert_eq!(source.matches("sun_uv_alpha_casts(").count(), queries, "{header}");
         sites += bodies;
     }
     assert_eq!((regular, sites, distant), (20, 256, 4));
