@@ -363,11 +363,10 @@ pub(crate) fn retained(at: usize, bytes: usize, began: Instant) -> String {
     found
 }
 
-/// The title gave back memory the card was shown in place ([`Space::show`]). The heap over it is still open, so a decommit under it is refused with
-/// what the log calls a wrong parameter; the card lets the memory go — it is the title's to use again, and not the card's for good — and the blocks
-/// it let go are marked to be brought to the card again when they are shown. The bytes the card let go, for the log of the decommit that was refused.
-pub(crate) fn given_back(at: usize, bytes: usize) -> u64 {
-    super::hooks::space().map_or(0, |space| space.given_back(at, bytes))
+/// Whether the card is shown any of these bytes in place ([`Space::show`]): an open heap of the title's memory lies over them, and a decommit under
+/// it is refused with what the log calls a wrong parameter. What is shown stays the title's kept memory, and is not offered to Windows.
+pub(crate) fn under_shown(at: usize, bytes: usize) -> bool {
+    super::hooks::space().is_some_and(|space| space.under_shown(at as u64, bytes as u64))
 }
 
 /// Stretches (where, how long) as text, those that touch as one. Not more than a line of the log bears.
@@ -400,8 +399,6 @@ struct Shown {
     /// When opening by address succeeded here. Pre-opened pieces have no timestamp.
     opened: Option<Instant>,
     flags: D3D12_RESOURCE_FLAGS,
-    /// The card let it go when the title gave the memory back ([`Space::given_back`]); it is to be brought to the card again when shown.
-    evicted: AtomicBool,
 }
 
 /// See the module.
@@ -793,40 +790,11 @@ impl Space {
         address < SPAN && self.shown_at(address / GRANULE) & (LOOSE | NAMED) != 0
     }
 
-    /// The title gave back memory the card was shown in place ([`Space::show`]). The heap over it is still open, so a decommit under it is refused with
-    /// what the log calls a wrong parameter; the card lets the memory go — it is the title's to use again, and not the card's for good — and the blocks
-    /// it let go are marked to be brought to the card again when they are shown. The bytes the card let go, for the log of the decommit that was refused.
-    fn given_back(&self, at: usize, bytes: usize) -> u64 {
-        let (at, end) = (at as u64, at as u64 + bytes as u64);
-        let (mut gone, mut taken) = (0, Vec::new());
-        for (n, shown) in self.shown.iter().enumerate().filter_map(|(n, s)| s.get().map(|s| (n, s))) {
-            if overlap(shown.from, shown.to, at, end) == 0 {
-                continue;
-            }
-            let its = shown.heap.cast::<ID3D12Pageable>();
-            // SAFETY: a heap over the title's memory, as [`Space::open`] made it; the title gave these bytes back.
-            let evicted = match its {
-                Ok(its) => unsafe { self.device.Evict(&[Some(its)]) }.is_ok(),
-                Err(_) => true,
-            };
-            if evicted {
-                gone += shown.to - shown.from;
-                shown.evicted.store(true, Release);
-                super::stood::asked(super::stood::What::Back, shown.to - shown.from);
-                // (The number it is shown by, to leave the granules it showed.)
-                taken.push(n as u16 + 1);
-            }
-        }
-        // (The granules those blocks showed are the title's memory no more shown: a buffer of the card's may take them.)
-        for g in at / GRANULE..end.div_ceil(GRANULE) {
-            let block = self.shown_at(g) & BLOCK;
-            if block != 0 && taken.contains(&block) {
-                if let Some(p) = self.part(g / PER) {
-                    p.shown_at[(g % PER) as usize].store(LOOSE, Release);
-                }
-            }
-        }
-        gone
+    /// Whether any open block of the title's memory lies in these bytes ([`Space::show`]): the heap over them refuses a decommit, and what is shown
+    /// stays the title's kept memory.
+    fn under_shown(&self, at: u64, bytes: u64) -> bool {
+        let end = at.saturating_add(bytes);
+        self.shown.iter().map_while(OnceLock::get).any(|shown| overlap(shown.from, shown.to, at, end) != 0)
     }
 
     /// The window an address lies in, if there is one yet.
@@ -1235,15 +1203,6 @@ impl Space {
         let blocks = self.counts.shows.load(Relaxed) as usize;
         // (Opened already, while the card had memory of its own for these bytes.)
         if let Some(n) = self.shown.iter().take(blocks).position(|s| s.get().is_some_and(|s| s.from <= address && end <= s.to)) {
-            if let Some(shown) = self.shown[n].get().filter(|s| s.evicted.load(Acquire)) {
-                // (The card let it go when the title gave it back: it is shown again, so it is the card's again.)
-                let its = shown.heap.cast::<ID3D12Pageable>();
-                // SAFETY: a heap over the title's memory, as [`Space::open`] made it.
-                if let Ok(its) = its {
-                    let _ = unsafe { self.device.MakeResident(&[Some(its)]) };
-                }
-                shown.evicted.store(false, Release);
-            }
             self.lies_in(n, address, end);
             return Ok(());
         }
@@ -1325,7 +1284,6 @@ impl Space {
             heap,
             opened,
             flags,
-            evicted: AtomicBool::new(false),
         })
     }
 
@@ -3290,30 +3248,24 @@ mod tests {
         assert!(freed.is_some(), "not freed");
     }
 
-    /// The title gave back memory the card was shown: the card lets it go, so it is not the card's for good, and it is the card's again when shown.
+    /// The card is shown the title's memory in place: the heap over it refuses a decommit, so what is shown stays the title's kept memory and is
+    /// not offered to Windows.
     #[test]
-    fn given_back_memory_is_the_titles_again_and_the_cards_when_shown() {
+    fn under_a_shown_heap_the_pages_stay_the_titles() {
         let Some(gpu) = Gpu::get() else { return };
         pieces::open_with(&gpu.device).expect("a device that opens memory");
         let space = Space::new(&gpu.device).expect("the space");
         let piece = pieces::new(4 << 20, 0).expect("a piece") as u64;
         let at = piece + GRANULE;
-        let bytes = bytes_of(11, (2 * GRANULE) as u32);
-        // SAFETY: inside the piece.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) };
+        let len = (2 * GRANULE) as usize;
+        // Nothing is shown yet: the pool may offer these pages to Windows.
+        assert!(!space.under_shown(at, len as u64), "nothing of the card's lies there yet");
         assert!(space.show(at, 2 * GRANULE, Wants::Always("a test")).expect("shown"));
-        let (buffer, place) = space.place(at).expect("a place");
-        assert!(gpu.read_buffer(buffer, place, bytes.len() as u64) == bytes, "the card read something else while shown");
-        // The title gives it back: the decommit is refused under the open heap, and the card lets the memory go.
-        let gone = space.given_back(at as usize, (2 * GRANULE) as usize);
-        assert!(gone >= 2 * GRANULE, "the card had {} bytes of it", gone);
-        assert!(!space.is_shown(at), "it is the title's memory no more shown");
-        assert!(space.may_go(at), "a buffer of the card's may take the place");
-        // Shown again: it is the card's again, with the bytes it had.
-        assert!(space.show(at, 2 * GRANULE, Wants::Always("a test")).expect("shown again"));
-        assert!(space.is_shown(at));
-        let (buffer, place) = space.place(at).expect("a place");
-        assert!(gpu.read_buffer(buffer, place, bytes.len() as u64) == bytes, "the card read something else after it came back");
+        // The card is shown them in place: a decommit under the open heap is refused, and they stay kept.
+        assert!(space.under_shown(at, len as u64), "the card is shown these bytes");
+        // The block over the piece covers all of it: what lies in the piece stays kept too.
+        assert!(space.under_shown(piece, (4 << 20) as u64), "the block covers the piece");
+        assert!(!space.under_shown(piece + (4 << 20), GRANULE), "behind the piece is memory of another's");
         assert!(gpu.complaints().is_empty());
     }
 
