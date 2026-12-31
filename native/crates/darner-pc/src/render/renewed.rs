@@ -16,7 +16,8 @@
 //!
 //! And one that a single kind of PC runs ([`ROUNDS_ON_RADV`]): the program that works out animation graphs in rounds. On AMD cards under
 //! vkd3d-proton RADV can read old values between two rounds, which deforms faces; ours keeps the first 4096 words in group memory. Nobody
-//! has seen the fault on another PC, and the pack's stays there. Its source is beside it in `shaders/programs`.
+//! has shown the fault to have this cause on another PC, and the pack's stays there; `DARNER_FACE_GRAPHS=1` takes ours on any card, to find out, `0` the
+//! pack's. Its source is beside it in `shaders/programs`.
 //!
 //! And one that puts nothing right but takes a third of the time ([`SUN_ON_NVIDIA`]): the sun's shadow where casters let light through in a colour, from
 //! Tequila 0.7.2 (GPL-3.0-or-later). On NVIDIA's cards alone: packs for others bind otherwise. Its source is beside it too.
@@ -105,13 +106,13 @@ fn gather(hash: u64, code: &[u8]) -> Option<&'static [u8]> {
     GATHER.iter().find(|r| r.0 == hash)?.1.iter().copied().find(|new| declared(new).is_some_and(|own| own.iter().all(|one| there.contains(one))))
 }
 
-/// For AMD cards under Wine alone. (Of the size of a wave it asks nothing: it goes by the group's own numbers, and has no operation on waves.)
+/// For AMD cards under Wine alone, unless somebody asks ([`graphs`]). (Of the size of a wave it asks nothing: it goes by the group's own numbers, and has no operation on waves.)
 static ROUNDS_ON_RADV: (u64, &[&[u8]]) = (0x0aa7_9340_9479_4dbf, &[include_bytes!("../../shaders/programs/0aa7934094794dbf.dxil")]);
 
 /// For NVIDIA's cards on Windows alone, and not where the driver makes it wrong ([`sun_holds`]).
 static SUN_ON_NVIDIA: (u64, &[&[u8]]) = (0xab54_55fc_6abb_804f, &[include_bytes!("../../shaders/programs/ab5455fc6abb804f.dxil")]);
 
-/// The renderer's card is AMD's, and this is Wine.
+/// The renderer's card is AMD's, and this is Wine; or somebody asked ([`graphs`]).
 static RADV: AtomicBool = AtomicBool::new(false);
 /// The renderer's card and its driver are such that [`SUN_ON_NVIDIA`] runs.
 static SUN: AtomicBool = AtomicBool::new(false);
@@ -121,11 +122,24 @@ static HOLDS: AtomicBool = AtomicBool::new(false);
 /// Says what the renderer draws with: the maker of its card, its name, its driver's version as Windows counts it, and whether this is Wine. Before the
 /// first program is asked for.
 pub(super) fn drawn_with(vendor: u32, name: &str, driver: u64, wine: bool) {
-    RADV.store(is_radv(vendor, wine), Relaxed);
+    let said = std::env::var("DARNER_FACE_GRAPHS").ok();
+    let ours = graphs(said.as_deref(), is_radv(vendor, wine));
+    RADV.store(ours, Relaxed);
     HOLDS.store(vendor == NVIDIA && !wine, Relaxed);
     SUN.store(sun_holds(vendor, name, driver, wine), Relaxed);
-    if is_radv(vendor, wine) {
+    if ours != is_radv(vendor, wine) {
+        tracing::info!("PC renderer: the animation graphs' program is {} (DARNER_FACE_GRAPHS)", if ours { "our own" } else { "the pack's" });
+    } else if ours {
         tracing::info!("PC renderer: an AMD card under Wine: the animation graphs' program is our own");
+    }
+}
+
+/// Whether [`ROUNDS_ON_RADV`] runs: where it is known to be needed, or as `DARNER_FACE_GRAPHS` says.
+fn graphs(said: Option<&str>, needed: bool) -> bool {
+    match said.map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => needed,
     }
 }
 
@@ -286,6 +300,13 @@ mod tests {
         assert!(of(hash, Stage::Compute, forms[0]).is_none());
         // Not where the pack's binds anything else, and not in another stage.
         assert!(on([true; 2], hash, Stage::Compute, RENEWED[0].1[0]).is_none() && on([true; 2], hash, Stage::Pixel, forms[0]).is_none());
+    }
+
+    #[test]
+    fn the_graphs_program_is_ours_or_the_packs_where_somebody_says_so() {
+        for needed in [false, true] {
+            assert_eq!([None, Some(""), Some("yes"), Some(" 1 "), Some("0")].map(|said| graphs(said, needed)), [needed, needed, needed, true, false]);
+        }
     }
 
     /// What the converter's own binds in a pack for any card: the words, the constants of its table at a register, the tables' lists.
