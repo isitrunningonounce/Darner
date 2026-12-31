@@ -204,14 +204,14 @@ struct Library {
 }
 
 static FSR: OnceLock<Library> = OnceLock::new();
-static VERSION_THERE: Versions = Versions::none();
+static VERSION_THERE: Runs = Runs::none();
 
 /// What a library calls the version that runs, while anything made with it is there.
-struct Versions(std::sync::Mutex<(u32, Option<String>)>);
+struct Runs(std::sync::Mutex<(u32, Option<String>)>);
 
-impl Versions {
-    const fn none() -> Versions {
-        Versions(std::sync::Mutex::new((0, None)))
+impl Runs {
+    const fn none() -> Runs {
+        Runs(std::sync::Mutex::new((0, None)))
     }
 
     /// One more is there. The name is the newest one's.

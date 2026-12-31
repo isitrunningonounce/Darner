@@ -362,7 +362,7 @@ fn rows(between: Option<[Edge; 2]>, [wide, high]: [u32; 2]) -> [i32; 4] {
     [0, top as i32, wide as i32, (bottom - top) as i32]
 }
 
-static VERSION_THERE: super::Versions = super::Versions::none();
+static VERSION_THERE: super::Runs = super::Runs::none();
 
 /// The version that runs, as the library calls it; none while nothing is made.
 pub(super) fn active_version() -> Option<String> {
