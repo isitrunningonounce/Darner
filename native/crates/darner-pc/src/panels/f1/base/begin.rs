@@ -117,6 +117,7 @@ pub(crate) fn rows(settings: &Path) {
     crate::panels::let_panel_keys(kept.get("mod_keys").is_none_or(|v| v != "0"));
     crate::panels::let_f10(kept.get("f10_key").is_none_or(|v| v != "0"));
     super::super::look::quiet_behind(kept.get("quiet_behind").is_some_and(|v| v == "1"));
+    darner_sound::car_center(kept.get("car_sound_center").is_some_and(|v| v == "1"));
     crate::render::behind::limit(kept.get("fps_behind").and_then(|v| v.parse().ok()));
     crate::engine::arrival::leave_out(kept.get("skip_flight").is_some_and(|v| v == "1"));
     crate::render::generate::rest_in_cutscenes(kept.get("cutscene_gate").is_some_and(|v| v == "1"));

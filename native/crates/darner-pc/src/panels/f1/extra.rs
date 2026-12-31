@@ -730,6 +730,8 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "f10_key", store: Store::Menu, values: ON_OFF, first: None },
     // The game is silent while another window is in front (`darner_sound::quiet_behind`).
     Start { key: "quiet_behind", store: Store::Menu, values: OFF_ON, first: None },
+    // In a car in first person the game hears from the car's middle (`darner_sound::car_center`).
+    Start { key: "car_sound_center", store: Store::Menu, values: OFF_ON, first: None },
     // Fewer frames while another window is in front (`crate::render::behind`).
     Start { key: "fps_behind", store: Store::Menu, values: &[("0", "menu.choice.off"), ("60", "60 FPS"), ("30", "30 FPS"), ("20", "20 FPS"), ("15", "15 FPS"), ("10", "10 FPS")], first: None },
     // The small window while the picture waits for shaders (`crate::panels::building`).
@@ -1315,6 +1317,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "mod_keys",
     "f10_key",
     "quiet_behind",
+    "car_sound_center",
     "fps_behind",
     "building_notice",
     "pace",
@@ -1552,6 +1555,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     }
     if o.key == "fps_behind" {
         crate::render::behind::limit(value.parse().ok());
+        return;
+    }
+    if o.key == "car_sound_center" {
+        darner_sound::car_center(value == "1");
         return;
     }
     if o.key == "quiet_behind" {

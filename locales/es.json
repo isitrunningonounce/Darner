@@ -216,6 +216,8 @@
         "look.start.ds_gyro.label": "Apuntar con giroscopio (PlayStation)",
         "look.start.fps_behind.about": "Máximo de fotogramas por segundo mientras otra ventana está delante. La gráfica trabaja menos. Al volver al juego vale otra vez el límite normal. Cambia al instante. Por defecto: NO.",
         "look.start.fps_behind.label": "LÍMITE DE FPS EN SEGUNDO PLANO",
+        "look.start.car_sound_center.about": "SÍ: en un coche en primera persona se oye desde el centro del coche, así el motor y el escape ya no suenan de un lado. Cambia desde dónde se oye todo lo cercano. Se aplica al momento. Predeterminado NO.",
+        "look.start.car_sound_center.label": "SONIDO DEL COCHE CENTRADO",
         "look.start.quiet_behind.about": "SÍ: el juego no suena mientras otra ventana está delante. El juego sigue en marcha. NO: se oye siempre. Cambia al instante. Por defecto: NO.",
         "look.start.quiet_behind.label": "SILENCIAR EN SEGUNDO PLANO",
         "look.start.f10_key.about": "SÍ: F10 abre este menú, igual que F1. NO: F10 no hace nada en Darner, para los programas que la usan junto al juego. Si F1 a F4 se dejan a los mods, F10 abre el menú de todos modos. Se aplica al instante.",

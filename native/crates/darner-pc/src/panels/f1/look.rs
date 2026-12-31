@@ -337,7 +337,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.start", &["+skip_intro", "+skip_start", "+skip_flight", "+dark_title"]),
             ("look.section.power", &["+keep_awake", "+fps_behind", "+pause_idle", "+record_side", "+cores", "+fast_sim"]),
             ("look.section.achievements", &["+achievements", "+pause_entries"]),
-            ("look.section.sound", &["+quiet_behind", "+dsp_gain"]),
+            ("look.section.sound", &["+quiet_behind", "+car_sound_center", "+dsp_gain"]),
         ],
     ),
     (

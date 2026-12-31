@@ -218,6 +218,8 @@
         "look.start.ds_gyro.label": "Zielen durch Bewegen (PlayStation)",
         "look.start.fps_behind.about": "So viele Bilder pro Sekunde höchstens, solange ein anderes Fenster vorn ist. Die Karte arbeitet dann weniger. Zurück im Spiel gilt wieder das übliche Limit. Wirkt sofort. Standard: AUS.",
         "look.start.fps_behind.label": "BILDLIMIT IM HINTERGRUND",
+        "look.start.car_sound_center.about": "AN: Im Auto aus der Ich-Perspektive wird von der Fahrzeugmitte aus gehört, damit Motor und Auspuff nicht mehr von einer Seite kommen. Das verschiebt, von wo alles in der Nähe gehört wird. Wirkt sofort. Standard AUS.",
+        "look.start.car_sound_center.label": "AUTOKLANG MITTIG",
         "look.start.quiet_behind.about": "EIN: Das Spiel ist still, solange ein anderes Fenster vorn ist. Das Spiel selbst läuft weiter. AUS: Man hört es immer. Wirkt sofort. Standard: AUS.",
         "look.start.quiet_behind.label": "IM HINTERGRUND STUMM",
         "look.start.f10_key.about": "AN: F10 öffnet dieses Menü, wie F1. AUS: F10 tut in Darner nichts, für Programme neben dem Spiel, die diese Taste nutzen. Sind F1 bis F4 den Mods überlassen, öffnet F10 das Menü trotzdem. Wirkt sofort.",

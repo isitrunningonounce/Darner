@@ -218,6 +218,8 @@
         "look.start.ds_gyro.label": "Visée gyroscopique (PlayStation)",
         "look.start.fps_behind.about": "Nombre maximal d'images par seconde quand une autre fenêtre est au premier plan. La carte travaille moins. De retour dans le jeu, la limite habituelle s'applique à nouveau. Effet immédiat. Par défaut : NON.",
         "look.start.fps_behind.label": "LIMITE D'IMAGES EN ARRIÈRE-PLAN",
+        "look.start.car_sound_center.about": "OUI : en voiture à la première personne, on entend depuis le milieu de la voiture : le moteur et l’échappement ne viennent plus d’un côté. Cela déplace l’écoute de tout ce qui est proche. Effet immédiat. Par défaut NON.",
+        "look.start.car_sound_center.label": "SON DE VOITURE CENTRÉ",
         "look.start.quiet_behind.about": "OUI : le jeu est muet quand une autre fenêtre est au premier plan. Le jeu continue de tourner. NON : on l'entend toujours. Effet immédiat. Par défaut : NON.",
         "look.start.quiet_behind.label": "MUET EN ARRIÈRE-PLAN",
         "look.start.f10_key.about": "OUI : F10 ouvre ce menu, comme F1. NON : F10 ne fait rien dans Darner, pour les programmes à côté du jeu qui l'utilisent. Si F1 à F4 sont laissées aux mods, F10 ouvre quand même le menu. Effet immédiat.",

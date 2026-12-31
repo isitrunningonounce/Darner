@@ -214,6 +214,8 @@
         "look.start.ds_gyro.label": "Celowanie żyroskopem (PlayStation)",
         "look.start.fps_behind.about": "Najwięcej klatek na sekundę, gdy na wierzchu jest inne okno. Karta pracuje wtedy mniej. Po powrocie do gry znów obowiązuje zwykły limit. Działa od razu. Domyślnie WYŁ.",
         "look.start.fps_behind.label": "LIMIT KLATEK W TLE",
+        "look.start.car_sound_center.about": "WŁ.: w aucie z widoku pierwszej osoby słychać ze środka auta, więc silnik i wydech nie dochodzą już z jednej strony. Przesuwa to słyszenie wszystkiego w pobliżu. Działa od razu. Domyślnie WYŁ.",
+        "look.start.car_sound_center.label": "DŹWIĘK AUTA NA ŚRODKU",
         "look.start.quiet_behind.about": "WŁ.: gra milczy, gdy na wierzchu jest inne okno. Sama gra działa dalej. WYŁ.: słychać ją zawsze. Działa od razu. Domyślnie WYŁ.",
         "look.start.quiet_behind.label": "WYCISZ W TLE",
         "look.start.f10_key.about": "WŁ.: F10 otwiera to menu, tak jak F1. WYŁ.: F10 nic nie robi w Darnerze, dla programów działających obok gry, które go używają. Jeśli F1–F4 są zostawione modom, F10 i tak otwiera menu. Działa od razu.",

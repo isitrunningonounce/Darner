@@ -22,6 +22,7 @@ macro_rules! once {
 }
 
 mod backs;
+mod cabin;
 mod counts;
 mod crew;
 mod endpoint;
@@ -34,6 +35,7 @@ mod record;
 mod reverb;
 mod xma;
 
+pub use cabin::car_center;
 pub use imports::imports;
 pub use memory::stays;
 pub use quiet::quiet_behind;
@@ -99,6 +101,8 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
     // SAFETY: by contract.
     let count = unsafe { program::install(base) }?;
     tracing::info!("sound: {count} places of the game's program are ours");
+    // SAFETY: by contract.
+    unsafe { cabin::install(base) };
     Ok(())
 }
 

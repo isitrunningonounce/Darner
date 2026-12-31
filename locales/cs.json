@@ -214,6 +214,8 @@
         "look.start.ds_gyro.label": "Míření gyroskopem (PlayStation)",
         "look.start.fps_behind.about": "Nejvyšší počet snímků za sekundu, dokud je vpředu jiné okno. Karta pak pracuje méně. Po návratu do hry platí zase obvyklý limit. Změna platí hned. Výchozí: VYP.",
         "look.start.fps_behind.label": "LIMIT SNÍMKŮ NA POZADÍ",
+        "look.start.car_sound_center.about": "ZAP: v autě z pohledu první osoby se zvuk slyší ze středu auta, takže motor a výfuk už nejdou z jedné strany. Posouvá to poslech všeho v okolí. Projeví se hned. Výchozí VYP.",
+        "look.start.car_sound_center.label": "ZVUK AUTA NA STŘEDU",
         "look.start.quiet_behind.about": "ZAP: hra mlčí, dokud je vpředu jiné okno. Hra sama běží dál. VYP: je slyšet pořád. Změna platí hned. Výchozí: VYP.",
         "look.start.quiet_behind.label": "ZTLUMIT NA POZADÍ",
         "look.start.f10_key.about": "ZAP.: F10 otevírá tuto nabídku, stejně jako F1. VYP.: F10 v Darneru nic nedělá, pro programy vedle hry, které ji používají. Pokud jsou F1 až F4 ponechány modům, F10 nabídku přesto otevře. Projeví se hned.",

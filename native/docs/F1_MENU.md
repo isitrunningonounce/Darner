@@ -423,6 +423,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
+| CENTRED CAR SOUND | menu `car_sound_center` | works (at once): `darner-sound/src/cabin.rs` (by oQualy, issue 1437); off by default; cars in first person only |
 | MUTE IN THE BACKGROUND | menu `quiet_behind` | works (at once): `darner-sound/src/quiet.rs`, by Windows' volume mixer; the outputs that are quiet stand in `quiet-outputs.txt` in Darner's folder until they are heard again, also over a crash |
 | FRAME LIMIT IN THE BACKGROUND | menu `fps_behind` | works (at once): `render/behind.rs`, one more limit in `render/frames.rs`; not while the benchmark runs |
 | WORLD SPEAKER VOLUME | menu `dsp_gain` | works |

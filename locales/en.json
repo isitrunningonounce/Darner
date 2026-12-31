@@ -215,6 +215,8 @@
         "look.start.ds_gyro.label": "Gyro aiming (PlayStation)",
         "look.start.fps_behind.about": "The most frames per second while another window is in front. The card then works less. Back in the game your usual limit holds again. Changes at once. Default OFF.",
         "look.start.fps_behind.label": "FRAME LIMIT IN THE BACKGROUND",
+        "look.start.car_sound_center.about": "ON: in a car in first person, sound is heard from the middle of the car, so the engine and exhaust no longer come from one side. It moves where everything nearby is heard from. Changes at once. Default OFF.",
+        "look.start.car_sound_center.label": "CENTRED CAR SOUND",
         "look.start.quiet_behind.about": "ON: the game is silent while another window is in front. The game itself runs on. OFF: you hear it all the time. Changes at once. Default OFF.",
         "look.start.quiet_behind.label": "MUTE IN THE BACKGROUND",
         "look.start.f10_key.about": "ON: F10 opens this menu, as F1 does. OFF: F10 does nothing in Darner, for programs beside the game that use it. If F1 to F4 are left to mods, F10 opens the menu all the same. Changes at once.",

@@ -218,6 +218,8 @@
         "look.start.ds_gyro.label": "陀螺仪瞄准（PlayStation）",
         "look.start.fps_behind.about": "其他窗口在前台时每秒的最高帧数，显卡负担更小。回到游戏后恢复平时的上限。立即生效。默认关。",
         "look.start.fps_behind.label": "后台帧率上限",
+        "look.start.car_sound_center.about": "开：第一人称驾车时从车身中间收听，引擎和排气声不再偏向一侧。附近所有声音的收听位置也会随之改变。立即生效。默认关。",
+        "look.start.car_sound_center.label": "车内声音居中",
         "look.start.quiet_behind.about": "开：其他窗口在前台时游戏静音，游戏本身继续运行。关：始终有声音。立即生效。默认关。",
         "look.start.quiet_behind.label": "后台静音",
         "look.start.f10_key.about": "开：F10 与 F1 一样打开此菜单。关：F10 在 Darner 中不起作用，留给游戏之外使用它的程序。如果 F1 至 F4 已留给模组，F10 仍会打开菜单。立即生效。",
