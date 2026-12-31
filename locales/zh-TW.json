@@ -559,6 +559,8 @@
         "look.section.power": "電源",
         "look.section.achievements": "成就",
         "look.section.screenshots": "SCREENSHOTS",
+        "look.start.screenshot_notice.about": "截圖後短暫顯示「Screenshot saved」。關閉：不再提示，但儲存失敗時仍會告知。立即生效。",
+        "look.start.screenshot_notice.label": "截圖提示",
         "look.start.screenshot_folder.label": "SCREENSHOT FOLDER",
         "look.start.screenshot_folder.about": "WHERE THE SCREENSHOT KEY (F12, OR A CONTROLLER BUTTON SET TO SCREENSHOT) SAVES: THE DARNER FOLDER'S SCREENSHOTS, YOUR PICTURES\\DARNER, OR VIDEOS\\CAPTURES (WHERE GAME BAR KEEPS ITS OWN). ANY OTHER FOLDER: SET DARNER_SCREENSHOT_DIR TO IT. CHANGES AT ONCE.",
         "look.shot_folder.darner": "DARNER FOLDER",

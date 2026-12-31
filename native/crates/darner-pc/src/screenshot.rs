@@ -176,7 +176,9 @@ fn begin() -> Option<PathBuf> {
             Ok(()) => {
                 // (Briefly, and never one after the other: whoever takes several wants to see the picture. Its name is in the log.)
                 tracing::info!("screenshot: {} is there", path.file_name().unwrap_or_default().to_string_lossy());
-                panels::brief_notice("Screenshot saved");
+                if crate::rows::shot_notice() {
+                    panels::brief_notice("Screenshot saved");
+                }
                 UNDER_WAY.store(false, Relaxed);
             }
             Err(why) => failed(why),

@@ -464,7 +464,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("look.section.menu", &["*benchmark", "*see", "*text", "+menu_scale", "+menu_layout", "+menu_graphs"]),
             ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs", "*bug_bundle", "*phone_photos"]),
-            ("look.section.screenshots", &["+screenshot_folder", "*shot_name"]),
+            ("look.section.screenshots", &["+screenshot_folder", "*shot_name", "+screenshot_notice"]),
             ("look.section.shaders", &["+preload_workers"]),
         ],
     ),

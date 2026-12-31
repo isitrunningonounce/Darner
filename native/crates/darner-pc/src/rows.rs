@@ -52,6 +52,7 @@ pub static ROWS: &[Row] = &[
     now("what_limits_fps", "DARNER_WHAT_LIMITS_FPS", &["0", "1"]),
     now("advisor", "DARNER_ADVISOR", &["1", "0"]),
     now("fps_line", "DARNER_FPS_LINE", &["1", "0"]),
+    now("screenshot_notice", "DARNER_SCREENSHOT_NOTICE", &["1", "0"]),
     now("cores", "DARNER_CORES", &["free", "ccd"]),
     now("fog_filter", "DARNER_FOG_FILTER", &["1", "0"]),
     now("water_filter", "DARNER_WATER_FILTER", &["0", "1"]),
@@ -90,6 +91,9 @@ static ADVICE: AtomicBool = AtomicBool::new(true);
 static LIMITS: AtomicBool = AtomicBool::new(false);
 /// Whether the frame rate is there while no panel says it.
 static FPS_LINE: AtomicBool = AtomicBool::new(true);
+
+/// Whether a notice says that a picture was taken.
+static SHOT_NOTICE: AtomicBool = AtomicBool::new(true);
 
 /// What the driver's profile had for the game's programs at this start, in MiB; nought: no answer.
 pub(crate) static SHADER_HEAP: AtomicU32 = AtomicU32::new(0);
@@ -160,6 +164,7 @@ pub fn set(key: &str, value: &str) -> bool {
             crate::panels::changed();
         }
         "advisor" => ADVICE.store(on, Relaxed),
+        "screenshot_notice" => SHOT_NOTICE.store(on, Relaxed),
         "fps_line" => {
             FPS_LINE.store(on, Relaxed);
             crate::panels::changed();
@@ -172,6 +177,10 @@ pub fn set(key: &str, value: &str) -> bool {
 
 pub(crate) fn advice() -> bool {
     ADVICE.load(Relaxed)
+}
+
+pub(crate) fn shot_notice() -> bool {
+    SHOT_NOTICE.load(Relaxed)
 }
 
 pub(crate) fn limits() -> bool {

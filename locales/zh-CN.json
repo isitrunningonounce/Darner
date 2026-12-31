@@ -560,6 +560,8 @@
         "look.section.power": "电源",
         "look.section.achievements": "成就",
         "look.section.screenshots": "截图",
+        "look.start.screenshot_notice.about": "截图后短暂显示“Screenshot saved”。关闭：不再提示，但保存失败时仍会告知。立即生效。",
+        "look.start.screenshot_notice.label": "截图提示",
         "look.start.screenshot_folder.label": "截图保存目录",
         "look.start.screenshot_folder.about": "截图键（F12 或手柄绑定的截图键）保存位置：Darner 目录下的 screenshots、图片\\Darner，或视频\\Captures（Game Bar 默认目录）。如需其他目录请设置 DARNER_SCREENSHOT_DIR。立即生效。",
         "look.shot_folder.darner": "Darner 目录",

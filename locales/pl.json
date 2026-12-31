@@ -556,6 +556,8 @@
         "look.section.power": "Zasilanie",
         "look.section.achievements": "Osiągnięcia",
         "look.section.screenshots": "SCREENSHOTS",
+        "look.start.screenshot_notice.about": "Pokazuje przez chwilę „Screenshot saved”. Wyłączone: bez komunikatu, chyba że zapis się nie uda. Stosowane od razu.",
+        "look.start.screenshot_notice.label": "Komunikat o zrzucie",
         "look.start.screenshot_folder.label": "SCREENSHOT FOLDER",
         "look.start.screenshot_folder.about": "WHERE THE SCREENSHOT KEY (F12, OR A CONTROLLER BUTTON SET TO SCREENSHOT) SAVES: THE DARNER FOLDER'S SCREENSHOTS, YOUR PICTURES\\DARNER, OR VIDEOS\\CAPTURES (WHERE GAME BAR KEEPS ITS OWN). ANY OTHER FOLDER: SET DARNER_SCREENSHOT_DIR TO IT. CHANGES AT ONCE.",
         "look.shot_folder.darner": "DARNER FOLDER",

@@ -422,6 +422,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | SCREENSHOT FOLDER | menu `screenshot_folder` | works |
+| Screenshot notice | menu `screenshot_notice` | works at once (`rows::set`): `DARNER_SCREENSHOT_NOTICE=0` for none. One that says why a picture was not taken comes all the same |
 
 ### Sound
 

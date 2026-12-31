@@ -556,6 +556,8 @@
         "look.section.power": "Energia",
         "look.section.achievements": "Conquistas",
         "look.section.screenshots": "Capturas de tela",
+        "look.start.screenshot_notice.about": "Mostra por um instante \"Screenshot saved\". Desligado: sem aviso, a não ser que a gravação falhe. Aplicado na hora.",
+        "look.start.screenshot_notice.label": "Aviso de captura",
         "look.start.screenshot_folder.label": "Pasta de capturas",
         "look.start.screenshot_folder.about": "Onde a tecla de captura (F12 ou botão do controle) salva as imagens: pasta Screenshots do Darner, Imagens\\Darner ou Vídeos\\Capturas (Game Bar). Para outra pasta, defina DARNER_SCREENSHOT_DIR. Vale na hora.",
         "look.shot_folder.darner": "Pasta do Darner",

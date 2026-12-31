@@ -557,6 +557,8 @@
         "look.section.power": "Güç",
         "look.section.achievements": "Başarımlar",
         "look.section.screenshots": "EKRAN GÖRÜNTÜLERİ",
+        "look.start.screenshot_notice.about": "Kısa süre \"Screenshot saved\" yazar. Kapalı: bildirim yok; kaydetme başarısız olursa yine de bildirilir. Hemen uygulanır.",
+        "look.start.screenshot_notice.label": "Ekran görüntüsü bildirimi",
         "look.start.screenshot_folder.label": "EKRAN GÖRÜNTÜSÜ KLASÖRÜ",
         "look.start.screenshot_folder.about": "EKRAN GÖRÜNTÜSÜ TUŞUNUN (F12 YA DA EKRAN GÖRÜNTÜSÜNE ATANMIŞ BİR KUMANDA DÜĞMESİ) NEREYE KAYDEDECEĞİ: DARNER KLASÖRÜNDEKİ SCREENSHOTS, RESİMLER\\DARNER YA DA VİDEOLAR\\CAPTURES (GAME BAR'IN KENDİ KAYITLARINI TUTTUĞU YER). BAŞKA BİR KLASÖR İÇİN DARNER_SCREENSHOT_DIR DEĞİŞKENİNİ ONA AYARLAYIN. HEMEN DEĞİŞİR.",
         "look.shot_folder.darner": "DARNER KLASÖRÜ",

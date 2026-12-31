@@ -793,6 +793,8 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("darner", "look.shot_folder.darner"), ("pictures", "look.shot_folder.pictures"), ("captures", "look.shot_folder.captures")],
         first: Some("DARNER_SCREENSHOT_DIR"),
     },
+    // Whether a notice says that it was saved (`crate::rows`).
+    Start { key: "screenshot_notice", store: Store::Menu, values: ON_OFF, first: Some("DARNER_SCREENSHOT_NOTICE") },
     Start {
         key: "pause_idle",
         store: Store::Menu,
