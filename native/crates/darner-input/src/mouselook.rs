@@ -1856,6 +1856,51 @@ unsafe fn walk_focus(
     }
 }
 
+/// What became of the pointer's moves on the title's menus, for the log: a player whose pointer selects nothing sends that.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Hovered {
+    /// Screens there were, and those of them that take input and are shown.
+    screens: usize,
+    looked_at: usize,
+    found: bool,
+}
+
+/// Which looks are told: the first that finds something, and of those that find nothing each other kind, a few in all.
+#[derive(Default)]
+struct HoverTold {
+    found: bool,
+    nothing: Vec<Hovered>,
+}
+
+impl HoverTold {
+    const MOST: usize = 12;
+
+    fn is_new(&mut self, h: Hovered) -> bool {
+        if h.found {
+            return !std::mem::replace(&mut self.found, true);
+        }
+        let new = self.nothing.len() < Self::MOST && !self.nothing.contains(&h);
+        if new {
+            self.nothing.push(h);
+        }
+        new
+    }
+}
+
+fn tell_hovered(h: Hovered, at: [f32; 2]) {
+    static TOLD: std::sync::Mutex<HoverTold> = std::sync::Mutex::new(HoverTold { found: false, nothing: Vec::new() });
+    if TOLD.lock().unwrap_or_else(|e| e.into_inner()).is_new(h) {
+        tracing::info!(
+            screens = h.screens,
+            looked_at = h.looked_at,
+            x = at[0],
+            y = at[1],
+            "menu mouse: the pointer moved over the title's menus and {}",
+            if h.found { "selects what is under it" } else { "nothing to select was under it" }
+        );
+    }
+}
+
 /// The title's screens take their focus (`0x1422bf310`, `ecx` the count,
 /// `rdx` the screens): first, what the cursor moved onto is selected.
 unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
@@ -1876,6 +1921,7 @@ unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
         // function called had its prologue checked at install.
         unsafe {
             let mut best = None;
+            let mut looked_at = 0;
             for i in 0..count {
                 let wrapper = ((screens + (i * 8) as u64) as *const u64).read_unaligned();
                 if !ptr_ok(wrapper) {
@@ -1896,8 +1942,10 @@ unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
                     Some([rx, ry, rw, rh]) => (rx + nx * rw, ry + ny * rh),
                     None => (nx, ny),
                 };
+                looked_at += 1;
                 walk_focus(base, kind == 1, obj, obj, px, py, 0, &mut best);
             }
+            tell_hovered(Hovered { screens: count, looked_at, found: best.is_some() }, [nx, ny]);
             let Some((_, hover)) = best else { return };
             let set_target = |mgr: bool, root: u64, widget: u64| {
                 let (at, how) = if mgr { (FWUI_MGR_SET_TARGET, 2) } else { (FWUI_CTRL_SET_TARGET, 3) };
@@ -2018,6 +2066,16 @@ unsafe fn install_menus(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::{AtomicPair, MouseOwner, mouse_owner, rect_inside, registered_raw_devices, share_latched, window_class};
+
+    #[test]
+    fn a_pointer_that_selects_nothing_is_told_once_a_kind() {
+        let mut told = super::HoverTold::default();
+        let of = |screens, looked_at, found| super::Hovered { screens, looked_at, found };
+        let seen = [of(2, 1, false), of(2, 1, false), of(2, 0, false), of(3, 1, true), of(5, 2, true), of(2, 1, false)].map(|h| told.is_new(h));
+        assert_eq!(seen, [true, false, true, true, false, false]);
+        // No log is filled with it.
+        assert_eq!((10..60).filter(|&n| told.is_new(of(n, 1, false))).count(), super::HoverTold::MOST - 2);
+    }
 
     /// Without a mouse of ours too ([`super::BASE`] stays nought): a pad alone, or TrueKeys.
     #[test]
