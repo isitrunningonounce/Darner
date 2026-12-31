@@ -121,6 +121,16 @@ pub(crate) fn status() -> String {
     }
 }
 
+/// The last model that was made is called past NGX ([`super::neural_direct`]).
+static PAST_NGX: AtomicBool = AtomicBool::new(false);
+
+/// Whether and how it works on the pictures, for the report of a lost card.
+pub(super) fn on_now() -> Option<String> {
+    let passes = held(&OPTIONS).passes;
+    let way = if PAST_NGX.load(Relaxed) { "past NGX" } else { "by NGX" };
+    (ASKED.load(Relaxed) && WORKED.load(Relaxed)).then(|| format!("on, {passes} passes, {way}"))
+}
+
 /// The driver's part of NGX, whether or not that has an upscaler for this card, and its function that says what it can do.
 static CORE: OnceLock<(Ngx, GetParams)> = OnceLock::new();
 
@@ -372,6 +382,7 @@ impl Drop for Feature {
 
 impl Feature {
     fn new(ngx: Ngx, direct: Option<&'static Direct>, list: &ID3D12GraphicsCommandList7, [width, height]: [u32; 2]) -> Result<Feature, String> {
+        PAST_NGX.store(direct.is_some(), Relaxed);
         let _one = held(&ONE);
         let mut params = std::ptr::null_mut();
         // SAFETY: a place for the answer.
@@ -955,6 +966,9 @@ impl Made {
     }
 }
 
+/// What the marks of a lost card call them ([`super::trail`]).
+const PASS_NAMES: [&str; 4] = ["neural rendering, pass 1", "neural rendering, pass 2", "neural rendering, pass 3", "neural rendering, a pass after the third"];
+
 /// Whether pass `n` of `of` gives its answer to the last texture, not to the one aside: by turns, and the last one always.
 fn gives_last(n: usize, of: usize) -> bool {
     (of - 1 - n) % 2 == 0
@@ -972,9 +986,11 @@ unsafe fn passes(features: &[Feature], list: &ID3D12GraphicsCommandList7, pictur
         // SAFETY: the caller's; each is turned before it is written and back before it is read.
         unsafe {
             super::crash::step(list);
+            let step = super::trail::begins(list, PASS_NAMES[n.min(PASS_NAMES.len() - 1)]);
             turn(list, &[into], Lie::Home, Lie::Written);
             let done = feature.evaluate(list, from, into, size, inputs, reset);
             turn(list, &[into], Lie::Written, Lie::Home);
+            super::trail::ends(list, step);
             done?;
         }
         from = into;

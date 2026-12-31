@@ -240,6 +240,11 @@ pub(super) fn to_a_frame() -> u32 {
     if super::streamline::live() { super::streamline::generated() } else { wanted().unwrap_or(0) }
 }
 
+/// As [`to_a_frame`], for the report of a lost card: from any thread, so nothing is asked of the title (cutscenes count as the rest).
+pub(super) fn count_now() -> u32 {
+    if super::streamline::live() { super::streamline::generated() } else { ASKED.load(Relaxed) }
+}
+
 /// ("Force 3x": what is 2x becomes 3x where the card makes so many.)
 fn forced(count: u32) -> u32 {
     if count == 1 && super::mfg::forced() { 2 } else { count }

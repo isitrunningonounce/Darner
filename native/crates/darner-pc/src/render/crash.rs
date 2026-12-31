@@ -287,7 +287,7 @@ fn to_blame(known: &str) -> &'static [&'static str] {
 
 /// What the runtime kept, as far as it was to.
 fn known(device: &ID3D12Device) -> String {
-    let mut text = String::new();
+    let mut text = super::trail::says();
     if watched() {
         text += &fault(device);
     }

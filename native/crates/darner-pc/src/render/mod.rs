@@ -150,6 +150,7 @@ pub(crate) mod targets;
 pub(crate) mod textures;
 pub mod upscaler;
 mod tokens;
+mod trail;
 mod trial;
 mod usual;
 mod tick;
@@ -236,7 +237,7 @@ pub(crate) use pipelines::being_set;
 pub(crate) fn how_far() -> String {
     let far = hooks::how_far().unwrap_or_else(|| "the card has been given nothing".into());
     let front = if streamline::in_foreground() { "in front" } else { "not in front" };
-    format!("{far}; its queues still wait for {}; the game is {front}", stood::WAITS.open())
+    format!("{far}; its queues still wait for {}; the game is {front}{}", stood::WAITS.open(), trail::says())
 }
 
 /// How many bytes of memory the card has (0: there is no card yet).
