@@ -472,6 +472,27 @@ fn the_raw_format_is_written_before_tiles_are_cleared() {
 }
 
 #[test]
+fn one_substitute_does_not_count_as_a_new_rr_frame() {
+    let here = Here::new();
+    let size = [1712, 960];
+    here.split.store(true, Relaxed);
+    here.gathered(9, Ok(()));
+    here.pictured(size, 9, true);
+    here.substituted(size, 10, true);
+    assert_eq!(here.divider(2560), 0);
+    assert_eq!(here.denoised.load(Relaxed), 10);
+    assert!(here.begins(0, size, 11).is_ok());
+    here.substituted(size, 11, true);
+    assert!(here.begins(0, size, 12).is_err());
+    here.pictured(size, 12, true);
+    here.substituted([1280, 720], 13, true);
+    assert!(here.begins(0, [1280, 720], 14).is_err());
+    here.pictured(size, 14, true);
+    here.substituted(size, 15, false);
+    assert!(here.begins(0, size, 16).is_err());
+}
+
+#[test]
 fn changing_the_source_of_sun_shadows_starts_fresh_once() {
     let here = Here::new();
     let size = [1280, 720];

@@ -837,6 +837,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             asked.steady = None;
             let missed = asked.missed;
             asked.missed = missed.saturating_add(1);
+            // Only a missing input on an otherwise unchanged RR stream may be bridged.
+            // A rejected evaluation, a reset or an explicit switch must stand down at once.
+            let bridge = missed == 0 && asked.last == Some(true) && found.is_none() && !reset && rr::on() && !rr::given_up();
             // (No DLSS is made for one picture or two: its memory is more than a full card has.)
             if rr::on() && asked.feature.is_none() && stretch::wanted(missed) {
                 let format = |f: u32| plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32));
@@ -844,6 +847,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                 let into = (between.as_ref().unwrap_or(&out.resource), format(out.format));
                 match stretch::record(&renderer.device, list, from, render, into, output, jitter) {
                     Ok(()) => {
+                        vipt::substituted(render, renderer.space.frames(), bridge);
                         asked.last = None;
                         return Ok(());
                     }
@@ -861,7 +865,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             }
             let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), &color.resource);
             asked.last = done.is_ok().then_some(false);
-            vipt::pictured(render, renderer.space.frames(), false);
+            vipt::substituted(render, renderer.space.frames(), bridge && done.is_ok());
             done
         })();
         clock::part("sharpening");

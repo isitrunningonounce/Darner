@@ -192,6 +192,10 @@ pub(super) fn pictured(render: [u32; 2], frames: u64, denoised: bool) {
     HERE.pictured(render, frames, denoised);
 }
 
+pub(super) fn substituted(render: [u32; 2], frames: u64, bridge: bool) {
+    HERE.substituted(render, frames, bridge);
+}
+
 /// Column in the displayed picture where the right side starts, or zero without a comparison.
 pub(super) fn divider(width: u32) -> u32 {
     HERE.divider(width)
@@ -310,6 +314,16 @@ impl Here {
         let compare = denoised && self.split() && self.runs(frames) && !render.contains(&0);
         self.compared.store(if compare { render[0] } else { 0 }, Relaxed);
     }
+    /// A single substitute of the same size need not discard the paths. Keep the
+    /// last real RR stamp unchanged. Never draw the divider over the substitute.
+    fn substituted(&self, render: [u32; 2], frames: u64, bridge: bool) {
+        if bridge && frames != 0 && self.denoised.load(Relaxed) == frames && self.picture() == Some(render) {
+            self.compared.store(0, Relaxed);
+        } else {
+            self.pictured(render, frames, false);
+        }
+    }
+
     fn divider(&self, width: u32) -> u32 {
         if self.compared.load(Relaxed) == 0 {
             return 0;
