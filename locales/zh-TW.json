@@ -1025,7 +1025,7 @@
         "look.start.dlc_owned.about": "開啟：告知遊戲你擁有其追加內容（DLC），從而使用遊戲檔案中已有的額外內容。適用於在主機上擁有這些內容的玩家。預設關閉。下次啟動時生效。",
         "look.start.ray_reconstruction.about": "開啟：DLSS 光線重建可清理光線追蹤的反射與光照。需 NVIDIA RTX 顯示卡，並開啟 DLSS 超解析度與光線追蹤。預設關閉。下次啟動時生效。",
         "look.start.ray_reconstruction.label": "光線重建 (DLSS)",
-        "look.start.rr_preset.about": "光線重建使用的模型：自動（由 NVIDIA 選擇），或 Transformer 預設 D、E。E 可能在行駛的汽車後留下拖影，也可能讓皮膚過於光滑或出現暗色閃爍；如遇到，請改回自動。僅在開啟光線重建時有效。下次啟動時生效。",
+        "look.start.rr_preset.about": "光線重建使用的模型：自動（由 NVIDIA 選擇），或 Transformer 預設 D、E。E 可能在行駛的汽車後留下拖影；D 和 E 都可能讓皮膚過於光滑、發灰或出現暗色閃爍；如遇到，請改回自動。僅在開啟光線重建時有效。下次啟動時生效。",
         "look.start.rr_preset.label": "光線重建預設",
         "look.start.rr_raw.about": "開啟：光線重建會取得每幀所有未經平滑的反射光線，以及不含錯誤數值的畫面。會降低幀率。同時會開啟光線重建。預設關閉。下次啟動時生效，該次啟動會多花幾秒鐘。此時反射品質不再改變光線數量。",
         "look.start.water_filter.about": "開啟：水面的反射由每個點周圍的光線沿其自身波浪合成，而不是像遊戲那樣只混合先前的幀。用於減少流動水面上的顆粒感。僅在開啟光線追蹤時有效；由光線重建產生畫面時不起作用。預設關閉。立即生效。",
