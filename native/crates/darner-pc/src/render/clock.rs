@@ -203,9 +203,42 @@ impl Clock {
                 let name = names.get(kind).map_or("?", |n| n.as_str());
                 text.push_str(&format!(" | {:.3} ms ({:.1}x) {name}", ms(*ticks), *count as f64 / frames));
             }
+            if shown < kinds.len() {
+                // (Most kinds are too small to be named, and together they are a third of the frame or more: what sort of work they are says where it goes.)
+                let mut groups: Vec<(&str, u64)> = Vec::new();
+                for (ticks, _, kind) in &kinds {
+                    let of = group(names.get(kind).map_or("?", |n| n.as_str()));
+                    match groups.iter_mut().find(|g| g.0 == of) {
+                        Some(g) => g.1 += ticks,
+                        None => groups.push((of, *ticks)),
+                    }
+                }
+                groups.sort_by_key(|g| std::cmp::Reverse(g.1));
+                let all: Vec<_> = groups.iter().map(|(of, ticks)| format!("{of} {:.2} ms", ms(*ticks))).collect();
+                text.push_str(&format!(" | all of it by sort: {}", all.join(", ")));
+            }
             text.push(';');
         }
         text
+    }
+}
+
+/// What sort of work a kind is, by its name.
+fn group(name: &str) -> &'static str {
+    if name.starts_with("draws") {
+        match name.matches(":Target").count() {
+            0 => "draws of depth alone",
+            1..=4 => "draws to a few targets",
+            _ => "draws of the scene's surfaces",
+        }
+    } else if name.starts_with("cs=") {
+        "compute programs"
+    } else if name.starts_with("our own") {
+        "our own"
+    } else if name.starts_with("structures") {
+        "structures for rays"
+    } else {
+        "copies, clears and the rest"
     }
 }
 
@@ -385,6 +418,16 @@ mod tests {
 
     /// Lists with work of two kinds: each has its time, the queue's is no more than from the first list's beginning to the last one's end, and a report
     /// begins anew.
+    #[test]
+    fn kinds_are_told_apart_by_the_sort_of_work() {
+        assert_eq!(group("draws  to [tex1:Depth tex1:Depth]"), "draws of depth alone");
+        assert_eq!(group("draws  to [tex1:Target tex2:Depth]"), "draws to a few targets");
+        assert_eq!(group("draws  to [a:Target b:Target c:Target d:Target e:Target f:Depth]"), "draws of the scene's surfaces");
+        assert_eq!(group("cs=34fb51b8a0312e82"), "compute programs");
+        assert_eq!(group("our own: DLSS"), "our own");
+        assert_eq!(group("copies"), "copies, clears and the rest");
+    }
+
     #[test]
     fn a_list_says_how_long_the_card_took_for_each_kind_of_work() {
         let Some(gpu) = Gpu::get() else { return };
