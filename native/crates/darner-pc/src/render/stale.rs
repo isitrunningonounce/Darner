@@ -45,10 +45,37 @@ pub(super) fn frame() -> Option<u32> {
     now.is_multiple_of(EVERY).then_some(now)
 }
 
-/// The frame's number, when it is time to look whether the card is full, and it is.
-pub(super) fn full() -> Option<u32> {
+/// How much room the card needs when [`LOOK`] frames have passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Need {
+    /// Less than `limit::SHORT` (768 MiB) is free: only what is surely [`over_with`] goes beside the card.
+    Short(u32),
+    /// Less than [`LEFT`] (256 MiB) is free: [`over_with`] goes first, then anything nobody wrote for [`OLD`].
+    Full(u32),
+}
+
+impl Need {
+    pub(super) fn now(self) -> u32 {
+        match self {
+            Need::Short(now) | Need::Full(now) => now,
+        }
+    }
+}
+
+/// The frame's number and how tight the card is, when it is time to look.
+pub(super) fn need() -> Option<Need> {
     let now = NOW.load(Relaxed);
-    (now.is_multiple_of(LOOK) && super::card::memory_to_fill().is_some_and(|[used, room]| used + LEFT > room)).then_some(now)
+    if !now.is_multiple_of(LOOK) {
+        return None;
+    }
+    let [used, room] = super::card::memory_to_fill()?;
+    if used + LEFT > room {
+        Some(Need::Full(now))
+    } else if used + super::limit::SHORT > room {
+        Some(Need::Short(now))
+    } else {
+        None
+    }
 }
 
 /// A size as the one it is counted with: the second set of pictures is rounded up to 32, 3840x2176 beside a frame of 3840x2160.
@@ -184,18 +211,29 @@ pub(super) fn count_most(these: &[&ID3D12Resource]) {
     rank(these, D3D12_RESIDENCY_PRIORITY_MAXIMUM);
 }
 
-/// One of those that may go beside the card: its bytes, when it was last written, and how often it came back from there.
+/// One of those that may go beside the card: its bytes, when it was last written, how often it came back from there,
+/// and whether [`over_with`] says it is surely no part of the picture any more.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Idle {
     pub(super) bytes: u64,
     pub(super) last: u32,
     pub(super) back: u32,
+    pub(super) over: bool,
 }
 
-/// Which of these go beside the card now: those nobody wrote for [`OLD`], the largest first. One that came back stays twice as long each time.
-pub(super) fn go_beside(all: &[Idle], now: u32) -> Vec<usize> {
-    let mut old: Vec<usize> = (0..all.len()).filter(|&i| now.saturating_sub(all[i].last) >= OLD << all[i].back.min(8)).collect();
-    old.sort_by_key(|&i| std::cmp::Reverse(all[i].bytes));
+/// Which of these go beside the card now: under [`Need::Short`], only what is [`over_with`]; under [`Need::Full`],
+/// [`over_with`] first and then any remaining textures nobody wrote for [`OLD`], the largest first within each group.
+/// Everything waits at least [`OLD`] frames (and twice as long each time it came back) so biome- or mode-specific
+/// frame-sized targets do not bounce across the bus after brief pauses.
+pub(super) fn go_beside(all: &[Idle], need: Need) -> Vec<usize> {
+    let (now, only_over) = (need.now(), matches!(need, Need::Short(_)));
+    let mut old: Vec<usize> = (0..all.len())
+        .filter(|&i| {
+            let t = all[i];
+            (!only_over || t.over) && now.saturating_sub(t.last) >= OLD << t.back.min(8)
+        })
+        .collect();
+    old.sort_by_key(|&i| (std::cmp::Reverse(all[i].over), std::cmp::Reverse(all[i].bytes)));
     let mut bytes = 0;
     old.retain(|&i| {
         let goes = bytes == 0 || bytes + all[i].bytes <= AT_A_TIME;
@@ -296,13 +334,37 @@ mod tests {
     #[test]
     fn the_largest_old_ones_go_beside_the_card_a_few_at_a_time() {
         const MIB: u64 = 1 << 20;
-        let idle = |mib: u64, ago: u32, back: u32| Idle { bytes: mib * MIB, last: NOW_IS - ago, back };
+        let idle = |mib: u64, ago: u32, back: u32| Idle { bytes: mib * MIB, last: NOW_IS - ago, back, over: false };
+        let full = Need::Full(NOW_IS);
         let all = [idle(8, OLD, 0), idle(60, OLD - 1, 0), idle(16, 2 * OLD, 0), idle(12, OLD, 0), idle(20, OLD, 1), idle(1, 9 * OLD, 0)];
-        assert_eq!(go_beside(&all, NOW_IS), [2, 3, 5], "32 MiB at a time, and what is written or came back lately stays");
-        assert_eq!(go_beside(&[idle(20, 2 * OLD, 1), idle(20, 2 * OLD, 2), idle(20, 4 * OLD, 2)], NOW_IS), [0]);
-        assert_eq!(go_beside(&[idle(127, OLD, 0), idle(1, OLD, 0)], NOW_IS), [0], "one goes however large it is");
-        assert_eq!(go_beside(&[idle(1, OLD, 0); 40], NOW_IS).len(), 16);
-        assert!(go_beside(&all[1..2], NOW_IS).is_empty());
+        assert_eq!(go_beside(&all, full), [2, 3, 5], "32 MiB at a time, and what is written or came back lately stays");
+        assert_eq!(go_beside(&[idle(20, 2 * OLD, 1), idle(20, 2 * OLD, 2), idle(20, 4 * OLD, 2)], full), [0]);
+        assert_eq!(go_beside(&[idle(127, OLD, 0), idle(1, OLD, 0)], full), [0], "one goes however large it is");
+        assert_eq!(go_beside(&[idle(1, OLD, 0); 40], full).len(), 16);
+        assert!(go_beside(&all[1..2], full).is_empty());
+    }
+
+    #[test]
+    fn over_with_goes_first_and_leaves_early_when_memory_is_short() {
+        const MIB: u64 = 1 << 20;
+        let idle = |mib: u64, ago: u32, back: u32, over: bool| Idle { bytes: mib * MIB, last: NOW_IS - ago, back, over };
+        let all = [
+            idle(28, 5 * OLD, 0, false),    // large static map (not over_with)
+            idle(10, OLD, 0, true),         // over_with texture eligible at OLD
+            idle(16, OLD - 1, 0, true),     // over_with but younger than OLD: stays to avoid short-pause bounce
+            idle(12, 2 * OLD, 0, true),     // larger over_with texture
+            idle(14, OLD, 1, true),         // over_with that returned once: needs 2 * OLD
+            idle(14, 2 * OLD, 1, true),     // over_with that returned once and waited 2 * OLD
+        ];
+        // Short (< 768 MiB): only over_with (>= OLD) leaves, largest first within AT_A_TIME (32 MiB).
+        assert_eq!(go_beside(&all, Need::Short(NOW_IS)), [5, 3], "14 + 12 MiB over_with; static map stays");
+        // Full (< 256 MiB): over_with still goes ahead of larger non-over_with static maps.
+        assert_eq!(go_beside(&all, Need::Full(NOW_IS)), [5, 3], "over_with fills budget before 28 MiB static map");
+        // With smaller over_with (10 MiB) + 28 MiB static map, over_with goes first and 28 MiB does not fit alongside it.
+        assert_eq!(go_beside(&[all[0], all[1]], Need::Full(NOW_IS)), [1]);
+        // Non-over_with never moves under Short, even if very old.
+        assert!(go_beside(&[all[0]], Need::Short(NOW_IS)).is_empty());
+        assert_eq!(go_beside(&[all[0]], Need::Full(NOW_IS)), [0]);
     }
 
     #[test]

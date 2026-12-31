@@ -454,8 +454,8 @@ impl Recorder {
     ///
     /// # Safety
     /// See [`Self::begin`].
-    pub(crate) unsafe fn move_pictures(&mut self, full: Option<u32>) {
-        let these = self.r.textures.moves(full);
+    pub(crate) unsafe fn move_pictures(&mut self, need: Option<super::super::stale::Need>) {
+        let these = self.r.textures.moves(need);
         // SAFETY: the caller's.
         if these.is_empty() || !unsafe { self.begin() } {
             return;
