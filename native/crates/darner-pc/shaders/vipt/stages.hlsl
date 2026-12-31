@@ -340,6 +340,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint index = id.y * gFull.x + id.x, n = 0u, at = 0u;
     uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
     float z = asfloat(g.x);
+    tileDepth(id.xy, lane, z);
     bool known = z > 0.0 && z < farFade;
     // The hint for these 64 pixels: that of one of them, each time another, or
     // one beside it, so that no edge of a box shows. A second for those of them
@@ -377,7 +378,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     if (known)
     {
         // The sun's pass came before the frame was counted.
-        Place o = place(id.xy, index, g, z, beamsAsked());
+        Place o = place(id.xy, index, g, z, beamsAsked(), true);
         Pixel s = o.s, c = o.c;
         float2 facetAt = 0;
         axes(gCam);
@@ -725,6 +726,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     header();
     if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
     leaves(group.xy, lane);
+    uint index = id.y * gFull.x + id.x, side = gTick & 1u;
+    uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
+    tileDepth(id.xy, lane, asfloat(g.x));
     GroupMemoryBarrierWithGroupSync();
     if (all(group.xy == 0u) && lane == 0u)
     {
@@ -735,11 +739,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         world.InterlockedAdd(OFF_CNT, min(world.Load(OFF_RAYS), RAYS), unused);
     }
     if (any(id.xy >= gFull)) return;
-    uint index = id.y * gFull.x + id.x, side = gTick & 1u;
-    uint4 g = world.Load4(OFF_FG + index * 16u);
     float z = asfloat(g.x);
     if (!(z > 0.0 && z < farFade)) { if (KEEP_PATHS) world.Store(pathAt(index, side) + 12u, 0u); return; }
-    Place o = place(id.xy, index, g, z, true);
+    Place o = place(id.xy, index, g, z, true, true);
     Pixel s = o.s, c = o.c;
     float top = clampMax * gLevel / max(gCam.exposure, 1e-20), away = 0.0, ends = 0.0, alone = 0.0, coatAway = 0.0;
     float3 light = 0, gleam = 0, other = 0;
@@ -1162,6 +1164,7 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     uint index = id.y * gFull.x + id.x;
     uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
     float z = asfloat(g.x);
+    tileDepth(id.xy, lane, z);
     bool known = z > 0.0 && z < farFade;
     if (known) { InterlockedMin(gsZlo, asuint(z)); InterlockedMax(gsZhi, asuint(z)); }
     axes(gCam);
@@ -1278,7 +1281,7 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     }
     GroupMemoryBarrierWithGroupSync();
     if (!known) return;
-    Place o = place(id.xy, index, g, z, true);
+    Place o = place(id.xy, index, g, z, true, true);
     gSeed = hash32(index + 0x7a3d5e91u) ^ hash32(gTick >> 10u);
     gDimension = 0u;
     uint at = choiceAt(index), n = slots(), what = 0u;
@@ -1706,10 +1709,11 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         gsRecAt[lane] = number != NO_LAMP ? min(world.Load(OFF_SLOT + number * 4u), 0xffffu) : 0xffffu;
     }
     [unroll] for (uint blank = 0; blank < 4u; blank++) gsTally[lane + 64u * blank] = 0u;
-    GroupMemoryBarrierWithGroupSync();
-    if (all(group.xy == 0u) && lane == 0u) world.Store3(OFF_SEEN + 16u * (gTick & 1u), uint3(gTick, gFull));
     uint index = id.y * gFull.x + id.x, side = gTick & 1u;
     uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
+    tileDepth(id.xy, lane, asfloat(g.x));
+    GroupMemoryBarrierWithGroupSync();
+    if (all(group.xy == 0u) && lane == 0u) world.Store3(OFF_SEEN + 16u * (gTick & 1u), uint3(gTick, gFull));
     float z = asfloat(g.x), away = 0.0;
     bool known = z > 0.0 && z < farFade;
     Place o = (Place)0;
@@ -1719,7 +1723,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     float shade_ = 1.0, wide = 1.0, top = clampMax * gLevel / max(gCam.exposure, 1e-20);
     if (known)
     {
-        o = place(id.xy, index, g, z, true);
+        o = place(id.xy, index, g, z, true, true);
         Pixel s = o.s;
         gSeed = hash32(index + 0x35b1c0e7u) ^ hash32(gTick >> 10u);
         gDimension = 0u;

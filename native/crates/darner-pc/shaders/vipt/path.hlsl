@@ -31,10 +31,29 @@ float depthAt(int2 q)
     // Negative coordinates become larger than any supported picture.
     return any(uint2(q) >= gFull) ? 0.0 : asfloat(world.Load(OFF_FG + (uint(q.y) * gFull.x + uint(q.x)) * 16u));
 }
-// The normal of the surface as drawn, from the nearer neighbours' places.
-float3 plane(int2 id, float3 p, float z, float3 n)
+// All 64 lanes of a picture tile already have their own depth. Fetch
+// only its four borders before the pass's existing group barrier. The
+// four corners of this 10 by 10 array are never read.
+groupshared float gsDepthTile[100];
+uint depthInTile(uint2 id) { return 11u + (id.y & 7u) * 10u + (id.x & 7u); }
+void tileDepth(uint2 id, uint lane, float z)
 {
-    float l = depthAt(id - int2(1, 0)), r = depthAt(id + int2(1, 0)), u = depthAt(id - int2(0, 1)), d = depthAt(id + int2(0, 1));
+    gsDepthTile[depthInTile(id)] = z;
+    if (lane < 32u)
+    {
+        int2 q = int2(lane & 7u, (lane & 8u) ? 8 : -1);
+        if (lane & 16u) q = q.yx;
+        gsDepthTile[11 + q.y * 10 + q.x] = depthAt(int2(id & ~7u) + q);
+    }
+}
+// The normal of the surface as drawn, from the nearer neighbours' places.
+float3 plane(int2 id, float3 p, float z, float3 n, bool tiled = false)
+{
+    uint at = depthInTile(uint2(id));
+    float l = tiled ? gsDepthTile[at - 1u] : depthAt(id - int2(1, 0));
+    float r = tiled ? gsDepthTile[at + 1u] : depthAt(id + int2(1, 0));
+    float u = tiled ? gsDepthTile[at - 10u] : depthAt(id - int2(0, 1));
+    float d = tiled ? gsDepthTile[at + 10u] : depthAt(id + int2(0, 1));
     bool right = r > 0.0 && (l <= 0.0 || abs(r - z) < abs(l - z)), down = d > 0.0 && (u <= 0.0 || abs(d - z) < abs(u - z));
     float3 across = viewRay(uint2(id + int2(right ? 1 : -1, 0)));
     float3 vertical = viewRay(uint2(id + int2(0, down ? 1 : -1)));
@@ -790,12 +809,12 @@ float frontOf(float thin) { return 1.0 - 0.6 * saturate(thin + thin); }
 float3 leafThrough(float thin) { return throughOf(thin) / 3.0 * float3(0.6, 1.3, 0.5); }
 // "asked": how far before the surface its rays start is known already, from
 // the sun's pass or from the one before.
-Place place(uint2 id, uint index, uint4 g, float z, bool asked)
+Place place(uint2 id, uint index, uint4 g, float z, bool asked, bool tiled = false)
 {
     Place o;
     Pixel s;
     s.green = 0.0; s.z = z; s.n = unpackNormal(g.y); s.p = viewRay(id) * z; s.back = -normalize(s.p);
-    s.g = plane(int2(id), s.p, z, s.n);
+    s.g = plane(int2(id), s.p, z, s.n, tiled);
     s.rough = roughnessAt(id, float(g.z & 127u) / 127.0);
     // Normal maps lean surfaces away from the eye: never quite.
     s.nv = dot(s.n, s.back);
