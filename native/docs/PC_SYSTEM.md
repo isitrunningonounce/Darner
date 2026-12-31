@@ -378,7 +378,7 @@ world does, would wait for seconds behind other programs and the driver's compil
 nothing. The process asks for waits as short as a millisecond, for its own pixels, and for full speed behind other windows. With `record_side` the
 engine's threads that record and send the drawing are as important as those of its jobs.
 
-`system/behind.rs`. How long those behind the others wait for a processor: a thread of ours stands as high as they do, wants to run every 20 ms, and the
+`system/behind.rs`, only with `DARNER_THREAD_WAITS=1` (running, it cost frame generation by our own pacing 6 % on four cores). How long those behind the others wait for a processor: a thread of ours stands as high as they do, wants to run every 20 ms, and the
 log's `system:` line says how late it did (`threads behind the others ran ...`) and what the program had of the processors meanwhile. If it is late by
 tens of milliseconds while no read is, the world comes late for want of a processor.
 

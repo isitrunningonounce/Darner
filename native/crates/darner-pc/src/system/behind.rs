@@ -22,8 +22,16 @@ static WAITS: Mutex<Vec<Duration>> = Mutex::new(Vec::new());
 /// What this program had of the processors since the last line.
 static HAD: Mutex<Meanwhile> = Mutex::new(Meanwhile::new());
 
-/// Begins, on a thread that stands at `rank`.
+/// Whether `DARNER_THREAD_WAITS` asks for it.
+fn asked(said: Option<&str>) -> bool {
+    said.is_some_and(|said| said.trim() == "1")
+}
+
+/// Begins, on a thread that stands at `rank`; only where asked for: with it running, frame generation by our own pacing was 6 % slower on four cores.
 pub(super) fn install(rank: i32) {
+    if !asked(std::env::var("DARNER_THREAD_WAITS").ok().as_deref()) {
+        return;
+    }
     let runs = move || {
         // SAFETY: this thread's own priority.
         unsafe { SetThreadPriority(GetCurrentThread(), rank) };
@@ -69,6 +77,11 @@ fn said(mut waits: Vec<Duration>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thread_runs_only_where_asked_for() {
+        assert!(!super::asked(None) && !super::asked(Some("0")) && !super::asked(Some("")) && super::asked(Some(" 1 ")));
+    }
 
     #[test]
     fn what_it_says_is_how_late_they_ran() {
