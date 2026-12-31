@@ -782,14 +782,19 @@ fn chevron_up(c: &mut Canvas, (cx, cy): (f32, f32), (w, h): (f32, f32), colour: 
 /// A pill cut in two: rounded at the left end only (`left_end`) or the right only, the
 /// colour running from `from` to `to` across it, over what is there by `alpha`; in pixels.
 fn half_pill(c: &mut Canvas, (x0, y0, x1, y1): (f32, f32, f32, f32), left_end: bool, (from, to): (Rgb, Rgb), alpha: f32) {
-    let r = (y1 - y0) / 2.0;
-    let at = |x: f32| mix(from, to, (x - x0) / (x1 - x0).max(1.0));
+    let w = (x1 - x0).max(0.0);
+    let r = ((y1 - y0) / 2.0).min(w / 2.0);
+    let at = |x: f32| mix(from, to, (x - x0) / w.max(1.0));
     if left_end {
         c.round_rect((x0, y0, x0 + 2.0 * r, y1), r, from, at(x0 + 2.0 * r), alpha, None);
-        c.shade((x0 + r, y0, x1, y1), at(x0 + r), to, alpha, alpha);
+        if x0 + r < x1 {
+            c.shade((x0 + r, y0, x1, y1), at(x0 + r), to, alpha, alpha);
+        }
     } else {
         c.round_rect((x1 - 2.0 * r, y0, x1, y1), r, at(x1 - 2.0 * r), to, alpha, None);
-        c.shade((x0, y0, x1 - r, y1), from, at(x1 - r), alpha, alpha);
+        if x0 < x1 - r {
+            c.shade((x0, y0, x1 - r, y1), from, at(x1 - r), alpha, alpha);
+        }
     }
 }
 
@@ -2122,6 +2127,27 @@ fn paint_scaled(
 #[cfg(test)]
 mod tests {
     use super::described;
+    use super::super::dfont::Canvas;
+    use super::half_pill;
+
+    /// The columns with anything painted in them.
+    fn columns(c: &Canvas) -> Vec<u32> {
+        (0..c.width).filter(|&x| (0..c.height).any(|y| c.pixel(x, y) != (0, 0, 0))).collect()
+    }
+
+    #[test]
+    fn a_narrow_half_pill_stays_in_its_place() {
+        for left_end in [true, false] {
+            for width in [2.0, 6.0, 12.0, 40.0] {
+                let mut c = Canvas::new(120, 32).unwrap();
+                c.clear((0, 0, 0));
+                half_pill(&mut c, (40.0, 6.0, 40.0 + width, 26.0), left_end, ((255, 255, 255), (255, 255, 255)), 1.0);
+                let painted = columns(&c);
+                assert!(!painted.is_empty(), "{width} wide, left end {left_end}: nothing");
+                assert!(painted.iter().all(|&x| (40..40 + width as u32).contains(&x)), "{width} wide, left end {left_end}: {painted:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_long_description_gives_way_to_the_notes_below_it() {

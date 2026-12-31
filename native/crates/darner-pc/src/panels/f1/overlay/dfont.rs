@@ -481,6 +481,9 @@ impl Canvas {
     /// what is there by `alpha`. In pixels.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::panels) fn round_rect(&mut self, (x0, y0, x1, y1): (f32, f32, f32, f32), radius: f32, left: Rgb, right: Rgb, alpha: f32, line: Option<f32>) {
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
         let (w, h) = (self.width as i32, self.height as i32);
         let r = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
         let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -677,7 +680,8 @@ impl Canvas {
     /// `(x0, y0)`..`(x0 + size, y0 + size)` with corners rounded by `radius`; greyed and
     /// dimmed when `dim`.
     pub(in crate::panels) fn image(&mut self, bgra: &[u8], side: u32, (x0, y0, size): (f32, f32, f32), radius: f32, dim: bool) {
-        if side == 0 || bgra.len() < (side * side * 4) as usize || size < 1.0 {
+        let need = (side as usize).saturating_mul(side as usize).saturating_mul(4);
+        if side == 0 || bgra.len() < need || size < 1.0 {
             return;
         }
         let (w, h) = (self.width as i32, self.height as i32);
@@ -824,5 +828,32 @@ pub(in crate::panels) const fn glyph(c: u8) -> [u8; 7] {
         b'?' => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0, 0b00100],
         b' ' => [0; 7],
         _ => [0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111],
+    }
+}
+
+#[cfg(test)]
+mod paint_tests {
+    use super::*;
+
+    #[test]
+    fn a_box_with_no_size_paints_nothing() {
+        for (x1, y1) in [(20.0, 30.0), (10.0, 30.0), (40.0, 10.0), (40.0, 4.0)] {
+            for line in [None, Some(2.0)] {
+                let mut c = Canvas::new(60, 40).unwrap();
+                c.clear((0, 0, 0));
+                c.round_rect((20.0, 10.0, x1, y1), 6.0, (255, 255, 255), (255, 255, 255), 1.0, line);
+                assert!(c.pixels().chunks_exact(4).all(|p| p[..3] == [0, 0, 0]), "to {x1}, {y1}, line {line:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_that_is_not_whole_is_not_painted() {
+        let mut c = Canvas::new(32, 32).unwrap();
+        c.clear((0, 0, 0));
+        // (65536 x 65536 x 4 is 0 in 32 bits.)
+        c.image(&[], 65536, (0.0, 0.0, 16.0), 0.0, false);
+        c.image(&[255; 12], 2, (0.0, 0.0, 16.0), 0.0, false);
+        assert!(c.pixels().chunks_exact(4).all(|p| p[..3] == [0, 0, 0]));
     }
 }
