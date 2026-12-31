@@ -265,6 +265,7 @@ pipeline is wanted or the driver's threads work, nor for 60 s after that (10 s f
 
 For 5.1 the engine asks Windows for loudspeakers at the sides. Where the set's rear pair is at the back (channel mask 0x3F), `darner-sound/src/backs.rs`
 hands them over as the back; Windows would spread them over the front as well. `DARNER_SOUND_BACKS=0` leaves them as they are.
+`DARNER_SOUND_LAYOUT=stereo` (or `5.1`) says which the engine is to mix, whatever Windows says: for speakers Windows counts that are not there.
 
 `DARNER_AUDIO_HEAP_LOCK=1` holds the block with the sounds' waves in memory (`darner-sound/src/memory.rs`).
 

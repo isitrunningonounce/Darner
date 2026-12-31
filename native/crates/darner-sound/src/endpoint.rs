@@ -74,7 +74,7 @@ unsafe fn begin_with(engines: Begin, this: *mut c_void, output: *mut c_void, wor
     let named = unsafe { IMMDevice::from_raw_borrowed(&output) };
     guard((), || rich_again(named));
     let there = guard(None, || named.and_then(speakers));
-    let worn = heard(worn, there);
+    let worn = heard(std::env::var("DARNER_SOUND_LAYOUT").ok().as_deref(), worn, there);
     let mut answer = begin(output, worn);
     if yes(answer) {
         tracing::info!("sound: plays on the output Windows names (worn on the head: {}, another than before: {})", yes(worn), yes(changed));
@@ -201,8 +201,15 @@ fn speakers(output: &IMMDevice) -> Option<u16> {
 
 /// Whether the engine is to take an output as worn on the head. Some sound cards say they are headphones and have six loudspeakers; the engine would
 /// give those two channels. Nobody wears six: what Windows mixes 5.1 for gets 5.1.
-fn heard(worn: u32, speakers: Option<u16>) -> u32 {
-    if speakers == Some(6) { 0 } else { worn }
+/// `said` is `DARNER_SOUND_LAYOUT`, for where Windows mixes for loudspeakers that are not there (2.1 set up as 5.1): `stereo` hands the engine an output
+/// worn on the head, which it gives two channels; `5.1` one that is not.
+fn heard(said: Option<&str>, worn: u32, speakers: Option<u16>) -> u32 {
+    match said.map(str::trim) {
+        Some(s) if s.eq_ignore_ascii_case("stereo") => 1,
+        Some("5.1") => 0,
+        _ if speakers == Some(6) => 0,
+        _ => worn,
+    }
 }
 
 /// What Windows mixes for and what the engine made of it: a player with more than two loudspeakers sees here which of the two left some out. (The
@@ -519,7 +526,10 @@ mod tests {
 
     #[test]
     fn six_loudspeakers_are_no_headphones() {
-        assert_eq!([heard(1, Some(6)), heard(0, Some(6)), heard(1, Some(2)), heard(1, Some(8)), heard(1, None), heard(0, Some(2))], [0, 0, 1, 1, 1, 0]);
+        let auto = |worn, speakers| heard(None, worn, speakers);
+        assert_eq!([auto(1, Some(6)), auto(0, Some(6)), auto(1, Some(2)), auto(1, Some(8)), auto(1, None), auto(0, Some(2))], [0, 0, 1, 1, 1, 0]);
+        // Said by the player, it goes before what Windows says; anything else is as if nothing was said.
+        assert_eq!([heard(Some(" Stereo "), 0, Some(6)), heard(Some("5.1"), 1, Some(2)), heard(Some("auto"), 1, Some(6))], [1, 0, 0]);
     }
 
     #[test]
