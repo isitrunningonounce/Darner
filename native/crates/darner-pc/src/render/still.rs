@@ -59,6 +59,8 @@ fn work() {
             None => {}
         }
         match watch.look(now, shown) {
+            // (A game that ends shows no more pictures. Only if that takes long is it worth a report.)
+            Some(Say::Stands(time)) if time < LONG && crate::system::ending::under_way() => {}
             Some(Say::Stands(time)) => {
                 // (The stacks first: what the rest asks for may be what one of them has.)
                 tracing::warn!("the picture has stood still for {:.1} s by now; this is where the threads are:", time.as_secs_f64());
