@@ -1007,6 +1007,8 @@
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "Kolik paprsků smí VIPT použít. Normal: doporučeno. Light: nejméně. High a Max: více paprsků, které jdou dál, a mnohem méně FPS. Výchozí: Normal. Platí hned.",
         "look.start.vipt_profile.label": "Profil VIPT",
+        "look.start.vipt_shadows.about": "Počítá sluneční stíny pomocí path tracingu. Po vypnutí zůstanou při osvětlení VIPT původní sluneční stíny hry. Ve výchozím stavu zapnuto. Platí ihned.",
+        "look.start.vipt_shadows.label": "Sluneční stíny VIPT",
         "look.start.vipt_split.about": "Levá polovina obrazu si nechá světlo hry, pravá má světlo VIPT. Stojí víc než samotný VIPT, protože karta počítá obojí. Shift + End udělá totéž při hraní. Výchozí: vypnuto. Platí hned.",
         "look.start.vipt_split.label": "VIPT: porovnat",
         "look.start.rr_raw.label": "Surové odrazy (Beer RR)",

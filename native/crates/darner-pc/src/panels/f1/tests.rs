@@ -137,6 +137,15 @@ fn what_vipt_s_key_turned_off_is_still_kept() {
     assert_eq!(stands(&s), (Some("1".into()), 0, true));
     extra::set(&mut s, vipt, 0);
     assert_eq!(stands(&s), (None, 0, false));
+    let shadows = extra::start("vipt_shadows").unwrap();
+    assert_eq!(extra::current(&s, shadows), 0);
+    extra::set(&mut s, shadows, 1);
+    assert_eq!(menu_value(&s.path, "vipt_shadows"), Some("0".into()));
+    assert_eq!(extra::current(&s, shadows), 1);
+    assert_eq!(stands(&s), (None, 0, false));
+    extra::set(&mut s, shadows, 0);
+    assert_eq!(menu_value(&s.path, "vipt_shadows"), None);
+    assert_eq!(extra::current(&s, shadows), 0);
 }
 
 #[test]

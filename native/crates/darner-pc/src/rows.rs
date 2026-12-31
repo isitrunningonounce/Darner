@@ -58,6 +58,7 @@ pub static ROWS: &[Row] = &[
     // (No variable: the menu alone turns it on, and says what it waits for.)
     Row { key: "vipt", var: None, does: Does::Now(&["0", "1"]) },
     Row { key: "vipt_profile", var: None, does: Does::Now(&["normal", "light", "high", "max"]) },
+    Row { key: "vipt_shadows", var: None, does: Does::Now(&["1", "0"]) },
     Row { key: "vipt_split", var: None, does: Does::Now(&["0", "1"]) },
     now("hair", "DARNER_PC_RENDER_HAIR", crate::render::hair::CHOICES),
     now("glass_color", "DARNER_GLASS_COLOR", &["0", "1"]),
@@ -145,6 +146,7 @@ pub fn set(key: &str, value: &str) -> bool {
         "water_filter" => render::smooth::ask_water(on),
         "vipt" => render::vipt::ask(on),
         "vipt_profile" => render::vipt::ask_profile(value),
+        "vipt_shadows" => render::vipt::ask_shadows(on),
         "vipt_split" => render::vipt::ask_split(on),
         "hair" => return render::hair::set(value),
         "glass_color" => render::glass::ask(on),

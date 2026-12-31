@@ -1008,6 +1008,8 @@
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "Quanti raggi può usare VIPT. Normal: consigliato. Light: il minimo. High e Max: più raggi che vanno più lontano e molti meno FPS. Predefinito: Normal. Effetto immediato.",
         "look.start.vipt_profile.label": "Profilo VIPT",
+        "look.start.vipt_shadows.about": "Calcola le ombre del sole con il path tracing. Disattiva per mantenere quelle del gioco con l'illuminazione VIPT. Attivo per impostazione predefinita. Effetto immediato.",
+        "look.start.vipt_shadows.label": "Ombre solari VIPT",
         "look.start.vipt_split.about": "La metà sinistra dell'immagine mantiene la luce del gioco, la destra ha quella di VIPT. Costa più di VIPT da solo, perché la scheda calcola entrambe. Maiusc + Fine fa lo stesso mentre giochi. Disattivato per impostazione predefinita. Effetto immediato.",
         "look.start.vipt_split.label": "VIPT: confronta",
         "look.start.rr_raw.label": "Riflessi grezzi (Beer RR)",

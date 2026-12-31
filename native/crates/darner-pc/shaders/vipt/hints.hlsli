@@ -92,9 +92,16 @@ uint hintOf(float3 at, float3 n, float away, uint up, bool make)
     return to;
 }
 uint hintAt(float3 at, float3 n, float away, bool make) { return hintOf(at, n, away, 0u, make); }
+// The boxes double in size 10, 20, 40 m away. On both sides of that some pixels go by the one size and
+// some by the next, others in each frame: each size gives a wall a little more or less light, and a line
+// across it went along with the camera. ("away" is how far a place is, not how deep in the picture: it
+// stays what it is when the camera only turns, and the cells of the light cache ask by it too.)
+#define HINT_BAND 0.5 // how wide that is, in doublings
+float hintFar(float away, uint turn) { return away * exp2(HINT_BAND * (float(hash32(turn ^ 0x5bd1e995u) >> 8) / 16777216.0 - 0.5)); }
 // The hint of a place, or of one beside it, if it knows enough; or that of all around.
 uint hintNear(float3 p, float3 n, float away, uint turn)
 {
+    away = hintFar(away, turn);
     float3 t, k; frame(n, t, k);
     uint level;
     float2 u = (float2(turn & 65535u, turn >> 16) / 65536.0 - 0.5) * (4.0 * cellSize(away, level));
@@ -175,13 +182,16 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint4 head = world.Load4(OFF_HINT + hint * 16u);
     bool now = head.x != 0u && gTick - head.y <= 1u;
     gsCame[lane] = 0u;
+    // What was kept and what the last frame found are in its steps: in today's from here on ("settings").
+    float step_ = asfloat(world.Load(120));
+    if (!(step_ > 0.0)) step_ = 1.0;
     if (now)
     {
         uint2 found = world.Load2(new_);
         gsCame[lane] = found.y;
         float2 had = head.z >= HINT_NEW ? 0.0 : float2(f16tof32(world.Load(at + 4u)), f16tof32(world.Load(at + 4u) >> 16));
         had.y = min(had.y, 512.0) * HINT_KEEP;
-        float many = had.y + float(found.y), mean = many > 0.0 ? (had.x * had.y + float(found.x) / 8.0) / many : 0.0;
+        float many = had.y + float(found.y), mean = many > 0.0 ? (had.x * had.y + float(found.x) / 8.0) / many * (step_ * step_) : 0.0;
         if (!isfinite(mean)) { mean = 0.0; many = 0.0; }
         gsTold[lane] = float2(mean, many);
         world.Store2(new_, 0u);
@@ -213,9 +223,9 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         uint cutAt = OFF_HINT_CUT + hint * 32u;
         uint4 cut = world.Load4(cutAt), kept = head.z >= HINT_NEW ? 0u : world.Load4(cutAt + 16u);
         if (!all(isfinite(asfloat(kept.xyz)))) kept = 0u;
-        float3 back = asfloat(kept.xyz), told = float3(cut.xyz) / 64.0;
+        float3 back = asfloat(kept.xyz) * step_, told = float3(cut.xyz) * (step_ / 64.0);
         float ways = float(cut.w), of_ = cutWays(kept.w);
-        float2 soon = cutSoon(kept.w);
+        float2 soon = cutSoon(kept.w) * float2(step_, 1.0);
         // Lamps that go on or off (992: how much changed just now): it is found
         // anew then, what is known at once much less.
         float changed = asfloat(world.Load(992));

@@ -149,12 +149,14 @@ float mirrorSpread(float rough)
 {
     return rough * rough * lerp(1.0, lerp(rough, 1.0, smoothstep(0.12, 0.3, rough)), SHARP);
 }
-// Where a way of the mirror goes, by its share.
-float3 mirrorWay(Pixel s, float2 u)
+// Where a way of the mirror goes, by its share. ("one": of those that do for light and
+// mirror both, which "counts" weighs by how wide the surface really spreads them.)
+float3 mirrorWay(Pixel s, float2 u, bool one = false)
 {
     float3 t = s.t, b = cross(s.t, s.n);
     if (s.much == 0.0) frame(s.n, t, b);
-    float3 h = facet(float3(dot(s.back, t), dot(s.back, b), s.nv), clamp(mirrorSpread(s.rough) * float2(1.0 + s.much, 1.0 - s.much), REFERENCE ? 0.0025 * (1.0 - SHARP) + 1e-5 : 1e-5, 1.0), u);
+    float2 a = one ? eachWay(s, s.alpha) : clamp(mirrorSpread(s.rough) * float2(1.0 + s.much, 1.0 - s.much), REFERENCE ? 0.0025 * (1.0 - SHARP) + 1e-5 : 1e-5, 1.0);
+    float3 h = facet(float3(dot(s.back, t), dot(s.back, b), s.nv), a, u);
     return reflect(-s.back, t * h.x + b * h.y + s.n * h.z);
 }
 // --------------------------------------------------------------------- paths
@@ -181,6 +183,28 @@ void axes(Camera c)
     float3 yz = cross(c.y, c.z), zx = cross(c.z, c.x), xy = cross(c.x, c.y);
     float det = 1.0 / dot(c.x, yz);
     gX = yz * det; gY = zx * det; gZ = xy * det;
+}
+// Hair in a mirror: its records have no picture and no colour. The head itself is often in
+// the title's picture too (the player's nearly always is), and its hair has one there.
+float3 hairColour(float3 p)
+{
+    if (!any(gZ != 0.0)) axes(gCam);
+    float3 sum = 0.0;
+    float n = 0.0, c = dot(p, gZ);
+    uint slot = world.Load(892);
+    if (c > 0.1 && slot != 0u && slot < 999999u && all(world.Load2(800) == gFull))
+    {
+        Texture2D<float4> t = ResourceDescriptorHeap[slot];
+        [loop] for (uint i = 0; i < 6u; i++)
+        {
+            float2 uv = (float2(dot(p, gX), -dot(p, gY)) + (rnd2() - 0.5) * 0.3) / c * 0.5 + 0.5;
+            if (any(uv <= 0.0) || any(uv >= 1.0)) continue;
+            uint2 q = min(uint2(uv * float2(gFull)), gFull - 1u);
+            float4 v = t[q];
+            if ((uint(255.0 * v.w) & 31u) == 6u && abs(depthAt(int2(q)) - c) < 0.4) { sum += v.rgb; n += 1.0; }
+        }
+    }
+    return n > 0.0 ? clamp(sum / n, 0.01, 0.6) : float3(0.08, 0.055, 0.04);
 }
 bool among(Pixel s, float3 o, float3 d, float u, out uint at)
 {
@@ -297,7 +321,7 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish)
     }
     if (dot(r, h.normal) <= 0.0) return light;
     gRays++;
-    Hit q = beyond(o, r, 0.003, reach);
+    Hit q = beyond(o, r, 0.0, reach);
     if (q.kind == 0u) return light + f * (rough < 0.35 ? skyFine(r) : skyLight(r));
     uint what, level;
     float foot = 0.01 + (0.05 + 0.5 * alpha) * q.t, size = cellSize(length(q.position), level);
@@ -306,6 +330,75 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish)
     Lit c = lightOn(q.position, q.normal, size, level);
     if (c.known) light += f * b * INV_PI * c.all;
     return light;
+}
+// What water shows to whoever looks at it in a mirror: the sky and what stands around it, off its
+// waves; the ground where it is shallow; its own colour where it is deep. "there": it was met. If
+// not it is the sea beyond all that the rays' scene holds, and only the sky is over it.
+#ifndef SEA_SLOPE
+#define SEA_SLOPE 0.11 // how steep its waves are
+#endif
+#define SEA_TAKES (float3(0.50, 0.07, 0.08) + 0.40) // as "under" has it (glass.hlsl)
+#ifndef SEA_OWN
+#define SEA_OWN float3(0.03, 0.09, 0.11) // what the deep sends back of the light that falls on it
+#endif
+bool ofWater(uint record) { return isWater(recordWord(record, 0)); }
+float3 sea(float3 p, float3 d, float t, bool there)
+{
+    uint4 sun = world.Load4(48);
+    float3 up = float3(0.0, 0.0, 1.0), l = asfloat(sun.xyz), day = 0.0;
+    if (sun.w && l.z > 0.0) day = asfloat(world.Load3(64)) * cloudAt(p + gCam.position - asfloat(world.Load3(80)));
+    float2 u = rnd2();
+    float lean = SEA_SLOPE * sqrt(-log(max(1.0 - u.x, 1e-4)));
+    float3 n = normalize(float3(lean * cos(2.0 * PI * u.y), lean * sin(2.0 * PI * u.y), 1.0)), r = reflect(d, n);
+    r = normalize(float3(r.xy, max(abs(r.z), 0.01)));
+    float k = 1.0 - saturate(max(-dot(d, n), 0.0)), f = 0.02 + 0.98 * k * k * k * k * k;
+    uint what, level;
+    Lit c = (Lit)0;
+    if (there)
+    {
+        float size = cellSize(length(p), level);
+        c = lightOn(p, up, size, level);
+    }
+    // The sun's glitter, as wide as the waves are steep. One ray says whether the sun gets there, for
+    // that and for what the cell does not know yet: a pool under a roof flashed as it came in sight.
+    float g = 0.0;
+    if (any(day > 0.0))
+    {
+        float3 h = normalize(l - d);
+        float a2 = SEA_SLOPE * SEA_SLOPE, e = h.z * h.z * (a2 - 1.0) + 1.0, m = 1.0 - saturate(dot(l, h));
+        g = min(a2 * INV_PI / (e * e) * 0.25 / max(-d.z, 0.05) * (0.02 + 0.98 * m * m * m * m * m), 8.0);
+        if (there && (g > 0.01 || !c.known) && !clear(p + up * 0.02, l, sunReach)) day = 0.0;
+    }
+    // Two ways: what it mirrors, and (from the water itself: some lies thin) the ground below.
+    float3 above = 0.0, own = SEA_OWN;
+    bool open_ = true;
+    [loop] for (uint i = 0; i < 2u && there && (i == 0u || t < 800.0); i++)
+    {
+        bool down = i != 0u;
+        float3 way = down ? refract(d, up, 0.75) : r;
+        gRays++;
+        Hit q = beyond(down ? p : p + up * 0.02, way, down ? 0.002 : 0.003, down ? 12.0 : min(reach, 600.0));
+        if (!q.kind) continue;
+        float foot = down ? 0.05 + 0.002 * t : 0.01 + 0.15 * q.t;
+        float3 b = albedo(q, foot, what);
+        if (down)
+        {
+            float3 left = exp(-SEA_TAKES * (2.0 * q.t));
+            own = own * (1.0 - left) + left * b;
+            continue;
+        }
+        open_ = false;
+        above = glow(q, r, foot);
+        float size = cellSize(length(q.position), level);
+        Lit e = lightOn(q.position, q.normal, size, level);
+        if (e.known) above += b * INV_PI * e.all;
+    }
+    if (open_) above = skyFine(r);
+    if (g > 0.01) above += day * (g / max(f, 0.02));
+    // All the light that falls on it.
+    float3 falls = c.all;
+    if (!c.known) falls = day * max(l.z, 0.0) + (open_ ? 0.5 * PI * (skyLight(up) + skyLight(normalize(float3(-l.xy, 0.5)))) : 0.0);
+    return f * above + (1.0 - f) * own * INV_PI * falls;
 }
 // What the place a way has met gives by itself: its glow, and all the light the
 // cache has there (true: the way ends). "spread" is how wide the ray is a metre
@@ -332,6 +425,8 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     // the cache has there. In corners, and where a mirror shows more than
     // the cells do, it looks itself for the sun and the lamps and goes on.
     bool wide = !FIRST(b) || spread >= 0.1, all_ = USE_CACHE && (gCoarse || (wide ? h.t > size * (1.0 + rnd()) : foot > size));
+    // (What a lit figure sends out itself is in no cell: "throughFigure", as the way goes on.)
+    if (!wide && all_ && besideFigure(h.position)) all_ = false;
     // Leaves with the sun behind them glow: it comes through, yellower.
     behind = 0.0;
     if (gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r)
@@ -354,6 +449,8 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
 // the cells, that go up and down each on its own. On a floor near a wall its foot came and went
 // in patches as large as they are. ("goOn" sets it lower; panes and water are as they were.)
 #define SOFT_MIRROR 0.02
+#define FIGURE_THIN 0.5 // ("throughFigure")
+float throughOf(float thin);
 static float gSoft = 0.1;
 bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 light, out float3 o, out float3 d)
 {
@@ -376,7 +473,11 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
     gWorth = REFERENCE ? 0.0 : lum(through) * INV_PI * gCam.exposure / gLevel;
     gPlain = b == 0u && spread < 0.1;
     light += through * INV_PI * direct<2>(h.position, h.normal, h.normal, shown_ ? 2u : 1u, min(close * close, 1.0), false);
-    if (gPlain) light += through * INV_PI * drawnLight(h.position, h.normal);
+    if (gPlain)
+    {
+        float3 skin, e = drawnLight(h.position, h.normal, skin);
+        light += through * INV_PI * (e + skin * throughOf(FIGURE_THIN)); // (as "throughFigure")
+    }
     gWorth = 0.0; gPlain = false;
     if (b + 1u >= bounces) return false;
     if (shown_)
@@ -402,6 +503,22 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
     d = cosineSample(h.normal, rnd2());
     return true;
 }
+// What the lamp inside of a large lit figure ("figureAround") sends out through its skin: the title
+// lights it so where the picture shows it, and in the water it was black. A ray does not know how
+// thin a skin is: the bears' own.
+float3 throughFigure(Hit h)
+{
+    float3 e = 0.0;
+    [loop] for (uint k = 0; k < gFigures; k++)
+    {
+        float3 l; float dist;
+        uint i = world.Load(figureAt(k));
+        if (i < world.Load(OFF_FAR + 4u) && (world.Load(OFF_LAMP + i * LAMP_SIZE + 76u) & 1u)) continue; // (those of vehicles)
+        float3 v = lampLight(i, h.position, -h.normal, l, dist);
+        if (dist < FIGURE_WIDE && any(v > 0.0) && all(isfinite(v)) && onFigure(h.position + l * dist, -l, dist)) e += v;
+    }
+    return e * (throughOf(FIGURE_THIN) * INV_PI);
+}
 // The light that comes to "o" from "d": what is there, what shines on it, and
 // on from there; or, if "met", the light a way still finds from "h" on. "face"
 // is which way the place faces that it comes from.
@@ -410,12 +527,27 @@ float3 lead(Hit h, bool met, float3 through, float3 o, float3 d, float start, fl
     float3 light = 0.0;
     away = 10000.0; face = -d;
     gCoarse = false;
+    float sole = 0.0;
     [loop] for (uint b = 0; b < bounces; b++)
     {
+        bool shows = met || FIRST(b), ends = false;
         if (!met)
         {
             gRays++;
-            h = beyond(o, d, start, reach);
+            gMirror = FIRST(b) && spread < 0.1;
+            uint lift;
+            h = fromFloor(o, d, 0.0, start, reach, sole, lift);
+            gMirror = false;
+#ifdef SHOWS_SEA
+            bool mirrors = gSea;
+            gSea = false; // (only what it shows itself ends at water)
+            if (FIRST(b) && mirrors && (h.kind ? ofWater(h.record) : d.z < 0.0))
+            {
+                if (h.kind) { away = h.t; face = h.normal; }
+                light += through * sea(h.kind ? h.position : o + d * reach, d, h.t, h.kind != 0u);
+                break;
+            }
+#endif
             if (h.kind == 0u)
             {
                 if (!FIRST(b) || !gDark) light += through * (FIRST(b) && spread < 0.1 ? skyFine(d) : skyLight(d));
@@ -424,14 +556,18 @@ float3 lead(Hit h, bool met, float3 through, float3 o, float3 d, float start, fl
             }
             if (FIRST(b)) { away = h.t; face = h.normal; if (spread < 0.1) h.normal = rounded(h, d); }
             float3 behind;
-            bool ends = meet(h, d, b, spread, through, light, behind);
+            ends = meet(h, d, b, spread, through, light, behind);
             if (any(behind > 0.0) && clear(h.position - h.normal * 0.012, asfloat(world.Load3(48)), sunReach)) light += behind;
-            if (ends) break;
         }
+        if (shows && gFigures) light += through * throughFigure(h);
+        if (ends) break;
         met = false;
         if (!onward(h, b, spread, through, light, o, d)) break;
         gCoarse = !REFERENCE;
-        start = 0.003;
+        // (From 12 mm off what was met. With 3 more of them left out, a way down from the foot of a
+        // thing went past the floor it stands on, and the sky or the room below shone in.)
+        start = 0.0;
+        sole = -0.012 * h.normal.z; // (it is above the floor itself, but a face that looks down puts the start lower)
     }
     return light;
 }
@@ -769,7 +905,7 @@ void paths(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         Pixel s = o.s, c = o.c;
         float start = s.person ? 0.03 : 0.0, top = clampMax * gLevel / max(gCam.exposure, 1e-20);
         float3 light = 0, gleam = 0, other = 0;
-        float away = 0.0, coatAway = 0.0;
+        float away = 0.0, ends = 0.0, alone = 0.0, coatAway = 0.0;
         float2 facetAt = 0;
         axes(gCam);
         gSeed = hash32(index + 0x2f6b2c1du) ^ hash32(gTick >> 10u);
@@ -804,7 +940,7 @@ void paths(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
                 d = cosineSample(s.n, u);
                 if (o.one && rnd() < 0.5)
                 {
-                    d = mirrorWay(s, facetAt);
+                    d = mirrorWay(s, facetAt, true);
                 }
                 float lobe;
                 part = counts(s, d, o.one, lobe);
@@ -818,7 +954,9 @@ void paths(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
                 // The way it mirrors.
                 if (rest) facetAt = rnd2();
                 d = mirrorWay(s, facetAt);
-                float nl = dot(d, s.n);
+                float nl = dot(d, s.n), low = dot(d, s.g);
+                // (as in "aim")
+                if (nl > 0.0 && low < 0.01) { d = normalize(d + s.g * (0.01 - low)); nl = dot(d, s.n); }
                 go = (mode & 4u) && nl > 0.0 && dot(d, s.g) > -0.02;
                 spread = MIRROR_PIXEL + 0.5 * mirrorSpread(s.rough);
                 weight = shadowing(s, d);
@@ -855,7 +993,8 @@ void paths(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             {
                 float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
                 light += seen;
-                gleam += bounded(came * shiny, 4.0 * top); away += first;
+                gleam += bounded(came * shiny, 4.0 * top);
+                if (o.one) { away += 1.0 / max(first, 1e-3); ends += 1.0; } else alone = first;
                 if (o.keep && value > 0.0)
                 {
                     float3 whole_ = came * value;
@@ -869,10 +1008,11 @@ void paths(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
                     }
                 }
             }
-            else if (kind == 1u) { gleam += seen; away += first; }
+            else if (kind == 1u) { gleam += seen; away += 1.0 / max(first, 1e-3); ends += 1.0; }
             else { other = seen; coatAway = first; }
         }
-        light /= float(many); gleam /= float(many); away /= float(many);
+        light /= float(many); gleam /= float(many);
+        away = away > 0.0 ? ends / away : alone; // (as in "settle")
         if (rest && o.one) away = far;
         if (o.keep)
         {
@@ -934,13 +1074,14 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
         if (s.person) gleam = bounded(gleam, 6.0 * float(gsMirrored) / (256.0 * float(max(gsPeople, 1u))) * gLevel / gCam.exposure);
         // The rays did not meet what only the title's measure knows of: grass
         // on their way, hair and folds, the small holes of rough things.
-        // ("lacks": of what the rays' scene has it counts by the setting alone.)
-        float part = float(shades >> 20) / 100.0, left = pow(max(veil(s, open, wide), 1e-3), lacks ? 1.0 : lerp(part * smoothstep(0.2, 0.55, s.rough), 1.0, s.green));
+        // ("lacks": of what the rays' scene has it counts by the setting alone. Smooth
+        // things have a way of their own, that finds what is before them: never there.)
+        float part = lacks ? 1.0 : float(shades >> 20) / 100.0, left = pow(max(veil(s, open, wide), 1e-3), lerp(part * smoothstep(0.2, 0.55, s.rough), 1.0, s.person ? 1.0 : s.green));
         // The other side of a leaf, or the layer on top.
         float3 third = 0.0;
         if (o.coat)
         {
-            float over = pow(max(veil(o.c, open, wide), 1e-3), lacks ? 1.0 : part * smoothstep(0.2, 0.55, o.c.rough));
+            float over = pow(max(veil(o.c, open, wide), 1e-3), part * smoothstep(0.2, 0.55, o.c.rough));
             // Velvet glances all around: the light there does for it, lamps' and all.
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }
@@ -1114,9 +1255,22 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     uint2 pixel = min(uint2((float2(id.xy) + u) / grid * float2(gFull)), gFull - 1u);
     float near = fogDepth(float(id.z)), z = fogDepth(float(id.z) + rnd()), ground = depthAt(int2(pixel));
     float4 now = past;
-    // Well behind what is seen no light is asked for. Each cell has its turn
-    // every other frame, unless it is new.
-    if ((ground <= 0.0 || near < 1.25 * ground) && (past.w < 2.0 || ((id.x ^ id.y ^ id.z ^ gTick) & 1u)))
+    // Well behind what is seen no light is asked for. But "fogLight" reads a cell half a cell beyond its sides too:
+    // where the roof of a house hides it here and the sky is open next to that, it is asked from there. (Other points
+    // each frame, over all that is read from: through a narrow opening some of them see.)
+    bool seen = ground <= 0.0 || near < 1.25 * ground;
+    [loop] for (uint k = 0u; k < 8u && !seen; k++)
+    {
+        uint a = k + (k >= 4u ? 1u : 0u);
+        uint2 q = uint2(clamp((float2(id.xy) + (float2(a % 3u, a / 3u) + u) * 0.6667 - 0.5) / grid * float2(gFull), 0.0, float2(gFull) - 1.0));
+        float there = depthAt(int2(q));
+        if (there <= 0.0 || near < 1.25 * there) { seen = true; pixel = q; ground = there; }
+    }
+    // What nobody sees is forgotten within some 50 frames, slower than what is seen now and then learns. It kept the
+    // light it had for good: that of the day, or of a flash, came back at night as a bright rim of haze around whatever hid it.
+    if (!seen) now = past.w > 0.25 ? float4(past.rgb, past.w - 0.25) : 0.0;
+    // Each cell has its turn every other frame, unless it is new.
+    else if (past.w < 2.0 || ((id.x ^ id.y ^ id.z ^ gTick) & 1u))
     {
         if (ground > 0.0) z = min(z, 0.97 * ground);
         float up = 1.0 - 2.0 * way.x, r = sqrt(max(1.0 - up * up, 0.0)), phi = 6.28318530718 * way.y, first;
@@ -1197,7 +1351,9 @@ void farKeep(uint3 id : SV_DispatchThreadID)
     if (n >= LOTS) return;
     uint at_ = lotAt(to, n);
     world.Store4(at_, a);
-    world.Store4(at_ + 16u, world.Load4(at + 16u));
+    uint4 b = world.Load4(at + 16u);
+    b.w &= 3u; // (whether a figure is around it is asked again: "drawnLight")
+    world.Store4(at_ + 16u, b);
     world.Store4(at_ + 32u, world.Load4(at + 32u));
     world.Store4(at_ + 48u, uint4(c.xyz, c.w + 1u));
     world.Store4(at_ + 64u, world.Load4(at + 64u));

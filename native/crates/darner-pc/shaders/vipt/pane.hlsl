@@ -7,6 +7,9 @@
 // camera of the last one, so this one's is kept beside it.
 // With -DWATER the same for sr_denoising:CS_TemporalResolve2_Water
 // (9a33a94e28209a2f), the last step of what the title's water mirrors.
+// Where the host hands the title's reflections on as they were traced, other programs
+// stand in their place: 1069ceb574bc92ca for the glass, whose registers get the same
+// names (registers.txt), and 441c0b3940ddfa2d for the water (-DWATER -DRAW).
 #include "shared.hlsli"
 #include "starts.hlsli"
 #ifndef NUMBERS
@@ -30,9 +33,12 @@ ByteAddressBuffer lists : register(t252, space1);
 
 #if defined(PUT) && defined(WATER)
 #ifdef RAW
-// Darner: behind the title's resolve of this frame's rays alone (441c0b3940ddfa2d), which is handed both views and no list.
+// (That one writes as the glass's does, not through the list.)
 RWTexture2D<float4> itsFloat : register(u0, space2);
 RWTexture2D<float4> itsPacked : register(u1, space2);
+#else
+#define itsFloat its
+#define itsPacked its
 #endif
 [numthreads(8, 8, 1)]
 void waterPut(uint3 id : SV_DispatchThreadID)
@@ -51,7 +57,7 @@ void waterPut(uint3 id : SV_DispatchThreadID)
 #ifndef RAW
     uint slot = lists.Load(((ud[1].y >> 5) << 2) + (packed ? 72u : 64u)) & 0xfffffffu;
     if (slot == 0u || slot >= 999999u) return;
-    RWTexture2D<float4> itsFloat = ResourceDescriptorHeap[slot], itsPacked = ResourceDescriptorHeap[slot];
+    RWTexture2D<float4> its = ResourceDescriptorHeap[slot];
 #endif
     if (packed) itsPacked[id.xy] = asfloat(v.x).xxxx;
     else
@@ -109,17 +115,41 @@ void waterBegin()
     world.Store(G(180), 0u);
     world.Store(G(184), world.Load(0)); // whose frame it is, for rr/convert.rs
 }
+#ifdef RAW
+// The water's last step is not given which way it faces there. The title reads that where it
+// readies the water's own rays (049459e0c78e0d50, 11276d0c8bbe180a): behind those it is kept
+// in the half that is this frame's once waterBegin has counted it. 208: which count that is,
+// and the picture's size, so that none of another frame or view is taken for it. (A build may not
+// hand those passes the constants that say the size: "gleamForm", instead.hlsl.)
+[numthreads(8, 8, 1)]
+void waterFacing(uint3 id : SV_DispatchThreadID)
+{
+    uint2 form = world.Load2(OFF_FORM + 12u), size = uint2(form.y & 65535u, form.y >> 16);
+    if (form.x != MAGIC || size.x * size.y > PIXELS) size = 0u;
+    uint turn = world.Load(G(0)) + 1u;
+    if (all(id.xy == 0u)) world.Store2(G(208), uint2(turn, size.x | size.y << 16));
+    if (any(id.xy >= size)) return;
+    uint4 v = uint4(facing.Load(int3(id.xy, 0)) * 255.0 + 0.5);
+    world.Store(G(256) + ((turn & 1u) * PIXELS + id.y * size.x + id.x) * 8u, v.x | v.y << 8 | v.z << 16 | v.w << 24);
+}
+#endif
 [numthreads(8, 8, 1)]
 void waterInputs(uint3 id : SV_DispatchThreadID)
 {
     uint2 size = outSize();
     if (any(id.xy >= size)) return;
     float d = deep.Load(int3(id.xy, 0)).x;
+#ifdef RAW
+    uint turn = world.Load(G(0)), at = G(256) + ((turn & 1u) * PIXELS + id.y * size.x + id.x) * 8u, v = world.Load(at);
+    bool here = d > 0.0 && (v >> 31) && all(world.Load2(G(208)) == uint2(turn, size.x | size.y << 16));
+    world.Store2(at, here ? uint2(v & 0x3fffffffu, asuint(d)) : 0u);
+#else
     uint4 v = uint4(facing.Load(int3(id.xy, 0)) * 255.0 + 0.5);
     // (128: its upper side; from below the title's stays)
     bool here = d > 0.0 && (v.w & 128u);
     world.Store2(G(256) + ((world.Load(G(0)) & 1u) * PIXELS + id.y * size.x + id.x) * 8u,
         here ? uint2(v.x | v.y << 8 | v.z << 16 | (v.w & 63u) << 24, asuint(d)) : 0u);
+#endif
 }
 #else
 Texture2D<float4> layer : register(t6, space2);

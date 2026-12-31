@@ -918,6 +918,7 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("normal", "Normal"), ("light", "Light"), ("high", "High"), ("max", "Max")],
         first: None,
     },
+    Start { key: "vipt_shadows", store: Store::Menu, values: ON_OFF, first: None },
     Start { key: "vipt_split", store: Store::Menu, values: OFF_ON, first: None },
     // The glass of one beer bottle gets the numbers its material lacks (`crate::render::glass`): off by default, at once.
     Start { key: "glass_color", store: Store::Menu, values: OFF_ON, first: Some("DARNER_GLASS_COLOR") },

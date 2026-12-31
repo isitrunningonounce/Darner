@@ -172,13 +172,13 @@ impl Recorder {
                 hash::GLEAM_RAW => &[("putGleamRaw", every)],
                 hash::GLEAM_BLUR => &[("putGleamB", every)],
                 hash::CONES => &[("wideCone", every)],
-                hash::PROBES | hash::TILES if HERE.split() => return false,
+                hash::PROBES if HERE.split() => return false,
                 hash::PROBES => &[("noProbes", [64, 32, 1])],
-                hash::TILES => &[("noTiles", [1, 1, 1])],
+                hash::TILES => tracer::mirror_jobs(crate::render::rr::raw(), HERE.split()),
                 hash::LAMP_TILES => &[("lampsNone", [1, 1, 1]), ("lampsKnown", [16, 1, 1]), ("lampsTaken", [60, 34, 1])],
                 _ => return false,
             };
-            self.vipt_beside(&tracer, pipe, program, jobs)
+            !jobs.is_empty() && self.vipt_beside(&tracer, pipe, program, jobs)
         }
     }
 
@@ -194,6 +194,19 @@ impl Recorder {
             self.set(&list, 1, beside.world, Kind::Unordered, tracer.world_at());
             // The bindings above can be recorded by a worker. Finish them before direct barriers and dispatches.
             self.flush_offload();
+            if program == hash::MATERIALS {
+                // Optional shared lamp colours, one float4 per entry. A missing, non-buffer
+                // or short view must not make us read beyond it. Word 15 is otherwise zero.
+                if let Some(WordsAt::Constants { param }) = beside.plan.stages[0].words.as_ref().map(|w| w.at) {
+                    let entries = match self.says(pipe, 0, 61) {
+                        Some(Says::Shader { .. } | Says::Placed { unordered: false, .. }) => {
+                            self.bytes_said(pipe, 0, 61).map_or(0, |(_, bytes)| (bytes / 16).min(248) as u32)
+                        }
+                        _ => 0,
+                    };
+                    list.SetComputeRoot32BitConstants(param, 1, (&raw const entries).cast(), 15);
+                }
+            }
             self.tracker.emit(&list);
             tracer::all_is_seen(&list);
             for (name, state, [x, y, z]) in beside.runs(jobs) {
@@ -298,11 +311,12 @@ impl Recorder {
     unsafe fn vipt_sun(&mut self, tracer: &Tracer, groups: [u32; 2], frames: u64) -> bool {
         let r = self.shared();
         let Ok(scenes) = HERE.scenes(&r.rays, frames).inspect_err(|why| r.why(&format!("VIPT, the sun: {why}"))) else { return false };
-        let words = settings::sun_words(HERE.profile(), scenes.second, HERE.split(), HERE.seconds(), groups);
+        let cast = HERE.shadows.load(std::sync::atomic::Ordering::Relaxed);
+        let words = settings::sun_words(HERE.profile(), scenes.second, HERE.split(), cast, HERE.seconds(), groups);
         // SAFETY: the caller's.
         unsafe {
             let list = self.vipt_ours(tracer, &scenes, &words);
-            self.vipt_steps(tracer, &list, |steps| steps.sun(groups));
+            self.vipt_steps(tracer, &list, |steps| steps.sun(groups, cast));
         }
         HERE.counts.count(&HERE.counts.sun);
         true

@@ -98,6 +98,7 @@ const PROGRAMS: &[(&str, &str, &str, &[&str])] = &[
     ("instead", "putGleam", "putGleamB", &["-DGLEAM", "-DBLUR"]),
     ("instead", "wideCone", "wideCone", &["-DCONE"]),
     ("instead", "noProbes", "noProbes", &["-DPROBES"]),
+    ("instead", "gleamForm", "gleamForm", &["-DFORM"]),
     ("instead", "noTiles", "noTiles", &["-DTILES"]),
     ("instead", "lampsNone", "lampsNone", &["-DLAMPS", "-DTABLES"]),
     ("instead", "lampsKnown", "lampsKnown", &["-DLAMPS", "-DTABLES"]),

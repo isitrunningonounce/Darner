@@ -13,7 +13,7 @@
 //! own light stays, whole, and F1 and the log say what is missing: [`Here::turn`] looks each frame at what lasts, [`Here::begins`] and [`Here::scenes`]
 //! at the frame itself. What of the engine's own light ours replaces is only left out in frames whose light is ours ([`Here::runs`]).
 //!
-//! After VIPT 0.4.0 by noasden (`NOTICE.md`), whose shaders these are; there it is a mod that listens to Direct3D from outside.
+//! After VIPT 0.4.1 by noasden (`NOTICE.md`), whose shaders these are; there it is a mod that listens to Direct3D from outside.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -34,7 +34,7 @@ pub(in crate::render) mod settings;
 mod world;
 
 pub(in crate::render) use tracer::Tracer;
-pub(crate) use settings::{ask, ask_profile, ask_split, off_for_now, on, owe, seen, split};
+pub(crate) use settings::{ask, ask_profile, ask_shadows, ask_split, off_for_now, on, owe, seen, split};
 use settings::{PROFILES, Profile};
 
 /// So many frames may lie between what one list of the engine's says and another uses: those of two frames are recorded side by side.
@@ -95,6 +95,7 @@ impl Counts {
 
 struct Making {
     level: usize,
+    started: Instant,
     /// Set: nobody wants it any more.
     given_up: Arc<AtomicBool>,
     thread: JoinHandle<Result<Tracer, String>>,
@@ -124,6 +125,7 @@ struct Last {
     /// So many in a row were of that size.
     times: u32,
     profile: usize,
+    shadows: bool,
 }
 
 /// The game's clock went to another hour then, and what was kept went so many times since.
@@ -149,6 +151,7 @@ pub(super) struct Here {
     jumped: Mutex<Option<Jumped>>,
     /// The left half of this frame stays the engine's ([`settings::split`], looked at once a frame: what is left out and what the programs are told go together).
     split: AtomicBool,
+    pub(in crate::render) shadows: AtomicBool,
     /// Width before DLSS of a comparison RR just finished. Taken once by the window, never by a generated picture.
     compared: AtomicU32,
     /// The last frame whose light was ours, plus one (0: the engine's is).
@@ -228,7 +231,8 @@ pub(crate) fn status() -> String {
         return if settings::seen() && crate::panels::end_is_free() { "Off now. End turns it on again" } else { "Off" }.into();
     }
     if HERE.ran.load(Relaxed) != 0 {
-        return format!("On: {}", HERE.profile().name);
+        let [w, h] = HERE.picture().unwrap_or_default();
+        return format!("On: {} at {w} x {h}", HERE.profile().name);
     }
     match &*held(&HERE.why) {
         Some(why) => format!("Not yet: {why}"),
@@ -249,10 +253,11 @@ impl Here {
             tracer: Mutex::new(None),
             house: Mutex::new(House { making: None, old: Vec::new(), refused: None, idle: None }),
             named: Mutex::new(None),
-            last: Mutex::new(Last { size: [0; 2], times: 0, profile: 0 }),
+            last: Mutex::new(Last { size: [0; 2], times: 0, profile: 0, shadows: true }),
             clock: AtomicU32::new(0),
             jumped: Mutex::new(None),
             split: AtomicBool::new(false),
+            shadows: AtomicBool::new(true),
             compared: AtomicU32::new(0),
             ran: AtomicU64::new(0),
             water: AtomicU64::new(0),
@@ -351,6 +356,7 @@ impl Here {
     /// Once a frame: memory and programs come when they are wanted and go when they are not.
     fn turn(&self, r: &Renderer) {
         self.split.store(settings::split(), Relaxed);
+        self.shadows.store(settings::shadows(), Relaxed);
         let mut house = held(&self.house);
         house.old.retain(|(since, _)| !r.lists.through(*since));
         looks::tell(&self.looks, |since| r.lists.through(since));
@@ -384,6 +390,9 @@ impl Here {
                     let refused = house.refused.as_ref().filter(|r| r.0 == *level).map(|r| r.1.clone());
                     let why = match (refused, have) {
                         (Some(why), _) => format!("the card or its driver refused it ({why})"),
+                        (None, _) if house.making.as_ref().is_some_and(|m| m.started.elapsed() >= Duration::from_secs(300)) => {
+                            "still preparing after five minutes. Check video memory or try a smaller render size".into()
+                        }
                         (None, None) => "its programs are being made: longer the first time".into(),
                         (None, Some(_)) => "it makes room for a larger picture".into(),
                     };
@@ -474,8 +483,9 @@ impl Here {
         }
         let profile = settings::profile();
         let mut last = held(&self.last);
-        let same = last.size == size && last.profile == profile;
-        *last = Last { size, profile, times: if last.size == size { last.times.saturating_add(1) } else { 1 } };
+        let shadows = self.shadows.load(Relaxed);
+        let same = last.size == size && last.profile == profile && last.shadows == shadows;
+        *last = Last { size, profile, shadows, times: if last.size == size { last.times.saturating_add(1) } else { 1 } };
         // (The programs see themselves that a picture has another size than the last one.)
         let anew = self.hour_is_new(Instant::now()) | !same | !self.runs(frames);
         if anew {
@@ -599,7 +609,7 @@ fn make(device: &ID3D12Device, level: usize) -> Making {
         tracing::info!("VIPT: {} after {} ms", if made.is_ok() { "made" } else { "broken off" }, began.elapsed().as_millis());
         made
     };
-    Making { level, given_up, thread: std::thread::spawn(work) }
+    Making { level, started: Instant::now(), given_up, thread: std::thread::spawn(work) }
 }
 
 #[cfg(test)]

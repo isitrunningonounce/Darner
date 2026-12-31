@@ -1010,6 +1010,8 @@
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "VIPT 可以使用多少光線。Normal：建議。Light：最少。High 和 Max：光線更多、更遠，FPS 會低很多。預設 Normal。立即生效。",
         "look.start.vipt_profile.label": "VIPT 設定檔",
+        "look.start.vipt_shadows.about": "使用路徑追蹤計算日照陰影。關閉後，VIPT 照明將保留遊戲原有的日照陰影。預設開啟，立即生效。",
+        "look.start.vipt_shadows.label": "VIPT 日照陰影",
         "look.start.vipt_split.about": "畫面左半邊保留遊戲自己的光照，右半邊使用 VIPT 的光照。顯示卡要同時計算兩者，因此比單獨使用 VIPT 更重。遊戲中按 Shift + End 效果相同。預設關閉。立即生效。",
         "look.start.vipt_split.label": "VIPT：對比",
         "look.start.rr_raw.label": "原始反射 (Beer RR)",

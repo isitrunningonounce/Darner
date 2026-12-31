@@ -50,6 +50,13 @@ void materials()
     world.Store3(OFF_WORN + 48u, uint3(bufferOf(31u), lists.Load((ud[1].x >> 5u << 2u) + 372u)));
     // How the pictures of moving signs, and the cells of sheets of pictures, lie.
     world.Store2(OFF_MOVES, bufferOf(47u));
+    // Darner validates this optional buffer on this dispatch. An absent palette
+    // must not turn a sign black or name an unrelated view in the heap.
+    uint entries = ud[3].w;
+    uint2 palette = 0u;
+    if (entries) palette = bufferOf(61u);
+    if (palette.x == 606782u || palette.x >= 999999u) entries = 0u;
+    world.Store3(OFF_SHARED, uint3(palette, entries));
     world.Store(OFF_MOVES + 16u, scene.Load(1544u + hour.y));
     world.Store(976, 1u);
 }

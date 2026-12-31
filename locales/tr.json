@@ -1008,6 +1008,8 @@
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "VIPT'nin kaç ışın kullanabileceği. Normal: önerilir. Light: en az. High ve Max: daha uzağa giden daha çok ışın ve çok daha az FPS. Varsayılan: Normal. Hemen geçerli olur.",
         "look.start.vipt_profile.label": "VIPT profili",
+        "look.start.vipt_shadows.about": "Güneş gölgelerini yol izleme ile hesaplar. VIPT aydınlatmasıyla oyunun kendi güneş gölgelerini kullanmak için kapatın. Varsayılan olarak açık. Hemen uygulanır.",
+        "look.start.vipt_shadows.label": "VIPT güneş gölgeleri",
         "look.start.vipt_split.about": "Görüntünün sol yarısı oyunun kendi ışığını, sağ yarısı VIPT'nin ışığını gösterir. Kart ikisini de hesapladığı için yalnız VIPT'den daha ağırdır. Oynarken Shift + End aynısını yapar. Varsayılan: kapalı. Hemen geçerli olur.",
         "look.start.vipt_split.label": "VIPT: karşılaştır",
         "look.start.rr_raw.label": "Ham yansımalar (Beer RR)",

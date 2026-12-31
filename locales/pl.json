@@ -1007,6 +1007,8 @@
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "Ile promieni może użyć VIPT. Normal: zalecany. Light: najmniej. High i Max: więcej promieni, które biegną dalej, i znacznie mniej FPS. Domyślnie Normal. Działa od razu.",
         "look.start.vipt_profile.label": "Profil VIPT",
+        "look.start.vipt_shadows.about": "Oblicza cienie słoneczne za pomocą śledzenia ścieżek. Wyłącz, aby zachować cienie słoneczne gry przy oświetleniu VIPT. Domyślnie włączone. Działa od razu.",
+        "look.start.vipt_shadows.label": "Cienie słoneczne VIPT",
         "look.start.vipt_split.about": "Lewa połowa obrazu zachowuje światło gry, prawa ma światło VIPT. Kosztuje więcej niż sam VIPT, bo karta liczy oba. Shift + End robi to samo podczas gry. Domyślnie wył. Działa od razu.",
         "look.start.vipt_split.label": "VIPT: porównaj",
         "look.start.rr_raw.label": "Surowe odbicia (Beer RR)",

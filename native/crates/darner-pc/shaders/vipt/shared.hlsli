@@ -4,6 +4,7 @@
 //   48 sun dir, ok    64 sun rgb, lamp count
 //   80 lamp camera (absolute), lamp tick
 //   96 sky tick       104 strength     108 split       112 mode
+//  120 by how much what counts in steps of the level (124) is more in those of this frame
 //  128 two cameras of 96 bytes (parity of tick)
 //  384 counters (32 dwords)
 //  512 lamp mask (8 dwords)
@@ -14,6 +15,16 @@
 // 16384 lamps, 256 x 96 bytes
 // 65536 pixels
 #define MAGIC 0x50543237u
+
+// The respray preview sets the transmission bit on vehicle paint too.
+// Stencil 0x4a is a vehicle (low three bits == 2) with bits 6 and 3 set.
+// GI bits 4..5 select the primary lobe (2 = clear coat), bit 3 its second layer.
+// Only this combination keeps the paint path despite the stencil.
+bool transmitsLight(uint stencil, uint gi)
+{
+    bool previewCoat = (stencil & 0x4fu) == 0x4au && (gi & 0x38u) == 0x28u;
+    return (stencil & 8u) != 0u && !previewCoat;
+}
 // How many pixels the picture may have: one of three (SIZES in full_pt.rs, which
 // takes the shaders that fit).
 #if defined(LARGE)
@@ -224,7 +235,9 @@ uint wideTag(int2 c) { return uint((c.x >> 4) & 15) | uint((c.y >> 4) & 15) << 4
 // this frame and the last; 160 for its depth; 176 how many pixels; 192 how far
 // the camera went, valid), a row of those pixels, then for each pixel 8 bytes of
 // what the title has there, 8 of what this frame found and twice 8 that is kept.
+// (Of the first 256 bytes, 20 from 232 on say how the title keeps its mirrors and how large its water is: "gleamForm".)
 #define OFF_GLASS (OFF_SHORE + 133120u)
+#define OFF_FORM (OFF_GLASS + 232u)
 // Which lamps each 8 x 8 tile leaves to the title, 8 bytes: up to eight of ours by
 // their place in our list, 255 for none. A bulb's own glass is lit from inside, by
 // the lamp in it, and only the title's shading does that ("choose", "lampsTaken").
@@ -239,7 +252,8 @@ uint fitAt(uint2 tile, uint width) { return OFF_FIT + (tile.y * ((width + 7u) >>
 // Water in front of the picture (pane.hlsl, glass.hlsl with -DWATER): 256 bytes as
 // for the glass (176 how many pixels get a ray, 180 how many do not in this frame),
 // then twice 8 bytes a pixel that are kept.
-// This frame's half holds the title's surface until "waterMix" is done with it.
+// This frame's half holds the title's surface until "waterMix" is done with it. (208: of which
+// frame and size it is, where it is kept before the water's last step: "waterFacing".)
 #define OFF_WATER (OFF_RISE + 16u + PIXELS / 4u + 16384u)
 // By how much trees lean in the wind ("lean", trace.hlsl): 32 x 32 squares of the
 // ground around the camera, two metres wide, 256 bytes each: which stretch of the
@@ -321,6 +335,8 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 #define OFF_MOVES 13904u
 // The table of the title's that says how dirty and worn each vehicle is ("materials", 8).
 #define OFF_STATES 13928u
+// The colours that lights of a kind share, so that the title can change them all at once ("materials", 8).
+#define OFF_SHARED 13936u
 #define SKY_N 32u
 static const float PI = 3.14159265;
 static const float INV_PI = 0.318309886;

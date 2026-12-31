@@ -57,6 +57,19 @@ own! {
     water_find: "waterFind", water_tally: "waterTally", water_trace: "waterTrace", water_mix: "waterMix",
 }
 
+/// Behind the mirror classification dispatch. Raw RR needs the picture description
+/// even in a comparison, when both halves still need the engine's lists.
+pub(in crate::render) fn mirror_jobs(raw: bool, split: bool) -> &'static [(&'static str, [u32; 3])] {
+    const FORM: (&str, [u32; 3]) = ("gleamForm", [1; 3]);
+    const CLEAR: (&str, [u32; 3]) = ("noTiles", [1; 3]);
+    match (raw, split) {
+        (true, false) => &[FORM, CLEAR],
+        (true, true) => &[FORM],
+        (false, false) => &[CLEAR],
+        (false, true) => &[],
+    }
+}
+
 /// A program that runs on what one of the engine's was given, by name and numbers of groups.
 pub(in crate::render) type Run<'a> = (&'static str, &'a ID3D12PipelineState, [u32; 3]);
 
@@ -103,7 +116,7 @@ pub(in crate::render) const JOBS: [(&Title, &[&str]); 25] = [
     (&Title::GLEAM_BLUR, &["putGleamB"]),
     (&Title::CONES, &["wideCone"]),
     (&Title::PROBES, &["noProbes"]),
-    (&Title::TILES, &["noTiles"]),
+    (&Title::TILES, &["gleamForm", "noTiles"]),
     (&Title::LAMP_TILES, &["lampsNone", "lampsKnown", "lampsTaken"]),
 ];
 
@@ -454,13 +467,16 @@ impl Steps<'_> {
     ///
     /// # Safety
     /// As the type says; what the engine's passes for it read is in the memory ("sunInputs").
-    pub(in crate::render) unsafe fn sun(&mut self, [w, h]: [u32; 2]) {
+    pub(in crate::render) unsafe fn sun(&mut self, [w, h]: [u32; 2], cast: bool) {
         let own = &self.tracer.own;
         // SAFETY: the caller's.
         unsafe {
             (self.mark)("VIPT sun");
             self.go(&own.sun_trace, [w, h, 1]);
-            self.go(&own.sun_compose, [w, h, 1]);
+            // With the game's shadows sunTrace only records them for the paths and RR.
+            if cast {
+                self.go(&own.sun_compose, [w, h, 1]);
+            }
         }
     }
 }

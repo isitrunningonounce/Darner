@@ -166,8 +166,9 @@ void paint(uint3 id : SV_DispatchThreadID)
 {
     uint2 f = world.Load2(16);
     if (any(id.xy >= f.xy) || f.x * f.y > PIXELS) return;
-    if ((kinds.Load(int3(id.xy, 0)).y & 8u) == 0u) return;
-    if (sorts.Load(int3(id.xy, 0)).y & 8u)
+    uint gi = kinds.Load(int3(id.xy, 0)).y;
+    if ((gi & 8u) == 0u) return;
+    if (transmitsLight(sorts.Load(int3(id.xy, 0)).y, gi))
     {
         // Leaves and curtains are told before they are lit ("leaves"), not only after
         // ("putLight"): when the camera turns they come to tiles that had none, and

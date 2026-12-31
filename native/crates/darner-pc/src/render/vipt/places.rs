@@ -119,7 +119,7 @@ impl Title {
         raw: &[],
         read: &[],
         written: &[],
-        numbers: &[(0, 93)],
+        numbers: &[(0, 93), (0, 61)],
     };
     /// `standard_inst:CS_RaytracingResolve`: what is said of each thing of a series.
     pub(in crate::render) const SERIES: Title = Title {
@@ -307,7 +307,7 @@ impl Title {
     pub(in crate::render) const TILES: Title = Title {
         hash: hash::TILES,
         shifts: 10,
-        constants: &[],
+        constants: &[(128, 0, 129)],
         raw: &[],
         read: &[],
         written: &[(0, 1, 4), (1, 1, 10)],

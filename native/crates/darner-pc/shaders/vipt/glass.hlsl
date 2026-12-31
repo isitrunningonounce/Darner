@@ -13,6 +13,9 @@
 // lies under it is ours (in 63rds), the eight after them how much stronger it mirrors
 // than the title has it, then eight how strong the sun's glints are, and the last
 // eight how dark the shadows in it (these three in sixteenths).
+#ifndef WATER
+#define SHOWS_SEA
+#endif
 #include "path.hlsl"
 #ifdef WATER
 #define G(at) (OFF_WATER + (at))
@@ -203,6 +206,11 @@ float3 under(Pixel s, uint index, out float part)
     if (!(away > 0.0) || away > 6.0) return 0.0;
     float3 left = exp(-(WATER_TAKES + WATER_MURK) * (away * (1.0 + max(-d.z, 0.0))));
     float fade = WATER_SEE * (1.0 - smoothstep(2.0, 4.0, deep_)) * (1.0 - smoothstep(30.0, 60.0, s.z)) * (1.0 - fresnel(s.nv)) * (1.0 - smoothstep(0.15, 0.35, s.rough)); // (foam is rough)
+    // The rays' ground is coarser than the picture's: where it comes up through the water
+    // or ends, its straight edges were seen. It counts as far as it lies where the ground
+    // is drawn, and leaves the water's edge to the title, that shows the drawn one there.
+    float drawn_ = deep_ * max(s.back.z, 0.0), lies = away * max(-d.z, 0.0);
+    fade *= (1.0 - smoothstep(0.25, 0.75, abs(lies - drawn_) / max(drawn_, 0.05))) * smoothstep(0.02, 0.15, drawn_);
     // The waves gather the sun on the ground here and spread it there.
     float3 l = asfloat(world.Load3(48));
     if (world.Load(60) && l.z > 0.01) left *= clamp(1.0 + 0.6 * WATER_RIPPLE * (dot(s.n, l) / max(l.z, 0.25) - 1.0), 0.55, 1.35);
@@ -302,6 +310,9 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             d = normalize(float3(d.xy, max(abs(d.z), 0.002)));
 #endif
             float away, spread = min(MIRROR_PIXEL + 0.5 * mirrorSpread(s.rough), 0.09);
+#ifndef WATER
+            gSea = true;
+#endif
             float3 light = follow(s.p + s.n * (0.004 + 0.0006 * s.z), d, 0.0, spread, away, face);
 #ifdef WATER
             light = watery(s, light * (1.0 - WATER_SHADE * hollow * (1.0 - foamy(s))));

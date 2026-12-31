@@ -269,7 +269,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.upscaler", &["+dlss_preset", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance", "car_detail_distance"]),
             ("look.section.world", &["crowd_density", "traffic_density"]),
-            ("look.section.ray_tracing", &["+ray_tracing", "+ray_reconstruction", "+rr_preset", "+rr_raw", "+vipt", "+vipt_profile", "+vipt_split", "+water_filter", "reflection_quality", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
+            ("look.section.ray_tracing", &["+ray_tracing", "+ray_reconstruction", "+rr_preset", "+rr_raw", "+vipt", "+vipt_profile", "+vipt_shadows", "+vipt_split", "+water_filter", "reflection_quality", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
         ],
     ),
     (
@@ -1282,7 +1282,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                         // (NVIDIA's file for it is the player's to fetch. Without it the row does nothing.)
                         &&(s.opts[o].def.key!="frame_warp"||crate::render::warp::there()),
                     Item::Start(n)=>matches!(super::extra::STARTS[n].key,
-                        "picture_preset"|"aspect_ratio"|"ultrawide"|"ultrawide_scale"|"ray_tracing"|"ray_reconstruction"|"vipt"|"vipt_profile"|"vipt_split"|"sharpener"|"shadow_lift"
+                        "picture_preset"|"aspect_ratio"|"ultrawide"|"ultrawide_scale"|"ray_tracing"|"ray_reconstruction"|"vipt"|"vipt_profile"|"vipt_shadows"|"vipt_split"|"sharpener"|"shadow_lift"
                         // The menu's own layout: never only in Expert, or a column with its
                         // switch out of reach leaves no way back (anth_iv, 12-17).
                         |"menu_layout"|"menu_graphs")
@@ -3924,7 +3924,7 @@ fn view(s: &State) -> View {
             if o.key == "ray_reconstruction" {
                 notes.push(format!("\t{}", crate::render::rr::status()));
             }
-            if matches!(o.key, "vipt" | "vipt_profile" | "vipt_split") {
+            if matches!(o.key, "vipt" | "vipt_profile" | "vipt_shadows" | "vipt_split") {
                 notes.push(format!("\t{}", crate::render::vipt::status()));
             }
             if o.key == "rr_raw" {

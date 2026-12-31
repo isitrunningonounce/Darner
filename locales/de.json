@@ -1011,6 +1011,8 @@
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "Wie viele Strahlen VIPT verwenden darf. Normal: empfohlen. Light: am wenigsten. High und Max: mehr Strahlen, die weiter gehen, und deutlich weniger FPS. Standard: Normal. Gilt sofort.",
         "look.start.vipt_profile.label": "VIPT-Profil",
+        "look.start.vipt_shadows.about": "Sonnenschatten mit Pathtracing berechnen. Aus lässt die Sonnenschatten des Spiels bei aktiver VIPT-Beleuchtung bestehen. Standardmäßig an. Wirkt sofort.",
+        "look.start.vipt_shadows.label": "VIPT-Sonnenschatten",
         "look.start.vipt_split.about": "Die linke Bildhälfte behält das Licht des Spiels, die rechte hat das von VIPT. Kostet mehr als VIPT allein, da die Karte beides berechnet. Umschalt + Ende macht im Spiel dasselbe. Standard: aus. Gilt sofort.",
         "look.start.vipt_split.label": "VIPT: vergleichen",
         "look.start.rr_raw.label": "Rohe Spiegelungen (Beer RR)",

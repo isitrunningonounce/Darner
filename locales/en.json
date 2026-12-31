@@ -1044,6 +1044,8 @@
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "How many rays VIPT may use. Normal: recommended. Light: the fewest. High and Max: more rays that go further, and far fewer FPS. Default Normal. Counts at once.",
         "look.start.vipt_profile.label": "VIPT profile",
+        "look.start.vipt_shadows.about": "Use path tracing for shadows cast by the sun. Turn this off to keep the game's sun shadows while VIPT lights the scene. On by default. Applies immediately.",
+        "look.start.vipt_shadows.label": "VIPT sun shadows",
         "look.start.vipt_split.about": "The left half of the picture keeps the game's own light, the right half has VIPT's. Costs more than VIPT alone, since the card makes both. Shift + End does the same while you play. Default off. Counts at once.",
         "look.start.vipt_split.label": "VIPT: compare",
         "look.start.rr_raw.label": "Raw reflections (Beer RR)",

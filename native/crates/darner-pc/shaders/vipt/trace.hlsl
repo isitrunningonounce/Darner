@@ -207,6 +207,12 @@ void texcoords(uint slot, uint3 v, out float2 a, out float2 b, out float2 c, uin
 bool cutOut(uint head, uint record) { return (head & 256u) && ((head & 7u) == 0u || (head & 7u) == 2u) && asfloat(recordWord(record, 84)) > 0.0; }
 // Panes, water and the like: light goes through.
 #define SEE_THROUGH (4096u | 2048u | 245760u | 512u)
+// The sea, rivers and pools. What a mirror shows ends there ("sea", path.hlsl): through them it
+// showed the bare ground below, and farther out nothing at all.
+// (The title asks for the other kinds first: what is one of them too is no water to it.)
+#define OF_WATER 512u
+bool isWater(uint head) { return (head & SEE_THROUGH) == OF_WATER; }
+static bool gSea = false;
 bool holeless(uint indices, uint record, uint prim, float2 bary)
 {
     uint slot = viewOf(recordWord(record, 52));
@@ -222,7 +228,12 @@ static uint gPane = 0xffffffffu; // the last one gone through, for the log
 bool solid(uint record, uint prim, float2 bary)
 {
     uint4 head = recordWord4(record, 0);
-    if (head.x & SEE_THROUGH) { gPane = record; return false; }
+    if (head.x & SEE_THROUGH)
+    {
+        if (gSea && isWater(head.x)) return true;
+        gPane = record;
+        return false;
+    }
     if ((head.x & 7u) != 3u) return !cutOut(head.x, record) || holeless(head.w, record, prim, bary);
     // Trees far off, without a texture of their own: about half of them holes.
     if (viewOf(recordWord(record, 52)) == 0u) return (hash32(prim * 0x9e3779b1u ^ uint(bary.x * 48.0) * 0x85ebca77u ^ uint(bary.y * 48.0) * 0xc2b2ae3du) & 255u) < 140u;
@@ -261,13 +272,17 @@ static float3x3 gTurned; // how the thing hit last stands in the world
 #define FOR_LIGHT 0x9Au
 #define SHAPES 0x40u
 #define SHAPES_FROM 60.0
+// A mirror shows other things than those the light bounces off: the title asks for 0xD5 there
+// (0x05 in the place of 0x0A). Hair is only for mirrors: with the probes' things all were bald.
+static bool gMirror = false;
 Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
 {
     Hit h = (Hit)0;
     RayDesc r = { o, tmin, d, tmax };
     RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES> q;
-    if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, 218u, r);
-    else q.TraceRayInline(scene, RAY_FLAG_NONE, FOR_LIGHT, r);
+    uint kinds = gMirror ? 0x0Fu : 0u;
+    if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, 218u ^ kinds, r);
+    else q.TraceRayInline(scene, RAY_FLAG_NONE, FOR_LIGHT ^ kinds, r);
     WALK(q, 96u)
     uint g = 0u, which_ = 0u;
     float3x3 m = (float3x3)0;
@@ -469,6 +484,7 @@ bool backwards(Hit h)
 // picked by the vertex colour. Filtered at the footprint of a diffuse ray.
 bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 4u; }
 static bool gCut; // whether it is a sheet with holes: leaves, or a fence
+float3 hairColour(float3 p);
 float3 albedo(Hit h, float footprint, out uint what)
 {
     what = 0; gVarnish = false;
@@ -493,6 +509,7 @@ float3 albedo(Hit h, float footprint, out uint what)
         }
     }
     if (family == 2u) { what = 1; return 0.28; } // vehicles: a paint mask, not a colour
+    if (head.x >> 22 == 84u) { what = 1; return hairColour(h.position); }
     if (recordWord(h.record, 52) == 0u)          // far trees: impostors
     {
         if (family == 3u) { what = 1; return float3(0.09, 0.12, 0.04); }
@@ -569,7 +586,7 @@ float3 glow(Hit h, float3 d, float footprint)
 // ------------------------------------------------------------- title lights
 // Read from their list, not held by each group of pixels: 14 kB each of them kept
 // most of the card waiting for room.
-static uint gCount, gKept, gFarN; // how many; whether the title keeps any; those whose light bounces
+static uint gFigures, gCount, gKept, gFarN; // how many; whether the title keeps any; those whose light bounces
 static float3 gLampMove;
 uint readyAt(uint i) { return OFF_READY + i * 64u; }
 float4 lampA(uint i) { return asfloat(world.Load4(readyAt(i))) + float4(gLampMove, 0.0); } // position now, 1/radius^2
@@ -581,16 +598,73 @@ uint lampMore(uint i) { return world.Load(readyAt(i) + 52u); } // its size for h
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }
 void loadLamps()
 {
-    uint3 v = world.Load3(OFF_READY + 16384u);
-    gCount = v.x; gFarN = v.y; gKept = v.z;
+    uint4 v = world.Load4(OFF_READY + 16384u);
+    gCount = v.x; gFarN = v.y; gKept = v.z; gFigures = v.w;
     gLampMove = asfloat(world.Load3(80)) - gCam.position;
 }
-groupshared uint gsFarSoFar, gsKeeps;
+// Whether a lamp stands inside of a large lit figure, a bear of thin skin or a great lantern: all
+// around it, further off than any lampshade, the first thing met is seen from its inside. The title
+// lights such a skin by a colour and a peak of its own; ours found its coarse faces in the way.
+#define FIGURE_WIDE 5.0
+float faceAt(bool away, float3 o, float3 d, float tmax)
+{
+    float t = -1.0;
+    RayDesc r = { o, 0.0, d, tmax };
+    uint flags = away ? RAY_FLAG_CULL_FRONT_FACING_TRIANGLES : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
+    [loop] for (uint which = 0; which < (second ? 2u : 1u); which++)
+    {
+        RayQuery<RAY_FLAG_NONE> q;
+        if (which) q.TraceRayInline(scene1, flags, 218u, r);
+        else q.TraceRayInline(scene, flags, FOR_LAMPS, r);
+        WALK(q, 48u)
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { t = q.CommittedRayT(); r.TMax = t; }
+    }
+    return t;
+}
+bool figureAround(float3 o)
+{
+    if (dot(o, o) > 22500.0) return false;
+    // (Such a skin may have no floor: five of the ways go down. And near by some holds things of its own.)
+    uint open = 0u, other = 0u;
+    float sum = 0.0;
+    [loop] for (uint k = 0; k < 14u; k++)
+    {
+        float3 d = k < 6u ? float3((k >> 1) == 0u, (k >> 1) == 1u, (k >> 1) == 2u) * (k & 1u ? 1.0 : -1.0)
+            : float3(k & 1u ? 1.0 : -1.0, k & 2u ? 1.0 : -1.0, k & 4u ? 1.0 : -1.0) * 0.57735;
+        float t = faceAt(true, o, d, FIGURE_WIDE);
+        if (faceAt(false, o, d, t < 0.0 ? FIGURE_WIDE : t) >= 0.0 || (t >= 0.0 && t < 0.3)) { if (++other > 4u) return false; }
+        else if (t < 0.0) { if (++open > 5u) return false; }
+        else sum += t;
+    }
+    return open + other <= 8u && sum > 0.6 * float(14u - open - other);
+}
+// Whether a place is that skin: from the lamp nothing else is met on the way there. (The rays' scene has it
+// a little beside where the picture does.)
+bool onFigure(float3 lamp, float3 way, float far)
+{
+    float t = faceAt(true, lamp, way, far + 0.1);
+    return t < 0.0 || t > far - 0.35;
+}
+bool inFigure(uint i) { return world.Load(readyAt(i) + 56u) != 0u; }
+#define FIGURES 32u
+uint figureAt(uint k) { return OFF_READY + 17424u + k * 4u; }
+bool besideFigure(float3 p)
+{
+    [loop] for (uint k = 0; k < gFigures; k++)
+    {
+        float3 v = lampA(world.Load(figureAt(k))).xyz - p;
+        if (dot(v, v) < FIGURE_WIDE * FIGURE_WIDE) return true;
+    }
+    return false;
+}
+groupshared uint gsFarSoFar, gsKeeps, gsFigures;
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void ready(uint lane : SV_GroupIndex)
 {
-    if (lane == 0u) { gsFarSoFar = 0u; gsKeeps = 0u; }
+    header();
+    float3 moved = asfloat(world.Load3(80)) - gCam.position; // (over glass the lamps are still the last frame's)
+    if (lane == 0u) { gsFarSoFar = 0u; gsKeeps = 0u; gsFigures = 0u; }
     GroupMemoryBarrierWithGroupSync();
     uint known = min(world.Load(76), 256u);
     [loop] for (uint k = 0; k < 4; k++)
@@ -605,7 +679,21 @@ void ready(uint lane : SV_GroupIndex)
         world.Store4(to, p);
         world.Store4(to + 16u, uint4(d.xyz, asuint(asfloat(world.Load(a + 92)) * felt(rgb) / max(lum(rgb), 1e-12))));
         world.Store4(to + 32u, uint4(type == 2u ? half_ : world.Load(a + 56), type, asuint(f16tof32(half_)), asuint(gleam)));
-        world.Store4(to + 48u, uint4(own.x, own.z, 0u, 0u));
+        // (Asked of a lamp that is new here or has moved, and of each again now and then: what is around
+        // it may have come later.)
+        uint2 before = world.Load2(to + 56u);
+        int3 stands = int3(floor((asfloat(p.xyz) + asfloat(world.Load3(80))) * 8.0));
+        uint name = hash32(uint(stands.x) ^ hash32(uint(stands.y) ^ hash32(uint(stands.z)))) | 1u, within = before.x;
+        // (The picture's own list alone asks again, and never goes by what the glass or the water found.)
+        bool anew = name != before.y;
+        if (anew || (!EARLY && ((world.Load(0) + i) & 31u) == 0u)) within = type != 2u && figureAround(asfloat(p.xyz) + moved) ? 1u : 0u;
+        world.Store4(to + 48u, uint4(own.x, own.z, within, EARLY && anew ? 0u : name));
+        if (within)
+        {
+            uint f;
+            InterlockedAdd(gsFigures, 1u, f);
+            if (f < FIGURES) world.Store(figureAt(f), i);
+        }
         if (!(own.x >> 16) && (own.x & 1024u)) continue;
         if (gleam < 0.0 && (own.x >> 16)) gsKeeps = 1u;
         uint at;
@@ -613,7 +701,7 @@ void ready(uint lane : SV_GroupIndex)
         world.Store(OFF_READY + 16400u + at * 4u, i);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u) world.Store3(OFF_READY + 16384u, uint3(known, gsFarSoFar, gsKeeps));
+    if (lane == 0u) world.Store4(OFF_READY + 16384u, uint4(known, gsFarSoFar, gsKeeps, min(gsFigures, FIGURES)));
 }
 static float gNear = 0.0;     // how near a lamp counts as not nearer (squared)
 // And at least so near: 10 cm, for paths that may end anywhere. What the eye
@@ -934,6 +1022,7 @@ float3 drawnLamp(uint at, float3 p, float3 n, out float3 l, out float distance)
     uint4 a = world.Load4(at), b = world.Load4(at + 16u), c = world.Load4(at + 32u);
     float3 v = asfloat(a.xyz) - p, axis = asfloat(c.xyz);
     uint2 more = world.Load2(at + 48u);
+    b.w &= 3u;
     if (b.w == 2u) v += axis * clamp(-dot(v, axis), -f16tof32(more.y >> 16), f16tof32(more.y >> 16));
     float d2 = dot(v, v), value = window(d2, asfloat(a.w)), r2 = asfloat(c.w);
     distance = sqrt(d2);
@@ -952,9 +1041,11 @@ float3 drawnLamp(uint at, float3 p, float3 n, out float3 l, out float distance)
     if (any(plane.xyz != 0.0)) { float x = saturate(dot(p - asfloat(a.xyz), plane.xyz) + plane.w); value *= x * x; }
     return asfloat(b.xyz) * value;
 }
-float3 drawnLight(float3 p, float3 n)
+// "skin" is what the lamp within a lit figure ("figureAround") gives this place from behind.
+float3 drawnLight(float3 p, float3 n, out float3 skin)
 {
-    uint side = ~gTick & 1u, pick = 0u;
+    uint side = ~gTick & 1u, pick = 0u, within = 0u;
+    skin = 0.0;
     if (world.Load(OFF_LOT + 4u + side * 4u) == 0u) return 0.0;
     float3 there = p + gCam.position, l;
     float3 all_ = 0.0;
@@ -974,6 +1065,12 @@ float3 drawnLight(float3 p, float3 n)
         {
             uint at = lotAt(side, min(world.Load(pen + 8u + j * 4u), LOTS - 1u));
             float3 e = drawnLamp(at, there, n, l, dist) * stands;
+            if (dist < FIGURE_WIDE && dot(n, l) < 0.0 && (world.Load(at + 28u) & 3u) != 2u)
+            {
+                e = drawnLamp(at, there, -n, l, dist);
+                if (all(isfinite(e)) && lum(e) > lum(skin)) { skin = e; within = at; }
+                continue;
+            }
             float w = lum(e);
             if (!(w > 0.0) || !all(isfinite(e))) continue;
             all_ += e;
@@ -982,6 +1079,19 @@ float3 drawnLight(float3 p, float3 n)
             if (u < q) { pick = at; u /= q; } else u = (u - q) / max(1.0 - q, 1e-6);
             u = min(u, 0.99999994);
         }
+    }
+    if (within)
+    {
+        drawnLamp(within, there, -n, l, dist);
+        float3 lamp = p + l * dist;
+        // (Whether a figure is around it is asked once a frame, by the first that needs it: 4 asked, 8 it is.)
+        uint said = world.Load(within + 28u);
+        if (!(said & 4u))
+        {
+            said = 4u | (!besideFigure(lamp) && figureAround(lamp) ? 8u : 0u);
+            world.InterlockedOr(within + 28u, said);
+        }
+        if (!(said & 8u) || !onFigure(lamp, -l, dist)) skin = 0.0;
     }
     if (!pick) return 0.0;
     drawnLamp(pick, there, n, l, dist);
@@ -1010,7 +1120,10 @@ void settings()
     world.Store(OFF_PATH + 456u, 0);
     uint2 sum = world.Load2(704);
     float level = sum.y > 16u ? exp2(float(sum.x) / (256.0 * float(sum.y)) - 24.0) : 0.05;
-    world.Store4(112, uint4(mode, asuint(farFade), 0u, asuint(level)));
+    // The hints count in steps of how bright the picture was ("gLevel"). By how much such a step is another
+    // now: else what they give back on a wall went up and down with whatever else came into the picture.
+    float step_ = gLevel * gCam.exposure / max(level * camera(gTick ^ 1u).exposure, 1e-20);
+    world.Store4(112, uint4(mode, asuint(farFade), asuint(step_ > 0.01 && step_ < 100.0 ? step_ : 1.0), asuint(level)));
     world.Store2(720, sum);
     world.Store2(704, 0);
     [unroll] for (uint i = 0; i < 4; i++) world.Store4(OFF_CNT + 16u * i, 0);
@@ -1389,6 +1502,48 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
     if (t > SHEET || (met && tmax - t < 0.03)) return true;
     return leaves_(o, d, t + 0.003, tmax) >= 0.0;
 }
+// How far up the floor is, for a way that starts under it (0: it does not). What stands on the
+// ground has its foot a little deep in that of the rays' scene, and a way down from there left
+// the world from below: the sky came into rooms, a bright rim around all that stands on a floor.
+// The first face on the way up has to be a back: under a plate it is its front.
+float underFloor(float3 o, float sole)
+{
+    RayDesc r = { o, 0.0, float3(0.0, 0.0, 1.0), sole };
+    RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
+    float up = 0.0;
+    // The rooms around the player are in the second scene alone.
+    [loop] for (uint which = 0; which < (second ? 2u : 1u); which++)
+    {
+        if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, 218u, r);
+        else q.TraceRayInline(scene, RAY_FLAG_NONE, FOR_LIGHT, r);
+        q.Proceed();
+        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) continue;
+        r.TMax = q.CommittedRayT();
+        uint2 head = recordWord4(((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u, 0).xy;
+        up = !q.CommittedTriangleFrontFace() && (head.x & 7u) != 3u && !(head.x & SEE_THROUGH) && !(head.y & 32u) ? max(r.TMax, 1e-4) : 0.0;
+    }
+    return up;
+}
+// "beyond", for a way down that may start under a floor, no more than "sole" of it: if it met
+// nothing, or a room below, once more from above the floor. "face": which way the place faces.
+// The floor is looked for a little before it: there it lies free, and before a curtain, whose
+// folds are none, or what hangs from a ceiling, there is air. "lift": centimetres "o" went up.
+#define SOLE 0.145
+Hit fromFloor(inout float3 o, float3 d, float3 face, float tmin, float tmax, float sole, out uint lift)
+{
+    Hit h;
+    lift = 0u;
+    [loop] for (uint k = 0; k < 2u; k++)
+    {
+        h = beyond(o, d, tmin, tmax);
+        if (k || sole <= 0.0 || d.z >= 0.0 || (h.kind && h.t * d.z > -2.0)) break;
+        float up = underFloor(o + face * 0.05, sole);
+        if (up <= 0.0) break;
+        lift = uint(ceil((up + 0.004) * 100.0)); // (15 at most: "loadHit")
+        o.z += float(lift) * 0.01;
+    }
+    return h;
+}
 // Whether something solid lies right where a leaf is drawn: moss or dirt on a wall, a
 // ceiling or a door, that the title has for leaves too. A real leaf has itself there in
 // the rays' scene, or nothing; the wood of its own plant does not count.
@@ -1530,7 +1685,7 @@ float3 leanAt(float3 at)
 // The title's picture of what casts a shade ("OFF_CASTERS"), around the way from a place to the
 // sun: where in it, how many of its squares a metre is, how deep that place lies, what a metre
 // of depth is, how wide a square is. False where that picture does not reach.
-struct Casts { uint slot; float2 at, squares, lowest, most; float deep, metre, grain; };
+struct Casts { uint slot, part; float2 at, squares, lowest, most; float deep, metre, grain; };
 // Four pictures, each some five times coarser than the one within it. Towards the edge of one the
 // next is taken by chance, the more often the nearer the edge: a shade grew sharp at a stroke, at a
 // line on the wall, as one walked up to it.
@@ -1545,12 +1700,14 @@ bool castsAt(float3 p, float dice, out Casts k)
         float3 scale = asfloat(world.Load3(OFF_CASTERS + 64u + 16u * i)), c = scale * at + asfloat(world.Load3(OFF_CASTERS + 128u + 16u * i));
         float side = max(abs(c.x), abs(c.y));
         if (!(side < 0.49) || !(abs(scale.z) > 1e-9)) continue;
+        // Behind the last depth of a picture its empty squares would be in the way of everything.
+        if (!(c.z < 1.0)) continue;
         if (i < 3u && side > lerp(i < 2u ? 0.27 : 0.41, 0.49, dice)) continue;
         Texture2D<float4> t = ResourceDescriptorHeap[head.x];
         float2 size;
         t.GetDimensions(size.x, size.y);
         size.y *= 0.25;
-        k.slot = head.x;
+        k.slot = head.x; k.part = i;
         k.lowest = float2(0.0, float(i) * size.y);
         k.most = k.lowest + size - 1.0;
         k.at = k.lowest + (c.xy + 0.5) * size - 0.5;
@@ -1654,6 +1811,55 @@ bool castKnown(Casts k, float tree, float least, float turn)
     }
     return false;
 }
+// Whether the rays' scene has something where that picture has what is in the way of the sun: around
+// that place, at right angles to the way, as far as the two may have one thing apart. (Not as far as the
+// ground the shade falls on.) A hedge, plants in a pot and what hangs from a stand are drawn and cast a
+// shade there, but no ray ever meets them.
+#define CAST_APART 0.12 // metres
+bool castMet(float3 p, float3 n, float3 s, float far, float turn)
+{
+    float room = min(CAST_APART, 0.7 * far * dot(s, n)), along = min(CAST_APART, 0.3 * far);
+    if (!(room > 0.0)) return false; // turned away from the sun
+    float3 side, up, at = p + s * far;
+    across(s, side, up);
+    // Two across the way, and one on each side of it that goes along: those across run beside the top of a
+    // table or a cloth in the sun, that is as good as nothing seen from its edge.
+    [loop] for (uint i = 0; i < 4u; i++)
+    {
+        float2 to; sincos(1.5707963 * (float(i < 2u ? i : 2u * i) + turn), to.x, to.y);
+        float3 d = side * to.x + up * to.y;
+        RayDesc r = { at - d * room, 0.0, d, 2.0 * room };
+        // (Half as far aside: lower, they met the ground that the shade falls on.)
+        if (i >= 2u) { r.Origin = at + d * (0.5 * room) - s * along; r.Direction = s; r.TMax = 2.0 * along; }
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> q;
+        [loop] for (uint which = 0; which < (second ? 2u : 1u); which++)
+        {
+            if (which) q.TraceRayInline(scene, RAY_FLAG_NONE, 0x80u, r);
+            else if (second) q.TraceRayInline(scene1, RAY_FLAG_NONE, 0xE5u, r);
+            else q.TraceRayInline(scene, RAY_FLAG_NONE, 0x80u, r);
+            q.Proceed();
+            if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return true;
+        }
+    }
+    return false;
+}
+// Power lines are in the title's picture of what casts a shade, but in dashes a square wide, and not in
+// the rays' scene at all: searched as above, three quarters of their shade were lost. How far off the
+// highest such thing is, there or a hand's breadth around, more than some metres up; 0 for none.
+#define WIRE_UP 4.0 // metres
+#define WIRE_WAYS 24u
+float wireOver(float3 p, float least, float2 turn, float2 grid)
+{
+    Casts k;
+    if (!castsAt(p, 1.0, k)) return 0.0;
+    float most = castBefore(k, 0.0), wide = max(SUN_DISC * CAST_CLEAR * abs(k.squares.x), 1.5);
+    [loop] for (uint i = 0; i < WIRE_WAYS; i++)
+    {
+        float2 to; sincos(2.3999632 * float(i) + 6.2831853 * turn.x, to.y, to.x);
+        most = max(most, castBefore(k, frac(grid + float(i) * float2(0.7548777, 0.5698403)) - 0.5 + to * (wide * sqrt((float(i) + turn.y) / float(WIRE_WAYS)))));
+    }
+    return most > max(least, WIRE_UP) ? min(most, CAST_FAR) : 0.0;
+}
 // Whether the shade here, or a hand's breadth away, is a trunk's.
 bool woodNear(uint2 id, float z)
 {
@@ -1688,13 +1894,17 @@ void sunTrace(uint3 id : SV_DispatchThreadID)
     // Fewer groups than the picture has (another size than the last frame's): the
     // title's shadows stay, and the paths ask for the sun themselves.
     bool part = any(uint2(picks & 65535u, picks >> 16) * 8u < gSize);
-    if (all(id.xy == 0u)) world.Store(OFF_SLOT + 1040u, part ? 0u : gTick);
+    bool ours = strength > 0.0;
+    if (all(id.xy == 0u)) world.Store(OFF_SLOT + 1040u, part || !ours ? 0u : gTick);
     if (part || any(id.xy >= gSize) || gSize.x * gSize.y > PIXELS) return;
     uint index = id.y * gSize.x + id.x;
     float z = sunDepth(id.xy);
     RWTexture2D<float4> mask = ResourceDescriptorHeap[gSlots.z];
     float had = mask[id.xy].x;
     uint aside = uint(round(saturate(had) * 255.0)) << 8;
+    // With the title's shadows alone, those are what the rest goes by: plants, the relief that Ray
+    // Reconstruction is told of. (What lies around a pixel, the upper half, the paths find themselves.)
+    if (!ours) { world.Store(OFF_SUN + index * 4u, packSun(had, 1.0) | aside); return; }
     if (!(z > 0.0) || z > sunReach) { world.Store(OFF_SUN + index * 4u, packSun(1.0, 1.0) | aside); return; }
     uint2 fresh = world.Load2(776);
     gRecordView = fresh.x; gRecordShift = fresh.y;
@@ -1707,7 +1917,7 @@ void sunTrace(uint3 id : SV_DispatchThreadID)
     // Where the title's own passes found shade there is nothing to add, but
     // under leaves: theirs are ours ("sunCompose").
     if (!ALONE && had < 0.02 && (TREES >= 2u || !lightBeside(mask, int2(id.xy)))) sun = 0.0;
-    else if (strength > 0.0)
+    else
     {
         gHere = id.xy; gBySun = true;
         place = outside(p, n, back, z);
@@ -1996,7 +2206,7 @@ void sunCompose(uint3 id : SV_DispatchThreadID)
     // palm that their scene had not at all had no shade, and one that they met by chance only had two,
     // in turns. So who says it does not hang on what a ray met in this frame.
     float tree = treeAt(own);
-    bool told = false;
+    bool told = false, coarse = false;
     Casts k;
     if (ALONE && MOVING && !person && !(lump && TREES >= 1u) && (kept.x > 0.5 || tree > 0.0)
         && castsAt(sunRay(id.xy) * z, evenly(id.xy, gTick, uint2(0x510e527fu, 0x9b05688cu)).x, k))
@@ -2004,7 +2214,12 @@ void sunCompose(uint3 id : SV_DispatchThreadID)
         float3 n = sunNormal(id.xy), s = -normalize(asfloat(world.Load3(880)));
         float c = max(dot(n, s), 0.15), least = 0.05 + 2.0 * k.grain * sqrt(1.0 - c * c) / c, met = tree;
         float2 turn = evenly(id.xy, gTick, uint2(0x6a09e667u, 0xbb67ae85u)), grid = evenly(id.xy, gTick, uint2(0x9e3779b9u, 0x7f4a7c15u));
-        told = true;
+        // (The coarsest of its pictures has buildings and the crowns of trees, but no ledge, no plant
+        // on a wall and no pole: farther off than the third one reaches, the title follows rays of its
+        // own and what is drawn. There the title's own shade counts too, further down. Which one it is
+        // is asked, not how wide its squares are: they are twice that where the sun's shadows are set low.)
+        coarse = k.part == 3u;
+        told = !coarse;
         [loop] for (uint a = 0; a < 8u && !(tree > 0.0); a++) tree = treeNear(int2(id.xy) + beside[a], z);
         float metre = min(1.2 / max(z * length(sunRay(id.xy + uint2(1, 0)) - sunRay(id.xy)), 1e-5), 200.0);
         [loop] for (uint b = 0; b < 12u && !(tree > 0.0); b++)
@@ -2024,7 +2239,16 @@ void sunCompose(uint3 id : SV_DispatchThreadID)
             if (k.grain > 0.03 && kept.x < 0.5 && met > 0.0 && light > PLANT_LIGHT && !castKnown(k, met, least, evenly(id.xy, gTick, uint2(0x3c6ef372u, 0xa54ff53au)).x)) light = 0.0;
             // (Sooner than "gone": ledges and awnings are not in the rays' scene from twenty metres on.)
             float mapped = NO_FAR ? 0.0 : max(far_, smoothstep(CAST_OWN, 2.0 * CAST_OWN, gCastAt));
+            // (Near by too, what the rays do not have at all.)
+            if (!near && mapped < 1.0 && light < ours && !castMet(sunRay(id.xy) * z, n, s, gCastAt, turn.x)) mapped = 1.0;
             ours = near ? light : lerp(ours, min(ours, light), mapped);
+        }
+        // A wire's shade is the title's own, as wide and as dark as it draws it.
+        float drawn = saturate(was * was / max(cloud, 0.02));
+        if (!(tree > 0.0) && kept.x > 0.5 && drawn < 0.95 && drawn < ours)
+        {
+            float up = wireOver(sunRay(id.xy) * z, least, turn, grid);
+            if (up > 0.0 && !castMet(sunRay(id.xy) * z, n, s, up, turn.x)) ours = drawn;
         }
         if (tree <= 0.0 && !leaves && !strands && kept.x > 0.5)
             ours = groundShadow(id.xy, z, n.z, was, cloud, ours);
@@ -2032,10 +2256,14 @@ void sunCompose(uint3 id : SV_DispatchThreadID)
     if (ALONE && ours > 0.0 && !NO_SEARCH && !strands && drawnToSun(id.xy, sunRay(id.xy) * z, sunNormal(id.xy), z, person)) ours = 0.0;
     // Farther than that picture reaches, the title's own shade has them; under leaves, that rays do
     // go through, both together would be too dark.
+    // (Not within the coarsest picture: so far off nothing is too dark beside leaves any more. Of the
+    // raster that the title draws on walls in full sun, half dark at the most, nothing is taken, there
+    // or beyond: it was a grey veil on them, and would end at a line where that picture does.)
+    if (ALONE && !told) theirs = saturate(2.0 * theirs);
     if (gone > 0.0 && !person && !lump && !leaves && !told && theirs < ours)
     {
         bool shaded = false;
-        [loop] for (uint j = 0; j < 8u && !shaded; j++) shaded = leavesAt(int2(id.xy) + beside[j]);
+        [loop] for (uint j = 0; j < 8u && !shaded && !coarse; j++) shaded = leavesAt(int2(id.xy) + beside[j]);
         if (!shaded) ours = lerp(ours, theirs, gone);
     }
     // Under leaves the rays alone say it, with the soft edge that the sun's disc

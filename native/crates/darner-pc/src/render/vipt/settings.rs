@@ -1,4 +1,4 @@
-//! What the player chooses, and what the programs are told of it. The numbers are VIPT 0.4.0's: its four profiles, and for all else the values it
+//! What the player chooses, and what the programs are told of it. The numbers are VIPT 0.4.1's: its four profiles, and for all else the values it
 //! begins with.
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 
@@ -26,6 +26,16 @@ pub(crate) const PROFILES: [Profile; 4] = [
     Profile { name: "Max", samples: 4, bounces: 8, picks: 4, half: false, cells: 128, reach: 3500.0 },
 ];
 const NORMAL: u8 = 1;
+
+static SHADOWS: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn ask_shadows(on: bool) {
+    SHADOWS.store(on, Relaxed);
+}
+
+pub(super) fn shadows() -> bool {
+    SHADOWS.load(Relaxed)
+}
 
 static ON: AtomicBool = AtomicBool::new(false);
 static PROFILE: AtomicU8 = AtomicU8::new(NORMAL);
@@ -185,11 +195,11 @@ pub(in crate::render) fn pane_words(p: &Profile, near: bool, split: bool, water:
 }
 
 /// And for the sun's shade. `seconds`: the wind in the leaves goes by the clock, not by the frames.
-pub(in crate::render) fn sun_words(p: &Profile, near: bool, split: bool, seconds: f32, [x, y]: [u32; 2]) -> [u32; 16] {
+pub(in crate::render) fn sun_words(p: &Profile, near: bool, split: bool, shadows: bool, seconds: f32, [x, y]: [u32; 2]) -> [u32; 16] {
     let mut words = [0; 16];
     // (The engine's shade of trees that are solid lumps in the scene of the rays; its own shade of the sun does not count beside that.)
     words[1] = 1;
-    words[4] = 1f32.to_bits();
+    words[4] = if shadows { 1f32.to_bits() } else { 0 };
     words[5] = if split { HALF_WAY } else { 0.0 }.to_bits();
     words[7] = u32::from(near);
     words[8] = seconds.to_bits();
@@ -210,7 +220,7 @@ pub(in crate::render) mod at {
 mod tests {
     use super::*;
 
-    /// The words VIPT 0.4.0 itself makes of its settings (`words` in its `full_pt.rs`), written down from there.
+    /// The words VIPT 0.4.1 itself makes of its settings (`words` in its `full_pt.rs`), written down from there.
     #[test]
     fn the_words_are_those_of_the_mod() {
         let f = f32::to_bits;
@@ -220,7 +230,11 @@ mod tests {
         let mut both = normal;
         (both[5], both[6]) = (f(0.5), 0xc800_320f);
         assert_eq!(words(&PROFILES[1], true, true), both);
-        assert_eq!([false, true].map(|split| sun_words(&PROFILES[1], true, split, 1.0, [320, 180])[5]), [0, f(0.5)]);
+        assert_eq!([false, true].map(|split| sun_words(&PROFILES[1], true, split, true, 1.0, [320, 180])[5]), [0, f(0.5)]);
+        let mut stock = sun_words(&PROFILES[1], true, false, false, 1.0, [320, 180]);
+        assert_eq!(stock[4], 0);
+        stock[4] = f(1.0);
+        assert_eq!(stock, sun_words(&PROFILES[1], true, false, true, 1.0, [320, 180]));
         let light = words(&PROFILES[0], false, false);
         assert_eq!((light[0], light[1], light[7], light[12], light[14], light[15]), (3, 1, 0, f(1200.0), 0x6402_7299, 0x0642_0001));
         let most = words(&PROFILES[3], true, false);

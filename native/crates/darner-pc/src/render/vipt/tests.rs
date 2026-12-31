@@ -374,6 +374,115 @@ fn a_blind_is_not_the_lamp_shade() {
     assert!(fitted(0.1, thin, 0, 0));
 }
 
+#[test]
+fn mirror_lists_survive_comparison_and_raw_gets_its_format_first() {
+    let order = |raw, split| tracer::mirror_jobs(raw, split).iter().map(|(name, groups)| {
+        assert_eq!(*groups, [1; 3]);
+        *name
+    }).collect::<Vec<_>>();
+    assert_eq!(order(true, false), ["gleamForm", "noTiles"]);
+    assert_eq!(order(true, true), ["gleamForm"]);
+    assert_eq!(order(false, false), ["noTiles"]);
+    assert!(order(false, true).is_empty());
+}
+
+#[test]
+#[ignore = "runs both mirror tile programs on the card"]
+fn the_raw_format_is_written_before_tiles_are_cleared() {
+    use super::super::plan::WordsAt;
+    use super::super::testgpu::committed;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32_TYPELESS;
+    let Some(gpu) = Gpu::get() else { return };
+    if !programs::there() {
+        return;
+    }
+    let t = Tracer::make(&gpu.device, 0, &|| false).unwrap();
+    let job = t.beside(places::hash::TILES).unwrap();
+    let stage = &job.plan.stages[0];
+    let words = stage.words.as_ref().unwrap();
+    let WordsAt::Constants { param } = words.at else { panic!("the shifts are root constants") };
+    let d = &gpu.device;
+    let constants = committed(d, D3D12_HEAP_TYPE_DEFAULT, 1024, D3D12_RESOURCE_FLAG_NONE);
+    let tiles = committed(d, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    let desc = D3D12_DESCRIPTOR_HEAP_DESC {
+        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, NumDescriptors: 2, Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, NodeMask: 0,
+    };
+    // SAFETY: two disjoint 128 byte views of the tile counters, kept until the queue finishes.
+    let heap: ID3D12DescriptorHeap = unsafe { d.CreateDescriptorHeap(&desc) }.unwrap();
+    // SAFETY: the engine signature indexes both heaps. Neither program samples a texture.
+    let samplers: ID3D12DescriptorHeap = unsafe {
+        d.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, ..desc })
+    }.unwrap();
+    let stride = unsafe { d.GetDescriptorHandleIncrementSize(desc.Type) } as usize;
+    for i in 0..2 {
+        let view = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_R32_TYPELESS,
+            ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                Buffer: D3D12_BUFFER_UAV { FirstElement: i * 32, NumElements: 32, Flags: D3D12_BUFFER_UAV_FLAG_RAW, ..Default::default() },
+            },
+        };
+        // SAFETY: one slot of the heap above.
+        unsafe {
+            let mut slot = heap.GetCPUDescriptorHandleForHeapStart();
+            slot.ptr += i as usize * stride;
+            d.CreateUnorderedAccessView(&tiles, None, Some(&view), slot);
+        }
+    }
+    let mut cb = [0u32; 172];
+    cb[12..14].copy_from_slice(&[1712f32.to_bits(), 960f32.to_bits()]);
+    cb[20..22].copy_from_slice(&[856f32.to_bits(), 480f32.to_bits()]);
+    cb[168] = 1;
+    gpu.write_buffer(&constants, 0, &cb.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
+    // OFF_GLASS + 232 at the standard size, 24 bytes before the glass data.
+    const FORM: u64 = 421_864_640 - (1 << 21) * 36 - 24;
+    for (raw, split) in [(true, false), (true, true), (false, false), (false, true)] {
+        gpu.write_buffer(&tiles, 0, &[1; 256]);
+        gpu.write_buffer(t.buffer(), FORM, &[0; 20]);
+        let calls = job.runs(tracer::mirror_jobs(raw, split));
+        // SAFETY: all bindings are from this signature, and the same barrier separates the two dispatches as in the recorder.
+        gpu.run(|list| unsafe {
+            list.SetDescriptorHeaps(&[Some(heap.clone()), Some(samplers.clone())]);
+            list.SetComputeRootSignature(&job.signature);
+            list.SetComputeRoot32BitConstants(param, words.count, [0u32; 16].as_ptr().cast(), 0);
+            list.SetComputeRootUnorderedAccessView(job.world, t.world_at());
+            list.SetComputeRootConstantBufferView(stage.cbvs[0].param, constants.GetGPUVirtualAddress());
+            for run in &stage.uavs {
+                let mut slot = heap.GetGPUDescriptorHandleForHeapStart();
+                slot.ptr += u64::from(run.views[0].1.entry == 10) * stride as u64;
+                list.SetComputeRootDescriptorTable(run.param, slot);
+            }
+            for (_, state, _) in &calls {
+                list.SetPipelineState(*state);
+                list.Dispatch(1, 1, 1);
+                tracer::next(list);
+            }
+        });
+        let form = gpu.read_buffer(t.buffer(), FORM, 20);
+        let fields = if raw { [1712u32, 960, 1, 0x50543237, 856 | 480 << 16] } else { [0; 5] };
+        assert_eq!(form, fields.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>());
+        for counter in gpu.read_buffer(&tiles, 0, 256).chunks_exact(32) {
+            assert_eq!(counter[..4], [u8::from(split); 4]);
+            assert_eq!(counter[4..], [1; 28]);
+        }
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{said:#?}");
+    }
+}
+
+#[test]
+fn changing_the_source_of_sun_shadows_starts_fresh_once() {
+    let here = Here::new();
+    let size = [1280, 720];
+    here.pictured(size, 10, true);
+    for (frame, cast, reset) in [(11, true, true), (12, false, true), (13, false, false), (14, true, true)] {
+        here.shadows.store(cast, Relaxed);
+        assert_eq!(here.begins(0, size, frame).unwrap().anew, reset);
+        here.gathered(frame, Ok(()));
+    }
+}
+
 /// Every entry ours read or write beside a program of the engine's is one it reads or writes too, or lies in the table all of them share. And both
 /// near scenes are where [`super::record`] asks for them.
 #[test]
@@ -381,18 +490,25 @@ fn a_blind_is_not_the_lamp_shade() {
 fn the_game_s_programs_have_those_entries_themselves() {
     use super::super::desc::Stage;
     use super::super::pack;
-    let pack = pack::Pack::open(&pack::tests::real()).unwrap();
+    let file = pack::tests::real();
+    let pack = pack::Pack::open(&file).unwrap().with_raw(&file.with_file_name("render.raw.pack"));
     // What only the frame's own table has, which is the same for all of these: the scale of light for the surface of water, which the program that
     // begins its rays does not read, and the map of where waves throw light, whose number is taken down where the materials' are.
-    const SHARED: [(u64, u8, u32); 3] = [(places::hash::WATER_RAYS[0], 0, 22), (places::hash::WATER_RAYS[1], 0, 22), (places::hash::MATERIALS, 0, 93)];
+    // The optional lamp palette is on that table too. Check the actual entry in a pass that reads it.
+    let palette = pack.program(0xc06a_a621_12ff_ba4c, Stage::Compute).unwrap();
+    assert!(palette.bindings.raw_srvs.iter().any(|b| (b.slot, b.entry) == (0, 61)));
+    const SHARED: [(u64, u8, u32); 4] = [(places::hash::WATER_RAYS[0], 0, 22), (places::hash::WATER_RAYS[1], 0, 22),
+        (places::hash::MATERIALS, 0, 93), (places::hash::MATERIALS, 0, 61)];
     let mut missing = Vec::new();
     for title in Title::ALL {
-        let program = pack.program(title.hash, Stage::Compute).unwrap_or_else(|why| panic!("{:016x}: {why}", title.hash));
-        let b = &program.bindings;
-        let mut has: Vec<(u8, u32)> = b.cbvs.iter().map(|c| (c.slot, c.entry)).chain(b.raw_srvs.iter().map(|r| (r.slot, r.entry))).collect();
-        has.extend(b.srvs.iter().chain(&b.uavs).map(|v| (v.1.slot, v.1.entry)).chain(b.slot_entries.iter().copied()));
-        let of = |(slot, entry)| (title.hash, slot, entry);
-        missing.extend(title.entries().filter(|e| !has.contains(e)).map(of).filter(|m| !SHARED.contains(m)).map(|(h, slot, entry)| format!("{h:016x} {slot}:{entry}")));
+        for hash in [Some(title.hash), pack.has_raw(title.hash, Stage::Compute).then(|| pack::raw_of(title.hash))].into_iter().flatten() {
+            let program = pack.program(hash, Stage::Compute).unwrap_or_else(|why| panic!("{hash:016x}: {why}"));
+            let b = &program.bindings;
+            let mut has: Vec<(u8, u32)> = b.cbvs.iter().map(|c| (c.slot, c.entry)).chain(b.raw_srvs.iter().map(|r| (r.slot, r.entry))).collect();
+            has.extend(b.srvs.iter().chain(&b.uavs).map(|v| (v.1.slot, v.1.entry)).chain(b.slot_entries.iter().copied()));
+            let of = |(slot, entry)| (title.hash, slot, entry);
+            missing.extend(title.entries().filter(|e| !has.contains(e)).map(of).filter(|m| !SHARED.contains(m)).map(|(h, slot, entry)| format!("{h:016x} {slot}:{entry}")));
+        }
     }
     assert!(missing.is_empty(), "{missing:?}");
     let rays = pack.program(places::hash::PROBE_TRACE, Stage::Compute).unwrap();

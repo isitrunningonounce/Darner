@@ -1011,6 +1011,8 @@
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "Combien de rayons VIPT peut utiliser. Normal : recommandé. Light : le moins. High et Max : plus de rayons, qui vont plus loin, et bien moins de FPS. Normal par défaut. Effet immédiat.",
         "look.start.vipt_profile.label": "Profil VIPT",
+        "look.start.vipt_shadows.about": "Calcule les ombres du soleil par traçage de chemins. Désactivez cette option pour conserver celles du jeu avec l’éclairage VIPT. Activé par défaut. Effet immédiat.",
+        "look.start.vipt_shadows.label": "Ombres du soleil VIPT",
         "look.start.vipt_split.about": "La moitié gauche de l'image garde la lumière du jeu, la moitié droite a celle de VIPT. Plus lourd que VIPT seul, car la carte calcule les deux. Maj + Fin fait la même chose en jeu. Désactivé par défaut. Effet immédiat.",
         "look.start.vipt_split.label": "VIPT : comparer",
         "look.start.rr_raw.label": "Reflets bruts (Beer RR)",

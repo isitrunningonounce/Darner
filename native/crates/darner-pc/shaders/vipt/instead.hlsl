@@ -5,6 +5,10 @@
 //  putWaves    the same pass, the light that waves throw on what is above them
 //  putGleam    71883e40620a567a, its filter of the reflections
 //  putGleamB   dce085c07b9414b6, the blur after that (-DBLUR)
+//  putGleamR   4031c6c05fa7ec48, in place of both where the host hands the reflections
+//              on as they were traced (-DRAW)
+//  gleamForm   2cc4c197ee29e291, how large and in what form its mirrors are, for putGleamR
+//              and "waterFacing"
 //  lampsKnown, lampsTaken  307e048e4cdd99d4, its lamps of each tile
 //  wideCone    117143a278e9a631, what it takes to hide a pixel's mirror
 //  noProbes    b538852f58c99307, where it puts its light probes
@@ -41,8 +45,7 @@ float share(uint2 id, uint2 full)
     uint2 f = world.Load2(16);
     float amount = asfloat(world.Load(104)), farFade = asfloat(world.Load(116));
     if (world.Load(4) != MAGIC || amount <= 0.0 || world.Load(OFF_PATH + 392u) == 0u || any(full != f.xy) || any(id >= f.xy) || f.x * f.y > PIXELS) return 0.0;
-    uint edge = edgeOf(f.x);
-    if (id.x < edge) return 0.0;
+    if (id.x < edgeOf(f.x)) return 0.0; // (The line between the halves is the menu's to draw, over the finished picture.)
     float z = asfloat(world.Load(OFF_FG + (id.y * f.x + id.x) * 16u));
     return z > 0.0 ? saturate((farFade - z) / (0.2 * farFade)) : 0.0;
 }
@@ -183,10 +186,11 @@ void putLight(uint3 id : SV_DispatchThreadID)
     }
     if (empty) was = ours;
     // What lets light through, and what lies under a varnish or water.
-    if (giFlags.Load(int3(id.xy, 0)).y & 8u)
+    uint gi = giFlags.Load(int3(id.xy, 0)).y;
+    if (gi & 8u)
     {
         float3 behind = tight ? unpack9e5(asuint(thruPacked[id.xy].x)) : thruFloat[id.xy].rgb;
-        if (sorts.Load(int3(id.xy, 0)).y & 8u) world.Store(OFF_LEAF + ((id.y >> 3) * ((full.x + 7u) >> 3) + (id.x >> 3)) * 4u, world.Load(0));
+        if (transmitsLight(sorts.Load(int3(id.xy, 0)).y, gi)) world.Store(OFF_LEAF + ((id.y >> 3) * ((full.x + 7u) >> 3) + (id.x >> 3)) * 4u, world.Load(0));
         uint v = skin ? 0xffffffffu : beside;
         // Not known before this frame: about what comes to its front.
         float3 far_ = v != 0xffffffffu ? unpack9e5(v) * woods : cut() & 5u ? 0.6 * ours : behind;
@@ -328,8 +332,16 @@ RWTexture2D<float4> gleamPacked : register(u4, space2);
 [numthreads(8, 8, 1)]
 void putGleam(uint3 id : SV_DispatchThreadID)
 {
+#ifdef RAW
+    // (A build may not hand that pass the constants that say so: "gleamForm".)
+    uint4 form = world.Load4(OFF_FORM);
+    if (form.w != MAGIC) return;
+    uint2 full = form.xy;
+    bool packed = form.z != 0u;
+#else
     uint2 full = uint2(asfloat(cbMain_d[3].xy) + 0.5);
     bool packed = cbMain_d[42].x != 0u;
+#endif
 #ifdef BLUR
     packed = packed && cbMain_d[40].z != 0u;
     if (all(id.xy == 0u)) { MARK(6u) world.Store3(OFF_PATH + 424u, uint3(full, packed)); }
@@ -340,7 +352,12 @@ void putGleam(uint3 id : SV_DispatchThreadID)
     if (all(id.xy == 0u)) { world.Store4(OFF_GLASS + 208u, uint4(cbMain_d[4].xy, cbMain_d[6].xy)); world.Store(OFF_GLASS + 224u, cbMain_d[42].x); }
 #endif
 #ifndef GIVEN
+#ifdef RAW
+    // (The same two pictures, each one place earlier in that pass's list.)
+    uint slot = lists.Load(((ud[1].y >> 5) << 2) + (packed ? 68u : 60u)) & 0xfffffffu;
+#else
     uint slot = lists.Load(((ud[1].y >> 5) << 2) + (packed ? 72u : 64u)) & 0xfffffffu;
+#endif
     if (slot == 0u || slot >= 999999u) return;
     RWTexture2D<float4> gleamFloat = ResourceDescriptorHeap[slot], gleamPacked = ResourceDescriptorHeap[slot];
 #endif
@@ -517,6 +534,21 @@ void noProbes(uint3 id : SV_DispatchThreadID)
 #else
     probes.Store((id.y * count.x + id.x) * 12u + ((ud[1].z >> 20) & 12u) + 4u, 0xbf800000u);
 #endif
+}
+#endif
+
+#ifdef FORM
+// How large the title's pictures of what surfaces mirror are, and in which of its two forms it keeps them;
+// and how large that of its water is.
+[numthreads(1, 1, 1)]
+void gleamForm()
+{
+    MARK(15u)
+    uint2 water = uint2(asfloat(cbMain_d[5].xy) + 0.5);
+    world.Store4(OFF_FORM, uint4(uint2(asfloat(cbMain_d[3].xy) + 0.5), cbMain_d[42].x != 0u, MAGIC));
+    world.Store(OFF_FORM + 16u, water.x | water.y << 16);
+    // (For the glass, as putGleamG notes it where the title filters its mirrors itself: pane.hlsl.)
+    world.Store4(OFF_GLASS + 208u, uint4(cbMain_d[4].xy, cbMain_d[6].xy)); world.Store(OFF_GLASS + 224u, cbMain_d[42].x);
 }
 #endif
 

@@ -152,6 +152,9 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
 // alone, or the light would jump as the camera goes from one stretch to the next.
 float3 skyFrom(float3 d)
 {
+    // The title's picture goes black over the last two degrees above the horizon, where the sky it
+    // draws is at its brightest: what lies just over that stands for it.
+    d.z = max(d.z, 0.045 * max(abs(d.x), abs(d.y)));
     float3 v = skyCube.SampleLevel(linearClamp, d, 0.0).rgb * (asfloat(expBuf.Load(8 + expBias())) * FRAMEF(1832));
     return all(isfinite(v)) ? max(v, 0.0) : 0.0;
 }

@@ -80,9 +80,29 @@ float3 paletteTint(uint handle, uint row, uint3 index)
              + p.Load(int2(from + index.z, 0)).rgb * gW3.z;
     return all(isfinite(v)) ? v : 1.0;
 }
+// Materials of things that stand in series ("prop_batch" and its kin): the 64 bytes that each of them has
+// of its own say which row, not their kind. All bears in the bay were yellow in the water.
+static const uint SERIES[12] = { 0x08000000u, 0x00010200u, 0x00000000u, 0x20040102u, 0x00000800u, 0x00000040u, 0x00800040u, 0x00200000u, 0x90040002u, 0x02000060u, 0x00000080u, 0x00000002u };
+bool inSeries(uint number) { return number < 384u && ((SERIES[number >> 5] >> (number & 31u)) & 1u); }
 // Which row of its palettes this instance wears; the material's own if none.
-uint tintRow(uint instance, uint constants)
+uint tintRow(uint number, uint instance, uint constants)
 {
+    if (inSeries(number))
+    {
+        // (Among the materials' own lists or in a list apart; with neither the title has it from the scene.)
+        uint list = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 56u), at = (instance & 1023u) << 6 | 52u;
+        if (list != 0xffffffffu)
+        {
+            uint row_ = 0u;
+            if (list >> 31)
+            {
+                ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(viewOf(list))];
+                row_ = b.Load(at + shiftOf(viewOf(list))) >> 24;
+            }
+            else row_ = matWord(at + list) >> 24;
+            return row_ & 128u ? 0u : row_;
+        }
+    }
     uint look = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 20u);
     uint which = rawWord(gLooks.xy, look * 48u) & 65535u;
     float row = asfloat(rawWord(gLooks.zw, which << 3));
@@ -609,7 +629,7 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
     if (kind == 3u) { colour = walls(list, constants, uv0, u, rule >> 3); return true; }
 #endif
     if (kind == 7u) { colour = tap(matWord(list), uv0, float4(0.3, 0.3, 0.3, 1)).rgb; return true; }
-    uint row = tintRow(instance, constants);
+    uint row = tintRow(number, instance, constants);
 #ifndef LIGHT_ONES
     if (kind == 2u) { colour = layered(list, constants, uv0, row, rule >> 3); return true; }
 #endif
@@ -685,6 +705,43 @@ float3 stateOf(uint instance)
     }
     return all(isfinite(v)) ? max(v, 0.0) : 0.0;
 }
+// Things that stand in series (tubes, signs, screens) each have a light of their own, not that of their
+// kind: its colour and how strong it is, or the colour that a group shares, or that of the lamp it belongs
+// to. Read as the others are they all had one state, and that of something else: screens were dark in
+// mirrors, or far too bright. "paint": the colour alone, which some of them wear.
+// (One that blinks shines steadily here, and the flicker of its lamp is left out.)
+bool inRow(uint number) { return number == 34u || number == 167u || number == 322u; }
+float3 stateOfOne(uint instance, out float3 paint)
+{
+    paint = 0.0;
+    uint row = ((instance >> 10) & 8191u) * 68u, each = (instance & 1023u) << 7;
+    uint own = rawWord(gLists.zw, row + 56u), lamp = rawWord(gLists.zw, row + 60u);
+    if (own == 0xffffffffu) return 0.0;
+    own += each;
+    uint name = matWord(own + 116u), way = (name >> 16) & 32767u;
+    float power = matReal(own + 124u);
+    paint = bytes4(matWord(own + 112u)).rgb / 255.0;
+    if (name == 0xffffffffu || !(name & 32768u))
+    {
+        uint2 from = way < 248u ? world.Load2(OFF_SHARED) : gLists.xy;
+        uint at = way < 248u ? way * 16u : lamp + each + 32u;
+        if (way < 248u ? way < world.Load(OFF_SHARED + 8u) && from.x != 0u : lamp != 0xffffffffu)
+        {
+            // (Neighbouring rays may ask the one and the other.)
+            ByteAddressBuffer said = ResourceDescriptorHeap[NonUniformResourceIndex(from.x)];
+            float4 v = asfloat(said.Load4(from.y + at));
+            // The less of it the more its own first byte says: towards grey.
+            paint = lerp(v.rgb, dot(v.rgb, float3(0.2125, 0.7154, 0.0721)), paint.x);
+            power *= v.w;
+        }
+        else if (way >= 248u && way < 384u) paint = 0.0;
+        // A build that does not say where the groups' colours are: as before, by its kind. Its own bytes are no colour here.
+        else if (way < 248u) { paint = 1.0; return stateOf(instance); }
+    }
+    float3 v = paint * power;
+    if (!all(isfinite(paint))) paint = 1.0;
+    return all(isfinite(v)) ? max(v, 0.0) : 0.0;
+}
 // What a screen shows. Its other picture is the grid of its diodes, many times over
 // the screen; this one has coordinates of its own, and a matrix that says which part
 // of a sheet of ads is on. Read as the grid is, the sheet came out as many times.
@@ -721,12 +778,13 @@ float3 titleGlow(uint row, uint record, uint instance, float facing)
     float day = matReal(c + g.hour), night = matReal(c + g.hour + 4u);
     float amount = night < 0.0 ? day : lerp(day, night, asfloat(world.Load(OFF_PATH + 492u)));
     if (!(amount > 0.0) || !isfinite(amount)) return 0.0;
-    float3 light = stateOf(instance) * amount;
+    float3 paint = 1.0, light = (inRow(g.number) ? stateOfOne(instance, paint) : stateOf(instance)) * amount;
     if (!any(light > 0.0)) return 0.0;
     if (g.facing != 255u) { float k = matReal(c + g.facing); if (k > 0.0) light *= pow(facing, k); }
     Uv uv0 = placed(coordinates(12u), g.number, instance, c), uv = uv0;
     if (g.other != 255u && round(matReal(c + g.other)) != 0.0) uv = placed(coordinates(16u), g.number, instance, c);
-    float3 hue = vertexColour(48u).rgb;
+    // (Two of them take no colour from their corners, and those of 358 and 158 is black to the rays.)
+    float3 hue = g.number == 358u || g.number == 158u ? 0.0 : (g.number == 288u ? 1.0 : vertexColour(48u).rgb);
     if (g.colour != 255u) hue *= float3(matReal(c + g.colour), matReal(c + g.colour + 4u), matReal(c + g.colour + 8u));
     if (g.picture != 255u)
     {
@@ -740,7 +798,12 @@ float3 titleGlow(uint row, uint record, uint instance, float facing)
     float3 p = float3(matReal(c + g.power), matReal(c + g.power + 4u), matReal(c + g.power + 8u));
     light *= select(p == 0.0, 1.0, pow(max(hue, 1e-8), p));
     float4 base = tap(matWord(list), uv0, float4(1, 1, 1, 1));
-    if (g.number != 288u && vertexColour(4u).w * base.w <= 0.0001) return 0.0;
+    // Cut out, where the material is: of 116 the corners say how dirty it is, not how much of it there is.
+    if (g.number != 288u && (recordWord(record, 0) & 256u) && (g.number == 116u ? 1.0 : vertexColour(4u).w) * base.w <= 0.0001) return 0.0;
+    // Its base is painted like that of any other thing: without that a sign in turquoise and pink was as
+    // good as white in what mirrors it, and brighter than the sign. (Those of vehicles have no such paint.)
+    if (g.number != 182u && g.number != 269u)
+        base.rgb *= inRow(g.number) && matReal(c + (g.number == 167u ? 92u : 100u)) > 0.0 ? paint : paletteTint(matWord(list + 8u), tintRow(g.number, instance, c), paletteIndex(16u));
     light *= lerp(1.0, base.rgb, saturate(matReal(c + g.share)));
     return all(isfinite(light)) ? clamp(light, 0.0, 65000.0) : 0.0;
 }

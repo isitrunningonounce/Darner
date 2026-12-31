@@ -1009,6 +1009,8 @@
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "Cuántos rayos puede usar VIPT. Normal: recomendado. Light: los mínimos. High y Max: más rayos que llegan más lejos y muchos menos FPS. Por defecto, Normal. Efecto inmediato.",
         "look.start.vipt_profile.label": "Perfil de VIPT",
+        "look.start.vipt_shadows.about": "Calcula las sombras del sol con trazado de trayectorias. Desactiva esta opción para mantener las sombras solares del juego con la iluminación de VIPT. Activada por defecto. Efecto inmediato.",
+        "look.start.vipt_shadows.label": "Sombras solares de VIPT",
         "look.start.vipt_split.about": "La mitad izquierda de la imagen conserva la luz del juego y la derecha tiene la de VIPT. Cuesta más que VIPT solo, porque la tarjeta calcula ambas. Mayús + Fin hace lo mismo mientras juegas. Desactivado por defecto. Efecto inmediato.",
         "look.start.vipt_split.label": "VIPT: comparar",
         "look.start.rr_raw.label": "Reflejos sin filtrar (Beer RR)",
