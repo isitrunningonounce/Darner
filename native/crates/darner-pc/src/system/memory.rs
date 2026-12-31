@@ -116,16 +116,29 @@ fn repeats(recent: &mut VecDeque<(usize, usize)>, at: usize, bytes: usize) -> us
 pub(super) fn empty(at: usize, bytes: usize) {
     let began = Instant::now();
     // SAFETY: pages of a range of ours that nobody uses any more (the caller's).
-    if let Err(e) = unsafe { VirtualFree(at as *mut c_void, bytes, MEM_DECOMMIT) } {
+    let first = unsafe { VirtualFree(at as *mut c_void, bytes, MEM_DECOMMIT) };
+    if let Err(e) = first {
         static RECENT: Mutex<VecDeque<(usize, usize)>> = Mutex::new(VecDeque::new());
         let prior = {
             let mut recent = RECENT.lock().unwrap_or_else(PoisonError::into_inner);
             repeats(&mut recent, at, bytes)
         };
         let held = crate::render::space::retained(at, bytes, began);
+        // (The card was shown it in place, and the heap over it is still open: the decommit is refused under it. The card lets the memory go,
+        // that it be the title's to use again and not the card's for good, and the decommit is asked again.)
+        let freed = crate::render::space::given_back(at, bytes);
+        let end = if freed != 0 {
+            // SAFETY: the same pages, no longer the card's.
+            match unsafe { VirtualFree(at as *mut c_void, bytes, MEM_DECOMMIT) } {
+                Ok(()) => ", and it went back after the card let it go".to_string(),
+                Err(why) => format!("; the card let go {freed:#x} of it, and it did not go back: {why}"),
+            }
+        } else {
+            "; the card had none of it".to_string()
+        };
         tracing::error!(
             "memory: {bytes:#x} bytes at {at:#x} did not go back: {e}, \
-             same range in previous {HISTORY} failures: {prior}, retained address heaps: {held}"
+             same range in previous {HISTORY} failures: {prior}, retained address heaps: {held}{end}"
         );
     }
     slow::spent(On::Memory, began.elapsed());
