@@ -275,8 +275,12 @@ static float3x3 gTurned; // how the thing hit last stands in the world
 // A mirror shows other things than those the light bounces off: the title asks for 0xD5 there
 // (0x05 in the place of 0x0A). Hair is only for mirrors: with the probes' things all were bald.
 static bool gMirror = false;
-Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
+// Keep the triangle reference with the hit across the two queries. Only
+// the winner needs vertices, a world-space normal and an area.
+struct HitMesh { uint sceneIndex, geometry, instanceIndex; float3x3 transform; };
+Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax, out HitMesh mesh)
 {
+    mesh = (HitMesh)0;
     Hit h = (Hit)0;
     RayDesc r = { o, tmin, d, tmax };
     RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES> q;
@@ -319,10 +323,21 @@ Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
         }
     }
     if (h.kind == 0u) return h;
+    h.record = ((h.record & 0xffffffu) + g) * 116u;
+    mesh.sceneIndex = which;
+    mesh.geometry = g;
+    mesh.instanceIndex = which_;
+    mesh.transform = m;
+    return h;
+}
+Hit withGeometry(Hit h, HitMesh mesh, float3 o, float3 d)
+{
+    if (!h.kind) return h;
     h.position = o + d * h.t;
     h.normal = -d;
-    h.record = ((h.record & 0xffffffu) + g) * 116u;
-    uint off = which ? instances1.Load(4u * which_) : instances.Load(4u * which_);
+    uint g = mesh.geometry;
+    float3x3 m = mesh.transform;
+    uint off = mesh.sceneIndex ? instances1.Load(4u * mesh.instanceIndex) : instances.Load(4u * mesh.instanceIndex);
     if (off >= NOBODY) return h;
     uint count = triangles.Load(off);
     if (g >= count) return h;
@@ -340,12 +355,14 @@ Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
     h.shaped = true;
     return h;
 }
-Hit intersect(float3 o, float3 d, float tmin, float tmax)
+Hit intersect(float3 o, float3 d, float tmin, float tmax, out HitMesh mesh)
 {
     Hit h = (Hit)0;
-    if (second) h = intersect1(1u, o, d, tmin, tmax);
-    Hit g = intersect1(0u, o, d, tmin, h.kind ? h.t : tmax);
-    if (g.kind) return g;
+    mesh = (HitMesh)0;
+    if (second) h = intersect1(1u, o, d, tmin, tmax, mesh);
+    HitMesh nearMesh;
+    Hit g = intersect1(0u, o, d, tmin, h.kind ? h.t : tmax, nearMesh);
+    if (g.kind) { mesh = nearMesh; return g; }
     return h;
 }
 // The rays' models are coarse: what a mirror shows of them is as round as their
@@ -391,14 +408,17 @@ bool backwards(Hit h); // below, with the colours
 Hit beyond(float3 o, float3 d, float tmin, float tmax)
 {
     Hit h;
+    HitMesh mesh;
     [loop] for (uint i = 0; i < 4u; i++)
     {
-        h = intersect(o, d, tmin, tmax);
+        h = intersect(o, d, tmin, tmax, mesh);
         if (!h.kind || i == 3u) break;
         uint4 head = recordWord4(h.record, 0);
         if (!cutOut(head.x, h.record) || holeless(head.w, h.record, h.prim, h.bary)) break;
         tmin = h.t + 0.002;
     }
+    // The alpha test only used the record, primitive and barycentrics.
+    h = withGeometry(h, mesh, o, d);
     if (h.kind) h.mirrored = backwards(h);
     return h;
 }
@@ -1376,13 +1396,15 @@ struct Outer { float before; bool person, found, front; };
 #define PHANTOM 0.4
 Hit phantom(float3 p, float3 back, float reach_)
 {
-    Hit h = intersect1(0u, p, back, 0.0, reach_);
+    HitMesh mesh;
+    Hit h = intersect1(0u, p, back, 0.0, reach_, mesh);
     if (second)
     {
-        Hit other = intersect1(1u, p, back, 0.0, h.kind ? h.t : reach_);
-        if (other.kind) h = other;
+        HitMesh otherMesh;
+        Hit other = intersect1(1u, p, back, 0.0, h.kind ? h.t : reach_, otherMesh);
+        if (other.kind) { h = other; mesh = otherMesh; }
     }
-    return h;
+    return withGeometry(h, mesh, p, back);
 }
 // Which pixel the start of a ray is looked for, and by which of the two depths:
 // the sun's pass comes before the paths have theirs.
