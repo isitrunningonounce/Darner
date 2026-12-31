@@ -11,7 +11,7 @@
 use std::cell::{Cell, UnsafeCell};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -983,8 +983,13 @@ extern "system" fn query_ends(ctx: usize, q: usize, i: u32) {
     });
 }
 
+/// The thread that ends the frames.
+pub(super) static ENDS_ON: AtomicU32 = AtomicU32::new(0);
+
 /// The frame is over: the engine has it shown.
 extern "system" fn frame_ends() -> u64 {
+    // SAFETY: a plain question about this thread.
+    ENDS_ON.store(unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }, Relaxed);
     listening("the frame's end", |s| {
         let ctx = s.frame_end.context();
         // SAFETY: the engine's thread at the end of its frame, with the context it goes on to use itself.

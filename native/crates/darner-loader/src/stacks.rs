@@ -74,6 +74,15 @@ impl Thread {
         ids_of_others().into_iter().filter_map(Thread::open).collect()
     }
 
+    /// The one with this number, if it is there.
+    pub fn of(id: u32) -> Option<Thread> {
+        if id == 0 {
+            return None;
+        }
+        within_limits();
+        Thread::open(id)
+    }
+
     fn open(id: u32) -> Option<Thread> {
         let access = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION;
         // SAFETY: opens a thread of our own process.
@@ -229,6 +238,12 @@ fn place(address: usize) -> String {
     known.map_or_else(|| locate(address), |(base, _, name)| format!("{name}+{:#x}", address - base))
 }
 
+/// The places of a stack in words, the innermost first. (After [`know_modules`] this takes no lock of the loader's.)
+pub fn places(stack: &[u64]) -> String {
+    let all: Vec<String> = stack.iter().map(|&pc| place(pc as usize)).collect();
+    all.join(" < ")
+}
+
 /// Logs where every other thread is. (To the log and not to stderr: whoever
 /// starts the program may give that to nobody.)
 pub fn dump_stacks() {
@@ -273,8 +288,7 @@ fn where_all_are(limit: std::time::Duration, mut says: impl FnMut(String)) {
     for (stack, those) in all {
         let who = |(id, name, start): &(u32, String, usize)| if name.is_empty() { format!("{id} from {}", place(*start)) } else { format!("{id} {name:?}") };
         let who: Vec<String> = those.iter().map(who).collect();
-        let places: Vec<String> = stack.iter().map(|&pc| place(pc as usize)).collect();
-        says(format!("  {}: {}", who.join(", "), places.join(" < ")));
+        says(format!("  {}: {}", who.join(", "), places(&stack)));
     }
 }
 
