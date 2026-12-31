@@ -12,6 +12,9 @@ const LOOK: Duration = Duration::from_millis(100);
 /// A stall a player sees, and one that looks like the end.
 const SHORT: Duration = Duration::from_millis(400);
 const LONG: Duration = Duration::from_secs(4);
+/// So long threads may be stopped for each, one after the other. (It is over in a few milliseconds unless the PC has no memory left.)
+const SHORT_TAKES: Duration = Duration::from_millis(250);
+const LONG_TAKES: Duration = Duration::from_secs(2);
 /// So many of each in a run, for each is a hundred lines, and so long between two short ones.
 const SHORTS: u32 = 6;
 const LONGS: u32 = 3;
@@ -39,7 +42,7 @@ fn work() {
             Some(Say::Stands(time)) => {
                 // (The stacks first: what the rest asks for may be what one of them has.)
                 tracing::warn!("the picture has stood still for {:.1} s by now; this is where the threads are:", time.as_secs_f64());
-                darner_loader::dump_stacks();
+                darner_loader::dump_stacks_within(if time < LONG { SHORT_TAKES } else { LONG_TAKES });
                 let memory = card::memory().map_or(String::new(), |memory| format!("; {}", card::memory_line(memory)));
                 tracing::warn!("while it stood: {} pipelines asked for and not made{memory}", hooks::pipelines_waiting());
                 tracing::warn!("while it stood: {}", super::how_far());

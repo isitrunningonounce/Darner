@@ -232,11 +232,18 @@ fn place(address: usize) -> String {
 /// Logs where every other thread is. (To the log and not to stderr: whoever
 /// starts the program may give that to nobody.)
 pub fn dump_stacks() {
-    where_all_are(|line| tracing::warn!("{line}"));
+    dump_stacks_within(std::time::Duration::MAX);
+}
+
+/// The same, but no more threads are stopped once `limit` has passed. One takes some ten microseconds; on a PC that had no memory left all of them
+/// took up to eleven seconds, while the game tried to go on.
+pub fn dump_stacks_within(limit: std::time::Duration) {
+    where_all_are(limit, |line| tracing::warn!("{line}"));
 }
 
 /// A line to each stack: who has it, and its places, the innermost first.
-fn where_all_are(mut says: impl FnMut(String)) {
+fn where_all_are(limit: std::time::Duration, mut says: impl FnMut(String)) {
+    let (began, mut looked_at) = (std::time::Instant::now(), 0);
     let threads = Thread::others();
     // (All of them are looked at before anything is said of one: a name of a
     // module takes the loader's lock, which one of those that stand still may
@@ -244,6 +251,10 @@ fn where_all_are(mut says: impl FnMut(String)) {
     let mut all: Vec<(Vec<u64>, Vec<(u32, String, usize)>)> = Vec::new();
     let mut frames = Vec::new();
     for thread in &threads {
+        if began.elapsed() >= limit {
+            break;
+        }
+        looked_at += 1;
         thread.stack(&mut frames);
         if frames.is_empty() {
             continue;
@@ -254,7 +265,11 @@ fn where_all_are(mut says: impl FnMut(String)) {
             None => all.push((frames.clone(), vec![who])),
         }
     }
-    says(format!("stacks: {} threads in {} places", threads.len(), all.len()));
+    let left = match threads.len() - looked_at {
+        0 => String::new(),
+        n => format!("; {n} more were not looked at, for these took {} ms", began.elapsed().as_millis()),
+    };
+    says(format!("stacks: {looked_at} threads in {} places{left}", all.len()));
     for (stack, those) in all {
         let who = |(id, name, start): &(u32, String, usize)| if name.is_empty() { format!("{id} from {}", place(*start)) } else { format!("{id} {name:?}") };
         let who: Vec<String> = those.iter().map(who).collect();
@@ -307,6 +322,18 @@ mod tests {
         AT.fetch_add(1, SeqCst)
     }
 
+    /// With no time at all nobody is stopped, and the line says so.
+    #[test]
+    fn nobody_is_stopped_after_the_limit() {
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        let one = std::thread::spawn(move || waits.recv());
+        let mut lines = Vec::new();
+        where_all_are(std::time::Duration::ZERO, |line| lines.push(line));
+        go_on.send(()).unwrap();
+        one.join().unwrap().unwrap();
+        assert!(lines.len() == 1 && lines[0].starts_with("stacks: 0 threads in 0 places; ") && lines[0].contains(" more were not looked at"), "{lines:?}");
+    }
+
     /// Those that wait at the same place share a line.
     #[test]
     fn a_line_says_who_is_where() {
@@ -327,7 +354,7 @@ mod tests {
         // (They may still be on their way into the wait.)
         for _ in 0..1000 {
             lines.clear();
-            where_all_are(|line| lines.push(line));
+            where_all_are(std::time::Duration::MAX, |line| lines.push(line));
             if lines.iter().any(|l| l.contains("\"a first that waits\"") && l.contains("\"a second that waits\"")) {
                 break;
             }
