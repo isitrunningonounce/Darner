@@ -3,6 +3,7 @@
 //!
 //! Up and down go through a page, left and right to another, LB and RB (Q and E) to another tab, X or Space to another order (the game's,
 //! the rarest first, the most common first), A or Enter pins the chosen one or no longer, B, Esc or Backspace goes back to the pause menu.
+//! The mouse's pointer chooses the row it moves over, a click on a row pins it or no longer, one on a tab opens that, the wheel goes up and down.
 //! Pins are kept beside the progress, in Darner's `pinned-achievements.txt`.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -31,6 +32,9 @@ pub(crate) enum Go {
     Order,
     Pin,
     Back,
+    /// The row with this place on the page as it is shown.
+    Row(usize),
+    Tab(usize),
 }
 
 #[derive(Debug)]
@@ -146,6 +150,14 @@ pub(crate) fn go(what: Go, pad: bool) {
         Go::TabBefore => (h.tab, h.at) = ((h.tab + TABS.len() - 1) % TABS.len(), 0),
         Go::TabAfter => (h.tab, h.at) = ((h.tab + 1) % TABS.len(), 0),
         Go::Order => (h.order, h.at) = (h.order.next(), 0),
+        Go::Row(row) => {
+            let at = h.at / ROWS * ROWS + row;
+            if row < ROWS && at < list.len() {
+                h.at = at;
+            }
+        }
+        Go::Tab(tab) if tab < TABS.len() && tab != h.tab => (h.tab, h.at) = (tab, 0),
+        Go::Tab(_) => {}
         Go::Pin | Go::Back => {
             if let Some(&id) = list.get(h.at) {
                 let pins = h.pins.get_or_insert_default();
@@ -329,6 +341,20 @@ mod tests {
         assert_eq!(now(), (4, Order::Common, 0));
         go(Go::Order, false);
         assert_eq!(now(), (4, Order::Title, 0));
+        // The mouse: a row of the page that is shown, none below the list's end, and the tab that is open stays where it is.
+        go(Go::PageAfter, false);
+        assert_eq!(now(), (4, Order::Title, 8));
+        go(Go::Row(3), false);
+        assert_eq!(now(), (4, Order::Title, 11));
+        go(Go::Tab(4), false);
+        go(Go::Row(8), false);
+        assert_eq!(now(), (4, Order::Title, 11));
+        go(Go::PageAfter, false);
+        go(Go::Row(7), false);
+        assert_eq!(now(), (4, Order::Title, 19), "22 rare ones: the third page has six");
+        go(Go::Tab(9), false);
+        go(Go::Tab(0), false);
+        assert_eq!(now(), (0, Order::Title, 0));
     }
 
     #[test]

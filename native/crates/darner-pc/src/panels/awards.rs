@@ -195,6 +195,10 @@ fn icons() -> Option<Arc<Vec<Option<Vec<u8>>>>> {
 const TAB_PAD: f32 = 27.0;
 const FOOT_PAD: f32 = 30.0;
 const GRID: (f32, f32) = (1920.0, 1080.0);
+/// The list's rows on the grid: where the first begins, from one to the next, how high one is.
+const ROWS_AT: f32 = 221.0;
+const ROW_STEP: f32 = 84.0;
+const ROW_HIGH: f32 = 78.0;
 const FG: Rgb = (0xF6, 0xEA, 0xF7);
 const MUTED: Rgb = (0xD1, 0xBB, 0xD4);
 const ACCENT: Rgb = (0xF4, 0xA3, 0xD0);
@@ -372,6 +376,28 @@ fn tab_boxes(n: usize) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// What of the page is at a place of the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Spot {
+    Row(usize),
+    Tab(usize),
+}
+
+/// What is at `at` on the page as [`paint`] paints it for a picture of that size.
+pub(super) fn spot(v: &HubView, [w, h]: [u32; 2], at: (u32, u32)) -> Option<Spot> {
+    let f = Fit::new(w, h);
+    if f.s < 0.3 {
+        return None;
+    }
+    let (x, y) = ((at.0 as f32 - f.x) / f.s, (at.1 as f32 - f.y) / f.s);
+    let within = |from: f32, long: f32, n: f32| n >= from && n < from + long;
+    if within(98.0, 37.0, y) {
+        return tab_boxes(v.tabs.len()).iter().position(|&(from, wide)| within(from, wide, x)).map(Spot::Tab);
+    }
+    let row = (0..v.rows.len()).find(|&row| within(ROWS_AT + row as f32 * ROW_STEP, ROW_HIGH, y))?;
+    within(47.0, 759.0, x).then_some(Spot::Row(row))
+}
+
 fn background(p: &mut Paint) {
     let (w, h) = (p.c.width, p.c.height);
     if let Some(bgr) = background_for(w, h) {
@@ -425,10 +451,10 @@ pub(super) fn paint(v: &HubView, [w, h]: [u32; 2]) -> Option<super::Pane> {
         p.text(empty, 47.0, 221.0, 759.0, 78.0, 25.0, MUTED, false, Align::Left);
     }
     for (slot, row) in v.rows.iter().enumerate() {
-        let y = 221.0 + slot as f32 * 84.0;
+        let y = ROWS_AT + slot as f32 * ROW_STEP;
         let selected = slot == v.selected;
         if selected {
-            p.rect(47.0, y, 759.0, 78.0, 3.0, SELECTED, 1.0);
+            p.rect(47.0, y, 759.0, ROW_HIGH, 3.0, SELECTED, 1.0);
         }
         let (fg, muted) = if selected { (SELECTED_FG, SELECTED_MUTED) } else { (FG, MUTED) };
         // The mark where the art would be: filled when unlocked.
@@ -586,5 +612,14 @@ mod tests {
         assert!(pane.texels.iter().all(|t| t >> 24 == 0xFF), "nothing of the game shows through");
         assert_eq!(pane.texels[173 * 1280 + 35] & 0xFF_FFFF, 0xD9_C8DF, "the chosen row");
         assert!(super::paint(&view, [320, 200]).is_none());
+        // The mouse finds what is painted: 1.5 grid units a pixel here.
+        let at = |x, y| super::spot(&view, [1280, 720], (x, y));
+        assert_eq!((at(35, 173), at(500, 190)), (Some(super::Spot::Row(0)), Some(super::Spot::Row(0))));
+        assert_eq!((at(35, 210), at(600, 173), at(10, 173)), (None, None, None), "no second row, right and left of the list");
+        assert_eq!((at(62, 70), at(62 + 124, 70), at(700, 70)), (Some(super::Spot::Tab(0)), Some(super::Spot::Tab(1)), None));
+        assert_eq!(super::spot(&view, [320, 200], (10, 48)), None);
+        // On a wider picture the page stands in the middle.
+        assert_eq!(super::spot(&view, [3440, 1440], (440 + 70, 300)), Some(super::Spot::Row(0)));
+        assert_eq!(super::spot(&view, [3440, 1440], (70, 300)), None);
     }
 }

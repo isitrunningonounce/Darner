@@ -531,6 +531,8 @@ struct Panels {
     painted: [Option<Arc<Pane>>; 6],
     /// The size of the picture they were painted for.
     picture: [u32; 2],
+    /// Where the mouse was over the achievements' page: only a move chooses a row.
+    pointed: Option<(u32, u32)>,
     failed: bool,
 }
 
@@ -699,6 +701,34 @@ impl Panels {
         }
         if let Some(what) = there(what) {
             awards_page::go(what, true);
+        }
+        self.point_at_awards();
+    }
+
+    /// The mouse on the achievements' page: the row it moves over is chosen, a click pins that or opens a tab, the wheel goes up and down.
+    fn point_at_awards(&mut self) {
+        use f1::base::mouse;
+        let (clicks, notches) = (mouse::take_menu_clicks(), mouse::take_menu_wheel());
+        let output = (self.picture[0], self.picture[1]);
+        let point = f1::cursor_on(output);
+        let moved = std::mem::replace(&mut self.pointed, point) != point;
+        // (What came before the page was painted was meant for what lay there then, and a mouse at rest under it chooses nothing.)
+        let Some(view) = self.awards.as_ref().filter(|_| awards_page::is_open()) else { return };
+        let spot = |at| awards::spot(view, self.picture, at);
+        // (The first click that lands on something: the next one was aimed at a page that may be another by now.)
+        match clicks.into_iter().filter_map(|(at, size)| f1::client_to_output(at, size, output)).find_map(spot) {
+            Some(awards::Spot::Row(row)) => {
+                awards_page::go(Go::Row(row), false);
+                awards_page::go(Go::Pin, false);
+            }
+            Some(awards::Spot::Tab(tab)) => awards_page::go(Go::Tab(tab), false),
+            None => {
+                if moved && let Some(awards::Spot::Row(row)) = point.and_then(spot) {
+                    awards_page::go(Go::Row(row), false);
+                }
+                let step = if notches > 0 { Go::Up } else { Go::Down };
+                (0..notches.unsigned_abs().min(8)).for_each(|_| awards_page::go(step, false));
+            }
         }
     }
 

@@ -35,6 +35,7 @@ use crate::settings;
 
 pub use extra::{by_menu, set_by_menu};
 pub(crate) use extra::set_by_rows;
+pub(super) use look::{client_to_output, cursor_on};
 pub(crate) use share::picture_settings;
 pub(crate) use tools::menu_says;
 pub(crate) use bench_run::goes_on as benchmark_goes_on;

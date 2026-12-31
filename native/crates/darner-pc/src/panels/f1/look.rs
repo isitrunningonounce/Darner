@@ -2666,14 +2666,18 @@ pub(super) fn our_window() -> Option<windows_sys::Win32::Foundation::HWND> {
     }
 }
 
-/// The mouse's place in pixels of the output the menu was painted for, scaled from the
-/// window's client area (as Darner's `client_to_backbuffer`); none outside it.
+/// The mouse's place in pixels of the output the menu was painted for.
 fn cursor_on_output() -> Option<(u32, u32)> {
+    cursor_on(dmenu::painted_output()?)
+}
+
+/// The mouse's place in pixels of an output of that size, scaled from the
+/// window's client area (as Darner's `client_to_backbuffer`); none outside it.
+pub(in crate::panels) fn cursor_on(output: (u32, u32)) -> Option<(u32, u32)> {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
     let hwnd = our_window()?;
-    let output = dmenu::painted_output()?;
     let mut pt = POINT { x: 0, y: 0 };
     let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     // SAFETY: plain cursor and window queries into locals.
@@ -2683,7 +2687,7 @@ fn cursor_on_output() -> Option<(u32, u32)> {
 }
 
 /// `(cx, cy)` in a client area of `client` scaled to an output of `(width, height)`.
-fn client_to_output((cx, cy): (i32, i32), (cw, ch): (i32, i32), (width, height): (u32, u32)) -> Option<(u32, u32)> {
+pub(in crate::panels) fn client_to_output((cx, cy): (i32, i32), (cw, ch): (i32, i32), (width, height): (u32, u32)) -> Option<(u32, u32)> {
     if cw <= 0 || ch <= 0 || width == 0 || height == 0 || cx < 0 || cy < 0 || cx >= cw || cy >= ch {
         return None;
     }
