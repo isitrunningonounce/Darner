@@ -218,12 +218,7 @@ fn what_nobody_has_does_not_come_back() {
 fn memory_waits_a_while_for_the_next() {
     let mut kept = Kept::new(1000, 10);
     let gone = RefCell::new(Vec::new());
-    let give = |kept: &mut Kept, page, pages| {
-        kept.give(page, pages, |page, pages| {
-            gone.borrow_mut().push((page, pages));
-            true
-        })
-    };
+    let give = |kept: &mut Kept, page, pages| kept.give(page, pages, |page, pages| gone.borrow_mut().push((page, pages)));
     give(&mut kept, 100, 6);
     give(&mut kept, 200, 4);
     assert!(gone.borrow().is_empty() && kept.pages == 10);
@@ -241,56 +236,23 @@ fn memory_waits_a_while_for_the_next() {
 fn what_came_back_last_goes_last() {
     let mut kept = Kept::new(8, 2);
     let mut gone = Vec::new();
-    kept.give(0, 1, |page, pages| { gone.push((page, pages)); true });
-    kept.give(1, 1, |page, pages| { gone.push((page, pages)); true });
+    kept.give(0, 1, |page, pages| gone.push((page, pages)));
+    kept.give(1, 1, |page, pages| gone.push((page, pages)));
     // The first one is used again and comes back: now the other has waited longer.
     assert!(kept.take(0, 1));
-    kept.give(0, 1, |page, pages| { gone.push((page, pages)); true });
+    kept.give(0, 1, |page, pages| gone.push((page, pages)));
     assert!(gone.is_empty());
-    kept.give(2, 1, |page, pages| { gone.push((page, pages)); true });
+    kept.give(2, 1, |page, pages| gone.push((page, pages)));
     assert_eq!(gone, [(1, 1)]);
     // Of a block only what has not been used since goes with its turn.
     let mut kept = Kept::new(8, 4);
     let mut gone = Vec::new();
-    kept.give(0, 4, |page, pages| { gone.push((page, pages)); true });
+    kept.give(0, 4, |page, pages| gone.push((page, pages)));
     assert!(kept.take(1, 1));
-    kept.give(1, 1, |page, pages| { gone.push((page, pages)); true });
-    kept.give(4, 3, |page, pages| { gone.push((page, pages)); true });
+    kept.give(1, 1, |page, pages| gone.push((page, pages)));
+    kept.give(4, 3, |page, pages| gone.push((page, pages)));
     assert_eq!(gone, [(0, 1), (2, 2)]);
     assert_eq!((kept.pages, kept.has(1)), (4, true));
-}
-
-/// What `gone` refuses stays kept, ahead of the pages that came back after it, and goes at the next turn when it can.
-#[test]
-fn what_gone_refuses_stays_kept_ahead_of_the_rest() {
-    let mut kept = Kept::new(8, 4);
-    let gone = RefCell::new(Vec::new());
-    // (The pages a shown heap lies over: `gone` refuses them, as `memory::empty` would under the open heap.)
-    let shown = RefCell::new(vec![0u32, 1]);
-    let give = |kept: &mut Kept, page, pages| {
-        kept.give(page, pages, |page, pages| {
-            let refuses = (page..page + pages).any(|p| shown.borrow().contains(&p));
-            gone.borrow_mut().push((page, pages));
-            !refuses
-        })
-    };
-    give(&mut kept, 0, 2);
-    give(&mut kept, 2, 1);
-    give(&mut kept, 3, 1);
-    give(&mut kept, 4, 1);
-    // Over the cap: the oldest is under a shown heap, refused, and stays; the next goes; the rest wait their turn.
-    assert_eq!(*gone.borrow(), [(0, 2), (2, 1)]);
-    assert!(kept.has(0) && kept.has(1), "what was refused stays kept");
-    assert_eq!(kept.pages, 4);
-    // It lies ahead of the pages that came back after it.
-    assert_eq!(kept.order.iter().map(|&(from, ..)| from).collect::<Vec<_>>(), [0, 3, 4]);
-    // The shown heap closes: at the next page that comes back, the refused pages go — oldest first.
-    shown.borrow_mut().clear();
-    gone.borrow_mut().clear();
-    give(&mut kept, 5, 1);
-    assert_eq!(*gone.borrow(), [(0, 2)]);
-    assert!(!kept.has(0) && !kept.has(1) && kept.has(5));
-    assert_eq!(kept.pages, 3);
 }
 
 #[test]

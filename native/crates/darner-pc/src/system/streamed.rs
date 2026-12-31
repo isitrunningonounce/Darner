@@ -187,10 +187,8 @@ impl Kept {
         had == pages
     }
 
-    /// They came back. `gone` gets those that have waited the longest, once there are too many: what is no longer kept has no memory. What `gone`
-    /// refuses — it says false, the card is shown it in place and a decommit under the open heap is refused — stays kept, ahead of the pages that
-    /// came back after it, for the next page that comes back to try again.
-    fn give(&mut self, page: u32, pages: u32, mut gone: impl FnMut(u32, u32) -> bool) {
+    /// They came back. `gone` gets those that have waited the longest, once there are too many: what is no longer kept has no memory.
+    fn give(&mut self, page: u32, pages: u32, mut gone: impl FnMut(u32, u32)) {
         self.next = self.next.wrapping_add(1);
         for p in page..page + pages {
             self.is[(p / 64) as usize] |= 1 << (p % 64);
@@ -204,52 +202,27 @@ impl Kept {
             order.retain(|&(from, n, number)| (from..from + n).any(|p| self.since(p, number)));
             self.order = order;
         }
-        // (One pass, oldest first. What `gone` refuses stays in `held`, out of the queue until the pass is done, so the pass ends.)
-        let mut held: Vec<(u32, u32, u32)> = Vec::new();
         while self.pages > self.most {
-            let Some((from, n, number)) = self.order.pop_front() else { break };
-            // (The runs of pages that still have their number; what came back again since belongs to its newer entry.)
-            let mut runs: Vec<(u32, u32)> = Vec::new();
+            let Some((from, n, number)) = self.order.pop_front() else { return };
             let mut run = 0;
-            let mut at = 0;
             for p in from..from + n {
                 if self.since(p, number) {
-                    if run == 0 {
-                        at = p;
-                    }
+                    self.is[(p / 64) as usize] &= !(1 << (p % 64));
+                    self.pages -= 1;
                     run += 1;
                 } else if run != 0 {
-                    runs.push((at, run));
+                    gone(p - run, run);
                     run = 0;
                 }
             }
             if run != 0 {
-                runs.push((at, run));
+                gone(from + n - run, run);
             }
-            for (at, run) in runs {
-                for p in at..at + run {
-                    self.is[(p / 64) as usize] &= !(1 << (p % 64));
-                    self.pages -= 1;
-                }
-                if !gone(at, run) {
-                    // (It did not go: a shown heap is over it. It stays kept.)
-                    for p in at..at + run {
-                        self.is[(p / 64) as usize] |= 1 << (p % 64);
-                        self.pages += 1;
-                    }
-                    held.push((at, run, number));
-                }
-            }
-        }
-        if !held.is_empty() {
-            // (What did not go is the oldest of what is kept: it lies ahead of the pages that came back after it.)
-            let rest: Vec<(u32, u32, u32)> = self.order.drain(..).collect();
-            self.order = held.into_iter().chain(rest).collect();
         }
     }
 }
 
-/// What stays kept because the card is shown it in place: one word in the log at a time, and what piled up since.
+/// Pages that nobody uses kept their memory because the card is shown them in place: one word in the log at a time, and how many times since.
 fn stays_kept(at: usize, bytes: usize) {
     /// One word at a time: while a shown heap is over kept pages, every pass would say so.
     const QUIET: Duration = Duration::from_secs(30);
@@ -264,8 +237,8 @@ fn stays_kept(at: usize, bytes: usize) {
     let began = began.unwrap_or_else(Instant::now);
     if began.elapsed() >= QUIET {
         tracing::info!(
-            "memory: {held:#x} bytes in {how_many} runs (the first at {first:#x}) stay kept — the card is shown them in place, and a decommit \
-             under the open heap is refused; they are the title's memory for Darner to use again"
+            "memory: {how_many} times pages that nobody uses kept their memory ({held:#x} bytes, the first at {first:#x}) — the card is shown \
+             them in place, and Windows is not asked for them; their memory stays for whoever gets those pages next"
         );
         *said = (None, 0, 0, 0);
     } else {
@@ -465,16 +438,15 @@ impl Pool {
 
     fn rest(&mut self, page: u32, order: usize, pages: u32) {
         let at = self.at;
-        // (Pages the card is shown in place refuse the decommit under the open heap: they stay kept, for Darner's own reuse, and are not offered
-        // to Windows. `memory::empty` says whether what it was asked to empty went.)
+        // (Where the card is shown the pages, Windows is not asked at all: they are no longer kept, their memory stays committed, and whoever
+        // gets those pages next finds it there. `stays_kept` says it once in a while.)
         self.kept.give(page, pages, |page, pages| {
             let at = at + page as usize * PAGE;
             let bytes = pages as usize * PAGE;
             if crate::render::space::under_shown(at, bytes) {
                 stays_kept(at, bytes);
-                false
             } else {
-                memory::empty(at, bytes)
+                memory::empty(at, bytes);
             }
         });
         self.free.give(page, order);
