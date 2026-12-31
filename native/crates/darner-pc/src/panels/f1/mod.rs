@@ -36,7 +36,7 @@ use crate::settings;
 pub use extra::{by_menu, set_by_menu};
 pub(crate) use extra::set_by_rows;
 pub(super) use look::{client_to_output, cursor_on};
-pub(crate) use share::picture_settings;
+pub(crate) use share::{changed_settings, picture_settings};
 pub(crate) use tools::menu_says;
 pub(crate) use bench_run::goes_on as benchmark_goes_on;
 pub(crate) use menu::{BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, TOGGLE, UP, from_pad, input_with_state, takes_text, typed};

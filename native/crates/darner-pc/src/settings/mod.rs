@@ -384,6 +384,18 @@ pub(crate) fn world_came() {
     {
         tracing::warn!("settings: the next start will write down what the card is at, too: {e}");
     }
+    // (Not by the engine's thread: the menu may be open, and whoever draws it has what is asked for here.)
+    let says = || tracing::info!("settings: with the world there, those that are not the usual ones: {}", in_a_line(&crate::panels::changed_settings()));
+    let _ = std::thread::Builder::new().name("pc-settings".into()).spawn(says);
+}
+
+/// The lines of [`crate::panels::changed_settings`] in one, without those nobody has chosen, and without what the picture has nothing of: what the
+/// controllers do, and how our own panels look.
+fn in_a_line(all: &str) -> String {
+    let other = |key: &str| ["ds_", "sc_", "panel_", "stats_"].iter().any(|of| key.starts_with(of));
+    let chosen = |line: &&str| line.split_once(" = ").is_some_and(|(key, value)| !matches!(value.trim(), "" | "default") && !other(key));
+    let all: Vec<String> = all.lines().filter(chosen).map(|line| line.replacen(" = ", "=", 1)).collect();
+    if all.is_empty() { "none".into() } else { all.join(", ") }
 }
 
 /// Whether this start is that one. (What is written is how many may still be, if none comes to the world.)
@@ -1298,6 +1310,13 @@ mod tests {
 
     use super::*;
     use std::os::windows::fs::OpenOptionsExt as _;
+
+    #[test]
+    fn the_logs_line_has_what_somebody_chose() {
+        assert_eq!(in_a_line("shadows = high\ntrees = default\nray_tracing = \nupscaler_mode = 0.67\n"), "shadows=high, upscaler_mode=0.67");
+        assert_eq!(in_a_line("ds_speaker = pad\nhdr = 0\npanel_scale = 100\nsc_gyro = 100\nstats_fps = 1\n"), "hdr=0");
+        assert_eq!([in_a_line(""), in_a_line("trees = default\n")], ["none", "none"]);
+    }
 
     #[test]
     fn the_hdr_picture_is_worked_out_anew_once_and_the_level_comes_back() {
