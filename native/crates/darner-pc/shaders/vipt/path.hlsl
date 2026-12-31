@@ -1170,10 +1170,18 @@ void skin(uint3 id : SV_DispatchThreadID)
     shine[0] = unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb;
     if (!all(isfinite(shine[0]))) shine[0] = 0.0;
     glow = lum(shine[0]);
-    [loop] for (uint i = 1u; i < 17u; i++)
+    // Keep the tap calculation in a loop. Unrolling it changes rounding
+    // at half-pixel boundaries and can select a different neighbour.
+    int2 offsets[16];
+    [loop] for (uint j = 1u; j < 17u; j++)
     {
-        float a = turn + 2.39996323 * float(i), r = wide * sqrt((float(i) - 0.5) / 16.0);
-        int2 q = int2(id.xy) + int2(round(float2(cos(a), sin(a)) * r));
+        float a = turn + 2.39996323 * float(j), r = wide * sqrt((float(j) - 0.5) / 16.0);
+        offsets[j - 1u] = int2(round(float2(cos(a), sin(a)) * r));
+    }
+    // Constant indices let DXC scalarize all seven colour and weight arrays.
+    [unroll] for (uint i = 1u; i < 17u; i++)
+    {
+        int2 q = int2(id.xy) + offsets[i - 1u];
         v[i] = 0.0; shine[i] = 0.0;
         if (any(q < 0) || any(q >= int2(gFull))) continue;
         uint j = uint(q.y) * gFull.x + uint(q.x);
@@ -1193,10 +1201,10 @@ void skin(uint3 id : SV_DispatchThreadID)
     mean /= total; glow /= total;
     float even = 0.0, evenGlow = 0.0;
     uint k;
-    [loop] for (k = 0u; k < 17u; k++) { even += v[k].w * min(lum(v[k].rgb), 4.0 * mean); evenGlow += v[k].w * min(lum(shine[k]), 4.0 * glow); }
+    [unroll] for (k = 0u; k < 17u; k++) { even += v[k].w * min(lum(v[k].rgb), 4.0 * mean); evenGlow += v[k].w * min(lum(shine[k]), 4.0 * glow); }
     even /= total; evenGlow /= total;
     float3 sum = 0, mirrored = 0;
-    [loop] for (k = 0u; k < 17u; k++) { sum += v[k].w * bounded(v[k].rgb, 4.0 * even); mirrored += v[k].w * bounded(shine[k], 4.0 * evenGlow); }
+    [unroll] for (k = 0u; k < 17u; k++) { sum += v[k].w * bounded(v[k].rgb, 4.0 * even); mirrored += v[k].w * bounded(shine[k], 4.0 * evenGlow); }
     uint both = pack9(sum / total + unpack9(beside));
     // ("putLight" evens that with the frames before.)
     if (!REFERENCE)

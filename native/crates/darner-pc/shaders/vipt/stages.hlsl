@@ -559,20 +559,29 @@ uint listed(uint counter, bool mine)
 groupshared uint gsMany[64], gsStart[64], gsOrder[PACK];
 void inOrder(uint lane, uint key)
 {
-    uint unused, to;
+    uint rank;
     if (lane < 64u) gsMany[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
-    InterlockedAdd(gsMany[key], 1u, unused);
+    // The histogram increment already gives this ray its unique place in the bin.
+    InterlockedAdd(gsMany[key], 1u, rank);
     GroupMemoryBarrierWithGroupSync();
-    if (lane < 64u)
+    // One wave scans the bins in order. Use the active rank, not an assumed
+    // mapping of a group index to a hardware lane or a fixed wave size.
+    if (WaveActiveMin(lane) == 0u)
     {
-        uint before = 0u;
-        [loop] for (uint k = 0u; k < lane; k++) before += gsMany[k];
-        gsStart[lane] = before;
+        uint width = WaveActiveCountBits(true), at = WavePrefixCountBits(true);
+        uint carry = 0u;
+        [loop] for (uint base = 0u; base < 64u; base += width)
+        {
+            uint k = base + at;
+            uint count = k < 64u ? gsMany[k] : 0u;
+            uint start = carry + WavePrefixSum(count);
+            if (k < 64u) gsStart[k] = start;
+            carry += WaveActiveSum(count);
+        }
     }
     GroupMemoryBarrierWithGroupSync();
-    InterlockedAdd(gsStart[key], 1u, to);
-    gsOrder[to] = lane | (key == NOT_HERE ? 0x80000000u : 0u);
+    gsOrder[gsStart[key] + rank] = lane | (key == NOT_HERE ? 0x80000000u : 0u);
     GroupMemoryBarrierWithGroupSync();
 }
 [RootSignature(RS)]
@@ -588,6 +597,7 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // By material; those that met nothing come after them all.
 #ifdef HEAVY
     uint many = world.Load(OFF_RAYS + 32u);
+    if (first >= many) return;
     if (i < many)
     {
         uint4 met = world.Load4(pathAt(world.Load(OFF_HEAVY - i * 4u), side));
@@ -597,7 +607,9 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // (and the sea in a mirror: what it shows has to be coloured too, whatever it is, behind rays
     // of its own. Here all that glows was black in it, and each of the other rays paid for them.)
     bool later = false;
-    uint2 its = i < inPart() ? world.Load2(rayAt(PART + i)) : KNOWN;
+    uint many = inPart();
+    if (first >= many) return;
+    uint2 its = i < many ? world.Load2(rayAt(PART + i)) : KNOWN;
     if (!(its.x & KNOWN))
     {
         uint4 met = world.Load4(pathAt(i, side));
@@ -1022,7 +1034,7 @@ float3 lampNear(uint i, float3 p)
 // How deep the glass in front of this pixel is, 0 if there is none, and which way it faces.
 float glassIn(uint index, out float3 m)
 {
-    uint2 t = world.Load2(OFF_GLASS + 256u + PIXELS * 4u + index * 8u);
+    uint2 t = world.Load2(OFF_PANE_SURFACE + index * 8u);
     float2 near = asfloat(world.Load2(OFF_GLASS + 160u));
     float g = near.x / ((near.y + 1.0) - asfloat(t.y));
     m = oct24(t.x & 0xffffffu);

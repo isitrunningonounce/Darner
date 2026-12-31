@@ -303,6 +303,63 @@ fn every_pipeline_can_be_made() {
     assert!(said.is_empty(), "{said:#?}");
 }
 
+/// Exercise the real material sort with known and blocked rays in the same pack.
+/// A padded third group must not touch the canaries after the last partial pack.
+#[test]
+#[ignore = "runs the shade pipeline on the card"]
+fn shade_keeps_the_ray_index_and_leaves_known_results_alone() {
+    use super::tracer::root;
+    use windows::Win32::Graphics::Direct3D12::*;
+    let Some(gpu) = Gpu::get() else { return };
+    if !programs::there() {
+        return;
+    }
+    let t = Tracer::make(&gpu.device, 0, &|| false).unwrap();
+    let desc = D3D12_DESCRIPTOR_HEAP_DESC {
+        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+        NumDescriptors: 1,
+        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+        NodeMask: 0,
+    };
+    // SAFETY: this signature requires a visible heap. These rays use no textures.
+    let heap: ID3D12DescriptorHeap = unsafe { gpu.device.CreateDescriptorHeap(&desc) }.unwrap();
+    let put = |at, words: &[u32]| gpu.write_buffer(t.buffer(), at, &words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
+    // Standard size in shared.hlsli. A miss with prim = 1 is blocked (no sky).
+    const PATHS: u64 = 86_971_520;
+    const RAYS: u64 = 234_296_704;
+    const FOUND: u64 = RAYS + 64 + (2 << 21) * 8;
+    const KNOWN: u32 = 0x1000_0000;
+    let one = 1f32.to_bits();
+    put(0, &[8, 0, 0, 0, 8, 8]);
+    put(128, &[one, 0, 0, one, 0, one, 0, 0, 0, 0, one, 0]);
+    put(65536, &[one, u32::MAX, 64, 0]);
+    put(PATHS, &[0, 0, 0, 1].repeat(768));
+    for (count, stride) in [(1, 2), (31, 3), (64, 1), (255, 7), (256, 2), (299, 5), (512, 17)] {
+        let known = |i: u32| i % stride == 1;
+        put(RAYS, &[count]);
+        put(RAYS + 64, &(0..768).flat_map(|i| [if known(i) { KNOWN } else { 0 }, 0x8000_8000]).collect::<Vec<_>>());
+        gpu.write_buffer(t.buffer(), FOUND, &[0xab; 768 * 8]);
+        // SAFETY: the tracer owns every buffer and the pipeline until the queue finishes.
+        gpu.run(|list| unsafe {
+            list.SetDescriptorHeaps(&[Some(heap.clone())]);
+            list.SetComputeRootSignature(&t.signature);
+            list.SetComputeRoot32BitConstants(root::WORDS, 16, [0u32; 16].as_ptr().cast(), 0);
+            list.SetComputeRootUnorderedAccessView(root::WORLD, t.world_at());
+            list.SetPipelineState(&t.own.shade);
+            list.Dispatch(3, 1, 1);
+        });
+        for (i, result) in gpu.read_buffer(t.buffer(), FOUND, 768 * 8).chunks_exact(8).enumerate() {
+            if (i as u32) < count && !known(i as u32) {
+                assert_eq!(&result[..6], &[0, 0, 0, 0, 0xe2, 0x6c], "blocked {i}/{count}");
+            } else {
+                assert_eq!(result, &[0xab; 8], "untouched {i}/{count}");
+            }
+        }
+    }
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{said:#?}");
+}
+
 /// One blind in an 8 by 8 tile. Moving it through the old 1.2 m cutoff must not turn
 /// the lamp over to the game for the whole tile. A nearby opaque fitting still must.
 #[test]
@@ -328,7 +385,7 @@ fn a_blind_is_not_the_lamp_shade() {
     const SUN: u64 = 75_563_008;
     const STUFF: u64 = 301_405_632;
     const READY: u64 = 346_216_128;
-    const FIT: u64 = 421_864_640;
+    const FIT: u64 = 413_476_032;
     let put = |at, words: &[u32]| gpu.write_buffer(t.buffer(), at, &words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
     let one = 1f32.to_bits();
     let scale = 0.01f32.to_bits();
@@ -436,7 +493,7 @@ fn the_raw_format_is_written_before_tiles_are_cleared() {
     cb[168] = 1;
     gpu.write_buffer(&constants, 0, &cb.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
     // OFF_GLASS + 232 at the standard size, 24 bytes before the glass data.
-    const FORM: u64 = 421_864_640 - (1 << 21) * 36 - 24;
+    const FORM: u64 = 413_476_032 - (1 << 21) * 32 - 24;
     for (raw, split) in [(true, false), (true, true), (false, false), (false, true)] {
         gpu.write_buffer(&tiles, 0, &[1; 256]);
         gpu.write_buffer(t.buffer(), FORM, &[0; 20]);

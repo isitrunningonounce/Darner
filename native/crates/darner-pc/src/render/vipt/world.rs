@@ -1,6 +1,6 @@
 //! The memory of the paths, and how large a picture there is room for.
 //!
-//! All that VIPT keeps lies in one buffer of the card's, laid out by `shared.hlsli`: some 207 bytes for each pixel of the picture before DLSS makes it
+//! All that VIPT keeps lies in one buffer of the card's, laid out by `shared.hlsli` for the whole tier of the picture before DLSS makes it
 //! larger, used or not. The programs have the numbers built in, so there is a set of them for each of [`SIZES`]. Whoever writes there goes by buffer
 //! and programs together ([`super::tracer::Tracer`] holds both): a program for another size would find nothing where it looks, or write past the end.
 
@@ -35,7 +35,8 @@ pub(super) const fn size_for(pixels: u64) -> u64 {
     let hints = HINTS * (16 + 512 + 512 + 32 + 4 + 8);
     // What each small square of the picture remembers: its lamps, and the light that bounces on it; then the lamps, close together, and where water lies.
     let known = 256 + pixels / 4 * 16 + 16384 * 16 + pixels / 4 * 3 + 49152 + 17664 + 133120 + pixels * 4;
-    let glass = 256 + pixels * 36 + pixels / 8 + 8192 + 4096;
+    // The pane work list lives only between find and mix. Paths' ray storage is idle then.
+    let glass = 256 + pixels * 32 + pixels / 8 + 8192 + 4096;
     let rises = 16 + pixels / 4 + 16384;
     let water = 256 + pixels * 16;
     // By how much the trees lean in the wind; the lamps far off.
@@ -180,6 +181,13 @@ mod tests {
             let end = values::of(text, defines, "OFF_END");
             assert_eq!(end, size_for(pixels), "{defines}");
             assert_eq!(values::of(text, defines, "PIXELS"), pixels);
+            let offset = |name| values::of(text, defines, name);
+            assert_eq!(offset("OFF_PANE_LIST"), offset("OFF_RAYS") + 64);
+            assert!(offset("OFF_PANE_LIST") + 4 * pixels <= offset("OFF_STUFF"));
+            assert_eq!(offset("OFF_PANE_SURFACE"), offset("OFF_GLASS") + 256);
+            assert_eq!(offset("OFF_PANE_RAW"), offset("OFF_PANE_SURFACE") + pixels * 8);
+            assert_eq!(offset("OFF_PANE_HISTORY"), offset("OFF_PANE_RAW") + pixels * 8);
+            assert_eq!(offset("OFF_FIT"), offset("OFF_PANE_HISTORY") + pixels * 16);
         }
         let numbers = [("CELLS", CELLS), ("TODO_MAX", CELLS_LIT), ("HINTS", HINTS)];
         numbers.iter().for_each(|(name, value)| assert_eq!(values::of(text, "", name), *value, "{name}"));

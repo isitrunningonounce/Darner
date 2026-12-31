@@ -64,9 +64,9 @@
 #else
 #define G(at) (OFF_GLASS + (at))
 #endif
-#define G_LIST (OFF_GLASS + 256u)
-#define G_PANE (G_LIST + PIXELS * 4u)
-#define G_RAW (G_PANE + PIXELS * 8u)
+#define G_LIST OFF_PANE_LIST
+#define G_PANE OFF_PANE_SURFACE
+#define G_RAW OFF_PANE_RAW
 #define NO_GLASS 0xffffffffu
 // How many frames a pane that rests remembers, and how much further than its
 // neighbours of this frame what it remembers may be off.
@@ -85,7 +85,7 @@ float awayOf(uint v) { return f16tof32(v); }
 uint oldAt(uint i, uint side) { return G(256u) + (side * PIXELS + i) * 8u; }
 #else
 float awayOf(uint v) { return asfloat(v); }
-uint oldAt(uint i, uint side) { return G_RAW + PIXELS * 8u + (side * PIXELS + i) * 8u; }
+uint oldAt(uint i, uint side) { return OFF_PANE_HISTORY + (side * PIXELS + i) * 8u; }
 #endif
 static uint2 gOut;
 static uint gTurn;

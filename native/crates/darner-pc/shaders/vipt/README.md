@@ -13,6 +13,9 @@ are left alone. Its two temporary pictures cost about 28 MiB together at 2560 x 
 
 Native adaptations
 
+- `path.hlsl` keeps the skin filter's sample coordinates in a loop to preserve rounding. The three colour loops use constant indices.
+- `stages.hlsl` uses each ray's rank in its material bin and a wave prefix sum to place it in the group. Empty trailing groups return together.
+- `shared.hlsli` puts the temporary list of glass pixels in ray storage between path passes. The glass surfaces, results and history keep their own space.
 - `instead.hlsl` records the raw reflection format with `gleamForm` (pass 15) before `noTiles` (10). In comparison mode it keeps the engine's lists. The divider remains in `screen.rs` after Ray Reconstruction.
 - `materials.hlsl` and `colour.hlsli` bound access to the shared lamp palette by the number of colours available at the current dispatch. Missing entries use the light's own state.
 - `stages.hlsl`: keep light on blinds and curtains continuous across tiles. Darner uses the same material test when choosing a lamp and tracing it from behind,

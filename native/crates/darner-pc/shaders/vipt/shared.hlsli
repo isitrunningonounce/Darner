@@ -233,15 +233,22 @@ uint wideTag(int2 c) { return uint((c.x >> 4) & 15) | uint((c.y >> 4) & 15) << 4
 // Glass in front of the picture (pane.hlsl, glass.hlsl): 256 bytes about the
 // title's picture of it (0 frames counted; 16 its size; 32 and 96 the camera of
 // this frame and the last; 160 for its depth; 176 how many pixels; 192 how far
-// the camera went, valid), a row of those pixels, then for each pixel 8 bytes of
+// the camera went, valid), then for each pixel 8 bytes of
 // what the title has there, 8 of what this frame found and twice 8 that is kept.
 // (Of the first 256 bytes, 20 from 232 on say how the title keeps its mirrors and how large its water is: "gleamForm".)
 #define OFF_GLASS (OFF_SHORE + 133120u)
 #define OFF_FORM (OFF_GLASS + 232u)
+// Find, trace and mix run together on the graphics list, never within paths.
+// Only their temporary list borrows ray storage. The 64-byte header survives,
+// as do the surfaces, raw results and history used later by the resolves.
+#define OFF_PANE_LIST (OFF_RAYS + 64u)
+#define OFF_PANE_SURFACE (OFF_GLASS + 256u)
+#define OFF_PANE_RAW (OFF_PANE_SURFACE + PIXELS * 8u)
+#define OFF_PANE_HISTORY (OFF_PANE_RAW + PIXELS * 8u)
 // Which lamps each 8 x 8 tile leaves to the title, 8 bytes: up to eight of ours by
 // their place in our list, 255 for none. A bulb's own glass is lit from inside, by
 // the lamp in it, and only the title's shading does that ("choose", "lampsTaken").
-#define OFF_FIT (OFF_GLASS + 256u + PIXELS * 36u)
+#define OFF_FIT (OFF_PANE_HISTORY + PIXELS * 16u)
 uint fitAt(uint2 tile, uint width) { return OFF_FIT + (tile.y * ((width + 7u) >> 3) + tile.x) * 8u; }
 // Which of ours each lamp of the title's own list is, 1024 x 4 bytes.
 #define OFF_NAME (OFF_FIT + PIXELS / 8u + 8192u)

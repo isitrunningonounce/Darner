@@ -968,7 +968,7 @@ It turns none of them on by itself.
   (`Here::runs`); a frame that stands back leaves nothing out from the next one on.
 * **When it stands back.** What lasts is looked at once a frame (`Here::turn`): the programs, the card, Ray Reconstruction, the size of the picture against the card's memory, the pipelines.
   The rest is looked at in the frame (`begins`, `scenes`): that Ray Reconstruction made the last pictures, that the structures were named in these frames and are built. The row in F1 says which.
-* **What it holds.** One buffer of 448, 641 or 979 MiB by the size of the picture before DLSS, three small ones, the pipelines, and eight textures for Ray Reconstruction. They are made by a thread when it is turned on
+* **What it holds.** One buffer of 440, 629 or 960 MiB by the size of the picture before DLSS, three small ones, the pipelines, and eight textures for Ray Reconstruction. They are made by a thread when it is turned on
   (a driver takes a minute or more for the programs the first time) and go when it is turned off, once the card is through with the lists that may use them. Turned off by its key they stay for a minute (`COMPARES`), without a dispatch or a barrier of ours:
   whoever presses it wants to see both lights in turn. The note of the key says that it is on when the first frame of ours is made, not before (`Here::news`).
 * **Room on the card.** Windows puts memory made on a full card into the machine's and leaves it there, where the passes take thirty times as long. So the large buffer is asked for first
