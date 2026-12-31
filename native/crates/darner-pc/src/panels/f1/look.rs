@@ -74,7 +74,7 @@ pub(super) struct Place {
     mapping: Option<Mapping>,
     /// The text box is open ([`text_poll`]): a row needed words.
     typing: Option<textbox::TextBox>,
-    /// The picture of the keyboard is open ([`key_map_poll`]).
+    /// The picture of the keyboard as the player left it ([`key_map`]).
     key_map: Option<keymap::KeyMap>,
 }
 
@@ -208,7 +208,7 @@ pub(super) enum Item {
     Bind(usize),
     /// The key layout (`mouse::Profile`: classic, modern, custom), at once.
     Profile,
-    /// The picture of the keyboard, with what each key does (`super::keymap`).
+    /// The picture of the keyboard, with what each key does (`super::keymap`): all there is in [`KEYS`]. Found by the search it leads there.
     KeyMap,
     /// KEYBIND PRESETS: Enter lists the saved and shared presets (`super::keybinds`).
     KeybindPresets,
@@ -458,6 +458,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             (BINDINGS, &[]),
         ],
     ),
+    (KEYS, &[(KEYS, &["*key_map"])]),
     (
         "look.tab.tools",
         // What the menu does (profiles, export, preload, save...) is on the action bar under
@@ -1000,7 +1001,7 @@ pub(super) fn find_poll(s: &mut State, held: u32, raw_vks: &[u8], now: std::time
 /// put on, then the action that resets them all (its Reset defaults).
 fn fill_bindings(tabs: &mut [Tab], profile: mouse::Profile) {
     for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()).filter(|s| s.title == BINDINGS) {
-        section.items = [Item::KeyMap, Item::Profile, Item::KeybindPresets].into_iter()
+        section.items = [Item::Profile, Item::KeybindPresets].into_iter()
             .chain(mouse::CONTROLS.iter().enumerate()
                 .filter(|(_, meta)| mouse::supports_binding(profile, meta.key))
                 .map(|(i, _)| Item::Bind(i)))
@@ -1059,6 +1060,8 @@ const UNTESTED_TABS: [&str; 4] = ["look.tab.quality", "look.tab.shadows", "look.
 /// named by the group.
 const UNTESTED_INTO: [&str; 4] = ["look.tab.picture", "look.tab.shadows", "look.tab.memory", "look.tab.lighting"];
 
+/// The tab after Controls: the keyboard and the mouse as a picture, in the place of the rows ([`key_map`]).
+const KEYS: &str = "look.tab.keys";
 /// The trainer's tab (`super::trainer`).
 const TRAINER: &str = "look.tab.trainer";
 const ONLINE: &str = "online.tab";
@@ -1191,15 +1194,15 @@ fn tabs(s: &State) -> Vec<Tab> {
             items: neural::rows().map(Item::Neural).collect(),
         }],
     });
-    // The trainer's tab, after Controls (`super::trainer`).
-    let after_controls = tabs.iter().position(|t| t.name == "look.tab.controls").map_or(tabs.len(), |i| i + 1);
+    // The trainer's tab, after Controls and its keys (`super::trainer`).
+    let after_controls = tabs.iter().position(|t| t.name == KEYS).map_or(tabs.len(), |i| i + 1);
     // Don't tempt me: no Trainer tab.
     if !crate::panels::f1::base::trainer::locked() {
         let title = super::trainer::page().map_or(TRAINER_OPTIONS, super::trainer::section_key);
         tabs.insert(after_controls, Tab { name: TRAINER, sections: vec![Section { title, items: headed(s, super::trainer::page().is_some(), trainer_rows()) }] });
     }
     // Online, a tab of its own after the Trainer's (`super::online`).
-    let after_trainer = tabs.iter().position(|t| t.name == TRAINER).or_else(|| tabs.iter().position(|t| t.name == "look.tab.controls")).map_or(tabs.len(), |i| i + 1);
+    let after_trainer = tabs.iter().position(|t| t.name == TRAINER).or_else(|| tabs.iter().position(|t| t.name == KEYS)).map_or(tabs.len(), |i| i + 1);
     tabs.insert(after_trainer, Tab { name: ONLINE, sections: vec![Section { title: online::section(online::page()), items: headed(s, online::parent(online::page()).is_some(), online::rows(&s.path).into_iter().map(Item::Online).collect()) }] });
     fill_bindings(&mut tabs, mouse::profile());
     fill_pad_bindings(&mut tabs);
@@ -1267,7 +1270,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                 pages.push(Tab { name, sections: page.sections });
             }
         }
-        let order = [QUICK, "look.tab.picture", "DLSS 5", "look.tab.controls", "look.tab.display", "look.tab.advanced", TRAINER, ONLINE];
+        let order = [QUICK, "look.tab.picture", "DLSS 5", "look.tab.controls", KEYS, "look.tab.display", "look.tab.advanced", TRAINER, ONLINE];
         pages.sort_by_key(|p| order.iter().position(|&k| k == p.name).unwrap_or(order.len()));
         tabs = pages;
     }
@@ -1399,27 +1402,16 @@ fn t_section(title: &'static str) -> &'static str {
 }
 
 /// Which page is shown.
-/// Puts the cursor on that row, in whatever tab it is.
+/// Whether the buttons under the page have the focus.
 #[cfg(test)]
-pub(super) fn pick_item(s: &mut State, item: Item) {
-    let there = tabs(s).iter().enumerate().find_map(|(tab, page)| Some((tab, rows(page).iter().position(|&row| row == item)?)));
-    let (tab, row) = there.expect("the row is in a tab");
-    s.menu.look.tab = tab;
-    s.menu.look.row.resize(s.menu.look.row.len().max(tab + 1), 0);
-    s.menu.look.row[tab] = row;
-    s.menu.look.bar = None;
+pub(super) fn is_at_the_foot(s: &State) -> bool {
+    s.menu.look.shortcut.is_some() || s.menu.look.bar.is_some()
 }
 
-/// Whether line `row` of the list that was painted is that row.
-#[cfg(test)]
-pub(super) fn is_item(s: &State, row: usize, item: Item) -> bool {
-    rows(&tabs(s)[s.menu.look.tab]).get(row_item(s, row)) == Some(&item) && !matches!(view(s).lines.get(row), Some(Line::Heading(_)))
-}
-
-/// What is on the keys of the picture that is open.
+/// What is on the keys of the picture of the keyboard.
 #[cfg(test)]
 pub(super) fn key_map_keys(s: &State) -> Vec<String> {
-    s.menu.look.key_map.as_ref().unwrap().view(&keymap::Duties::default()).caps.into_iter().map(|cap| cap.label).collect()
+    key_map(s).view(&keymap::Duties::default()).caps.into_iter().map(|cap| cap.label).collect()
 }
 
 #[cfg(test)]
@@ -1687,6 +1679,7 @@ fn tools_item(key: &str) -> Option<Item> {
         "*shot_name" => Item::ShotName,
         // (Else only behind T, Tools, where nobody looks for it and the search does not go.)
         "*benchmark" => Item::Benchmark,
+        "*key_map" => Item::KeyMap,
         _ => return None,
     })
 }
@@ -2039,8 +2032,8 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
         Item::ExportSave => super::tools::export_save(s),
         Item::ImportSave => super::tools::open_import(s),
         Item::KeyMap => {
-            let narrow = matches!(menu_layout(s).as_str(), "left" | "right");
-            s.menu.look.key_map = Some(keymap::KeyMap::new(narrow));
+            s.menu.look.search = None;
+            s.menu.look.tab = tabs(s).iter().position(|tab| tab.name == KEYS).unwrap_or(0);
         }
         Item::KeybindPresets => super::tools::open_keybinds(),
         Item::AutoDetect => super::tools::run_auto(s),
@@ -2469,6 +2462,10 @@ fn hover(s: &mut State, point: Option<(u32, u32)>) -> bool {
                 changed = true;
             }
         }
+        Some(dmenu::Hit::Cap(key)) => {
+            changed |= s.menu.look.shortcut.take().is_some() | s.menu.look.bar.take().is_some();
+            changed |= key_map_step(s, keymap::Input { over: Some(key), ..Default::default() });
+        }
         _ => {}
     }
     changed
@@ -2564,8 +2561,11 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
         }
         dmenu::Hit::Answer(yes) => act_on(s, if yes { CONFIRM } else { BACK }),
         dmenu::Hit::Key(k) => text_key(s, k),
-        // (The picture hears its own clicks: `key_map_poll`.)
-        dmenu::Hit::Cap(_) | dmenu::Hit::Leave => {}
+        dmenu::Hit::Cap(_) => {
+            s.menu.look.bar = None;
+            s.menu.note = None;
+            key_map_step(s, keymap::Input { click: Some(hit), ..Default::default() });
+        }
         dmenu::Hit::Tab(tab) => {
             super::tools::close_list();
             // The tab that is open already: up from its page.
@@ -2868,6 +2868,13 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             s.menu.look.choosing = None;
         }
         return;
+    }
+    // The keyboard's picture: the arrows go from key to key, and past its edge to what is over and under it. Nothing in it goes back to a default.
+    if tabs[tab].name == KEYS && act & (UP | DOWN | LEFT | RIGHT | CONFIRM | RESET | RESET_ALL) != 0 {
+        let taken = key_map_step(s, keymap::Input { act, ..Default::default() });
+        if taken || act & (UP | DOWN) == 0 {
+            return;
+        }
     }
     // Trainer cards are three a line: the arrows move between them, and Enter (A, Cross)
     // takes one, whose value left and right then change until Enter or back lets it go.
@@ -4201,7 +4208,7 @@ fn view(s: &State) -> View {
         waiting: waiting_card(s, &tabs, chinese),
         bar: Some(action_bar(s, chinese)),
         text_box: text_box_view(s),
-        key_map: s.menu.look.key_map.as_ref().map(|map| map.view(&keymap::Duties::now())),
+        key_map: None,
         hover_tab: s.menu.look.hover_tab,
         top: s.menu.look.top.filter(|&(t, ..)| t == tab).map(|(_, top, free)| (top, free)),
         chinese,
@@ -4276,6 +4283,20 @@ fn view(s: &State) -> View {
         view.quick = 0;
         view.presets = None;
         view.bar = None;
+    } else if tabs[tab].name == KEYS && !studio::active(s) {
+        // The keyboard in the place of the row and of what is said beside it. (Nothing in it goes back to a default.)
+        for (word, _) in &mut view.words.buttons[..2] {
+            word.clear();
+        }
+        view.key_map = Some(key_map(s).view(&keymap::Duties::now()));
+        for lines in [&mut view.help_title, &mut view.help_text] {
+            lines.clear();
+        }
+        view.lines.clear();
+        view.tags.clear();
+        view.kinds.clear();
+        view.graph.clear();
+        (view.live, view.waiting) = (None, None);
     }
     // The trainer's credit beside every trainer row (its licence asks for visible credit),
     // and where to go for the whole trainer.
@@ -4565,7 +4586,7 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         .iter()
         .zip(keys)
         .enumerate()
-        .filter(|&(n, _)| n != 2)
+        .filter(|(n, ((word, _), _))| *n != 2 && !word.is_empty())
         .rev()
         .map(|(_, ((word, _), key))| format!("{key} {word}"))
         .collect::<Vec<_>>()
@@ -4711,24 +4732,39 @@ pub(super) fn text_poll(s: &mut State, held: u32, pad: u32, before: u32, keys: &
     }
 }
 
-/// Whether the picture of the keyboard is open (it takes every key, button and click then).
-pub(super) fn key_map_open(s: &State) -> bool {
-    s.menu.look.key_map.is_some()
+/// The picture of the keyboard as the player left it, or a new one (which one for the menu's other shape is, too).
+fn key_map(s: &State) -> keymap::KeyMap {
+    let narrow = matches!(menu_layout(s).as_str(), "left" | "right");
+    s.menu.look.key_map.as_ref().filter(|map| map.is_for(narrow)).cloned().unwrap_or_else(|| keymap::KeyMap::new(narrow))
 }
 
-/// Whether it waits for a new key.
+/// Has it do what the player asks. Whether anything is another way then.
+fn key_map_step(s: &mut State, input: keymap::Input) -> bool {
+    let mut map = key_map(s);
+    // (The files are only asked when something was.)
+    let duties = if input.asks() { keymap::Duties::now() } else { keymap::Duties::default() };
+    let waited = map.waits();
+    let changed = map.step(input, &duties, mouse::live_enabled(), keymap::Trade::run);
+    if map.waits() != waited {
+        mouse::set_capturing_rebind(!waited);
+    }
+    s.menu.look.key_map = Some(map);
+    changed
+}
+
+/// Whether it waits for a new key (it takes every key, button and click then: [`key_map_poll`]).
 pub(super) fn key_map_waits(s: &State) -> bool {
     s.menu.look.key_map.as_ref().is_some_and(keymap::KeyMap::waits)
 }
 
-/// Closes it, with nothing waited for any more.
+/// Forgets it as the menu closes, with nothing waited for any more.
 pub(super) fn close_key_map(s: &mut State) {
-    if s.menu.look.key_map.take().is_some() {
+    if s.menu.look.key_map.take().is_some_and(|map| map.waits()) {
         mouse::set_capturing_rebind(false);
     }
 }
 
-/// One poll with it open: what the menu is asked just now (a held direction again and again), the keys held and those pressed this poll. Whether to
+/// One poll while it waits: what the menu is asked just now (a held direction again and again), the keys held and those pressed this poll. Whether to
 /// paint.
 pub(super) fn key_map_poll(s: &mut State, act: u32, keys: &[u8], fresh: &[u8]) -> bool {
     let point = cursor_on_output();
@@ -4740,27 +4776,15 @@ pub(super) fn key_map_poll(s: &mut State, act: u32, keys: &[u8], fresh: &[u8]) -
         Some(dmenu::Hit::Cap(key)) => Some(key),
         _ => None,
     };
-    let Some(map) = s.menu.look.key_map.as_mut() else { return false };
-    let button = if map.waits() { mouse::take_rebind_mouse_vk() } else { None };
     let input = keymap::Input {
         act,
         by_pad: keys.is_empty(),
         fresh,
-        button,
+        button: mouse::take_rebind_mouse_vk(),
         click: first_hit(clicks, hit_of),
         over,
     };
-    // (The files are only asked when something was.)
-    let duties = if input.asks() { keymap::Duties::now() } else { keymap::Duties::default() };
-    let waited = map.waits();
-    let step = map.step(input, &duties, mouse::live_enabled(), keymap::Trade::run);
-    if map.waits() != waited {
-        mouse::set_capturing_rebind(!waited);
-    }
-    if step == keymap::Step::Close {
-        close_key_map(s);
-    }
-    step != keymap::Step::Nothing
+    key_map_step(s, input)
 }
 
 /// What the open text box shows.

@@ -55,7 +55,7 @@ pub fn typed(text: &str) {
 
 const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
-const REPEAT_AFTER: Duration = Duration::from_millis(350);
+pub(super) const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
 /// Upper bound on post-close / post-rebind input swallowing: long enough for
 /// a slow controller close chord (e.g. holding View+Menu for ~1 s so View does
@@ -622,15 +622,16 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         return true;
     }
 
-    // So does the picture of the keyboard; only what opens the menu closes it from there. (A key pressed while a new one is waited for may be the menu's.)
-    if s.menu.open && super::look::key_map_open(s) {
+    // So does the picture of the keyboard while it waits for a new key, which may be the menu's own. (A pad's way to close the menu still does.)
+    if s.menu.open && super::look::key_map_waits(s) {
         let pressed = held & !s.menu.held;
-        let ends = pressed & TOGGLE != 0 && !(super::look::key_map_waits(s) && !raw_vks.is_empty());
+        let ends = pressed & TOGGLE != 0 && raw_vks.is_empty();
         if !ends {
             let act = pressed | repeated(&mut s.menu, held, pressed, now);
             s.menu.held = held;
             let redraw = super::look::key_map_poll(s, act, raw_vks, &fresh_keys);
-            if !super::look::key_map_open(s) {
+            if !super::look::key_map_waits(s) {
+                // The key it took, or the Esc that ended it, does not also act in the menu.
                 s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
             }
             if redraw {

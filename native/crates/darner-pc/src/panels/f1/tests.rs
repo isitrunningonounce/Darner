@@ -258,8 +258,9 @@ fn the_mouse_reaches_the_lines_of_a_list(output: [u32; 2]) {
     use overlay::dmenu::{Hit, hit_at};
     let note = || state().as_ref().unwrap().menu.note.clone();
     let picked = || tools::list_view(state().as_ref().unwrap()).map(|list| list.picked);
-    // Where line `n` is: found in the picture, under a heading of its own.
+    // Where line `n` is: found in the picture of the list, under a heading of its own.
     let line = |n: usize| {
+        menu::show(state().as_ref().unwrap());
         let pane = overlay::painted((output[0], output[1])).unwrap();
         let points = (0..pane.size[1]).step_by(6).flat_map(|y| (0..pane.size[0]).step_by(40).map(move |x| (x, y)));
         points.map(|(x, y)| (pane.at[0] + x, pane.at[1] + y)).filter_map(hit_at).find(|hit| matches!(hit, Hit::Row { row, .. } if *row == n + 1)).unwrap_or_else(|| panic!("line {n} is nowhere"))
@@ -299,37 +300,42 @@ fn the_mouse_reaches_the_lines_of_a_list(output: [u32; 2]) {
 }
 
 /// (Part of the test below: the menu is open.) Nothing is written: no key gets another place here.
-fn the_picture_of_the_keyboard_opens_and_hears_the_mouse(output: [u32; 2], pictures: Option<&Path>) {
+fn the_picture_of_the_keyboard_is_a_tab_and_hears_the_mouse(output: [u32; 2], pictures: Option<&Path>) {
     use overlay::dmenu::{Hit, hit_at};
-    let before = look::page_now(state().as_ref().unwrap());
-    let is_open = || look::key_map_open(state().as_ref().unwrap());
+    let page = || look::page_now(state().as_ref().unwrap());
+    let before = page();
+    let keys = look::tab_of(state().as_ref().unwrap(), "look.tab.keys").expect("the keyboard's tab");
+    assert_eq!(look::tab_of(state().as_ref().unwrap(), "look.tab.controls"), Some(keys - 1), "it is the one after Controls");
     let waits = || look::key_map_waits(state().as_ref().unwrap());
     let press = |vk: u8, what: u32| {
         input_with_state(what, 0, &[vk]);
         input_with_state(0, 0, &[]);
     };
-    let confirm = || {
-        look::act_on(state().as_mut().unwrap(), CONFIRM);
+    let paint = |output: [u32; 2]| {
         menu::show(state().as_ref().unwrap());
+        overlay::painted((output[0], output[1])).unwrap()
+    };
+    let click = |(x, y): (u32, u32)| {
+        base::mouse::clicked(((x as i32, y as i32), (output[0] as i32, output[1] as i32)));
+        input_with_state(0, 0, &[]);
+        input_with_state(0, 0, &[]);
     };
     // (The language is that of the tests beside this one too: others only for whoever looks at the pictures.)
     let shown: &[_] = if pictures.is_some() { &[("middle", "en"), ("left", "ru"), ("middle", "zh-CN")] } else { &[("middle", "en"), ("left", "en")] };
     for &(place, language) in shown {
         i18n::set_language(Some(language));
         menu::set_value(state().as_mut().unwrap(), "menu_layout", Some(place));
-        look::pick_item(state().as_mut().unwrap(), look::Item::KeyMap);
-        menu::show(state().as_ref().unwrap());
-        press(0x0D, CONFIRM);
-        assert!(is_open() && !waits(), "{place}");
+        look::click(state().as_mut().unwrap(), Hit::Tab(keys));
+        assert!(page() == keys && !waits(), "{place}");
         let hits = |name: &str, output: [u32; 2]| {
-            let pane = overlay::painted((output[0], output[1])).unwrap();
+            let pane = paint(output);
             if let Some(to) = pictures {
                 png(&to.join(format!("keymap-{place}-{language}-{name}.png")), output, &pane);
             }
             let points = (0..pane.size[1]).step_by(9).flat_map(|y| (0..pane.size[0]).step_by(9).map(move |x| (x, y)));
             points.filter_map(|(x, y)| Some(((pane.at[0] + x, pane.at[1] + y), hit_at((pane.at[0] + x, pane.at[1] + y))?))).collect::<Vec<_>>()
         };
-        // Every key of the picture is somewhere in the menu, and nothing of what is behind it.
+        // Every key of the picture is somewhere in the menu, and with it the other tabs and the buttons at the foot, and no row.
         let caps = look::key_map_keys(state().as_ref().unwrap());
         let small = hits("small", [1280, 720]);
         let large = hits("large", output);
@@ -337,53 +343,100 @@ fn the_picture_of_the_keyboard_opens_and_hears_the_mouse(output: [u32; 2], pictu
             for i in 0..caps.len() {
                 assert!(all.iter().any(|(_, hit)| *hit == Hit::Cap(i)), "{place}, {size:?}: {} is nowhere", caps[i]);
             }
-            assert!(all.iter().any(|(_, hit)| *hit == Hit::Leave) && all.iter().all(|(_, hit)| matches!(hit, Hit::Cap(_) | Hit::Leave)));
+            let there = |is: fn(&Hit) -> bool| all.iter().any(|(_, hit)| is(hit));
+            assert!(there(|hit| matches!(hit, Hit::Tab(_))) && there(|hit| matches!(hit, Hit::Bar(_))) && !there(|hit| matches!(hit, Hit::Row { .. })));
         }
-        // A click on F, where it is in the window, waits for a key; Esc leaves that, and then the picture, and not the menu.
-        let (point, _) = large.iter().copied().find(|(_, hit)| matches!(hit, Hit::Cap(i) if caps[*i] == "F")).unwrap();
-        let click = |(x, y): (u32, u32)| {
-            base::mouse::clicked(((x as i32, y as i32), (output[0] as i32, output[1] as i32)));
-            input_with_state(0, 0, &[]);
-            input_with_state(0, 0, &[]);
-        };
-        click(point);
+        let find = |is: &dyn Fn(&Hit) -> bool| large.iter().find(|(_, hit)| is(hit)).expect("it is in the picture").0;
+        let f = find(&|hit| matches!(hit, Hit::Cap(i) if caps[*i] == "F"));
+        let other = find(&|hit| matches!(hit, Hit::Tab(tab) if *tab == keys - 1));
+        // A click on F waits for a key. Esc leaves that and not the menu, and the next click is heard at once.
+        click(f);
         if base::mouse::live_enabled() {
             assert!(waits() && darner_input::mnk::capturing_rebind());
             hits("waits", output);
             press(0x1B, BACK);
-            overlay::painted((output[0], output[1])).unwrap();
+            assert!(!waits() && !darner_input::mnk::capturing_rebind() && menu_open() && page() == keys);
+            paint(output);
+            click(f);
+            assert!(waits());
+            // Neither does a click on another tab do more than that, and the one after it opens that tab.
+            paint(output);
+            click(other);
+            assert!(!waits() && page() == keys);
+            // The key it took does nothing more, however long it is down, and is the menu's own when it goes down anew. (Down in Down's place changes nothing.)
+            paint(output);
+            click(find(&|hit| matches!(hit, Hit::Cap(i) if caps[*i] == "Down")));
+            assert!(waits());
+            let at_the_foot = || look::is_at_the_foot(state().as_ref().unwrap());
+            input_with_state(DOWN, 0, &[0x28]);
+            assert!(!waits() && !at_the_foot());
+            std::thread::sleep(menu::REPEAT_AFTER);
+            input_with_state(DOWN, 0, &[0x28]);
+            assert!(!at_the_foot(), "it is still the key that was given");
+            input_with_state(0, 0, &[]);
+            press(0x28, DOWN);
+            assert!(at_the_foot());
+            // Waiting or not, a pad's way to close the menu closes it, and nothing is waited for when it is there again.
+            paint(output);
+            click(f);
+            assert!(waits());
+            input_with_state(TOGGLE, 0, &[]);
+            input_with_state(0, 0, &[]);
+            assert!(!waits() && !darner_input::mnk::capturing_rebind() && !menu_open());
+            input_with_state(TOGGLE, 0, &[]);
+            input_with_state(0, 0, &[]);
+            assert!(menu_open() && page() == keys && !waits());
         }
-        assert!(is_open() && !waits() && !darner_input::mnk::capturing_rebind());
-        press(0x1B, BACK);
-        assert!(!is_open() && menu_open());
-        // A click on the row opens it too (its name is the row's under the cursor).
-        let pane = overlay::painted((output[0], output[1])).unwrap();
-        let (rows, picked) = look::page_rows(state().as_ref().unwrap());
-        assert_eq!(rows[picked], i18n::text("look.keymap.label"));
-        let points = (0..pane.size[1]).step_by(9).map(|y| (pane.at[0] + pane.size[0] / 4, pane.at[1] + y));
-        let row = points.filter(|&at| matches!(hit_at(at), Some(Hit::Row { row, .. }) if look::is_item(state().as_ref().unwrap(), row, look::Item::KeyMap))).next().expect("the row is in the picture");
-        click(row);
-        assert!(is_open());
-        overlay::painted((output[0], output[1])).unwrap();
-        // BACK closes it as Esc does; and F1 closes all of it, waiting or not.
-        let (leave, _) = large.iter().copied().find(|(_, hit)| *hit == Hit::Leave).unwrap();
-        click(leave);
-        assert!(!is_open() && menu_open());
-        confirm();
-        overlay::painted((output[0], output[1])).unwrap();
-        click(point);
-        assert!(is_open());
-        input_with_state(TOGGLE, 0, &[]);
-        input_with_state(0, 0, &[]);
-        assert!(!is_open() && !menu_open() && !darner_input::mnk::capturing_rebind());
-        input_with_state(TOGGLE, 0, &[]);
-        input_with_state(0, 0, &[]);
-        assert!(menu_open() && !is_open());
+        paint(output);
+        click(other);
+        assert_eq!(page(), keys - 1);
+        look::act_on(state().as_mut().unwrap(), NEXT_PAGE);
+        assert_eq!(page(), keys);
+        // There is nothing in it to put back, so nobody is asked; and the arrows leave the keys for the buttons under them.
+        look::act_on(state().as_mut().unwrap(), RESET_ALL);
+        assert!(!hits("last", output).iter().any(|(_, hit)| matches!(hit, Hit::Answer(_))));
+        assert!(!look::is_at_the_foot(state().as_ref().unwrap()));
+        for _ in 0..16 {
+            look::act_on(state().as_mut().unwrap(), DOWN);
+            if look::is_at_the_foot(state().as_ref().unwrap()) {
+                break;
+            }
+        }
+        assert!(look::is_at_the_foot(state().as_ref().unwrap()) && page() == keys);
+        paint(output);
+        click(f);
+        assert!(!look::is_at_the_foot(state().as_ref().unwrap()), "the key has it again");
+        press(0x1B, if waits() { BACK } else { 0 });
+        assert!(!waits() && menu_open());
     }
     i18n::set_language(Some("en"));
     menu::set_value(state().as_mut().unwrap(), "menu_layout", None);
     look::click(state().as_mut().unwrap(), Hit::Tab(before));
-    overlay::painted((output[0], output[1])).unwrap();
+    paint(output);
+}
+
+/// (Part of the test below: the menu is open.)
+fn the_search_leads_to_the_keyboard(panels: &mut crate::panels::Panels) {
+    use crate::panels::Event;
+    let mut press = |vk| {
+        for down in [true, false] {
+            panels.turn(Some(Event::Key { vk, down }), std::time::Instant::now());
+        }
+    };
+    let page = || look::page_now(state().as_ref().unwrap());
+    let before = page();
+    press(0xBF);
+    for letter in *b"PICTURE" {
+        press(letter);
+    }
+    let row = look::found(state().as_ref().unwrap()).iter().position(|name| name == i18n::text("look.keymap.label")).expect("it is found");
+    for _ in 0..row {
+        press(0x28);
+    }
+    press(0x0D);
+    assert!(look::searched(state().as_ref().unwrap()).is_none() && menu_open());
+    assert_eq!(Some(page()), look::tab_of(state().as_ref().unwrap(), "look.tab.keys"));
+    look::click(state().as_mut().unwrap(), overlay::dmenu::Hit::Tab(before));
 }
 
 fn the_mouse_finds_the_way_back_from_a_trainer_page(output: [u32; 2]) {
@@ -447,7 +500,8 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     the_search_leads_to_the_benchmark(&mut panels);
     the_mouse_reaches_the_lines_of_a_list(output);
     the_mouse_finds_the_way_back_from_a_trainer_page(output);
-    the_picture_of_the_keyboard_opens_and_hears_the_mouse(output, pictures.as_deref());
+    the_search_leads_to_the_keyboard(&mut panels);
+    the_picture_of_the_keyboard_is_a_tab_and_hears_the_mouse(output, pictures.as_deref());
     let mut key = |vk, down| panels.turn(Some(crate::panels::Event::Key { vk, down }), std::time::Instant::now());
     let page = || look::page_now(state().as_ref().unwrap());
     let before = page();

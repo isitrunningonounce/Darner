@@ -1,4 +1,4 @@
-//! F1's picture of the keyboard and the mouse (Controls > Key bindings): the keys that do something have a colour, the one under the mouse says what it
+//! F1's picture of the keyboard and the mouse (the tab Keyboard/Mouse): the keys that do something have a colour, the one under the mouse says what it
 //! does, and a click on it gives that to another key.
 //!
 //! With TrueKeys the two keys trade places in its whole file (`darner_input::truekeys::trade`); with Darner's own controls in all rows of the list that
@@ -42,9 +42,11 @@ struct Key {
     at: [f32; 4],
 }
 
-/// The picture is open: its keys, the one it tells of, the one that is to trade places with the next one pressed, and what it says of the last change.
+/// The picture as the player left it: whether it is for a narrow menu, its keys, the one it tells of, the one that is to trade places with the next one
+/// pressed, and what it says of the last change.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct KeyMap {
+    narrow: bool,
     keys: Vec<Key>,
     at: usize,
     change: Option<usize>,
@@ -70,14 +72,6 @@ impl Input<'_> {
     pub(super) fn asks(&self) -> bool {
         self.act != 0 || !self.fresh.is_empty() || self.button.is_some() || self.click.is_some()
     }
-}
-
-/// What came of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Step {
-    Nothing,
-    Paint,
-    Close,
 }
 
 /// Two keys that are to trade places: in TrueKeys' file, or in Darner's.
@@ -360,12 +354,13 @@ fn arranged(narrow: bool, high_enter: bool, at_place: impl Fn(u32) -> Option<u16
     ] {
         put(code, at);
     }
-    // The other blocks: beside it, or under it.
-    let (x, y) = if narrow { (0.0, MAIN_H + GAP) } else { (MAIN_W + GAP, 0.0) };
+    // The other blocks: beside it, or under it without the line of F keys, whose three are at the right there.
+    let (x, y) = if narrow { (0.0, MAIN_H + GAP - row(1)) } else { (MAIN_W + GAP, 0.0) };
+    let (three, line) = if narrow { (MAIN_W - 3.0, 1) } else { (0.0, 0) };
     for (code, column, n) in [
-        (0x2C, 0.0, 0),
-        (0x91, 1.0, 0),
-        (0x13, 2.0, 0),
+        (0x2C, three, line),
+        (0x91, three + 1.0, line),
+        (0x13, three + 2.0, line),
         (0x2D, 0.0, 1),
         (0x24, 1.0, 1),
         (0x21, 2.0, 1),
@@ -420,12 +415,17 @@ fn arranged(narrow: bool, high_enter: bool, at_place: impl Fn(u32) -> Option<u16
 impl KeyMap {
     /// The picture for the keyboard of the game's window, telling of W.
     pub(super) fn new(narrow: bool) -> Self {
-        Self::of(keys(narrow, textbox::layout()))
+        Self::of(narrow, keys(narrow, textbox::layout()))
     }
 
-    fn of(keys: Vec<Key>) -> Self {
+    fn of(narrow: bool, keys: Vec<Key>) -> Self {
         let at = keys.iter().position(|key| key.code == u16::from(b'W')).unwrap_or(0);
-        KeyMap { keys, at, change: None, says: None }
+        KeyMap { narrow, keys, at, change: None, says: None }
+    }
+
+    /// Whether it is the one for a menu of that shape.
+    pub(super) fn is_for(&self, narrow: bool) -> bool {
+        self.narrow == narrow
     }
 
     /// Whether it waits for a key.
@@ -433,31 +433,21 @@ impl KeyMap {
         self.change.is_some()
     }
 
-    /// Does what the player asks. `live`: the keyboard and the mouse play the game. `run` writes a change.
-    pub(super) fn step(&mut self, input: Input, duties: &Duties, live: bool, run: impl FnOnce(&Trade) -> Result<(), String>) -> Step {
+    /// Does what the player asks; whether anything is another way then. `live`: the keyboard and the mouse play the game. `run` writes a change.
+    pub(super) fn step(&mut self, input: Input, duties: &Duties, live: bool, run: impl FnOnce(&Trade) -> Result<(), String>) -> bool {
         let before = self.clone();
         if let Some(over) = input.over.filter(|&over| over < self.keys.len()) {
             self.at = over;
         }
-        let closes = match self.change {
-            Some(from) => {
-                self.hear(from, input, duties, run);
-                false
-            }
+        match self.change {
+            Some(from) => self.hear(from, input, duties, run),
             None => self.look(input, duties, live),
-        };
-        match (closes, *self == before) {
-            (true, _) => Step::Close,
-            (false, true) => Step::Nothing,
-            (false, false) => Step::Paint,
         }
+        *self != before
     }
 
-    /// Nothing is waited for: goes from key to key, and begins a change. True: the player is done.
-    fn look(&mut self, input: Input, duties: &Duties, live: bool) -> bool {
-        if input.act & BACK != 0 || input.click == Some(dmenu::Hit::Leave) {
-            return true;
-        }
+    /// Nothing is waited for: goes from key to key, and begins a change.
+    fn look(&mut self, input: Input, duties: &Duties, live: bool) {
         self.go(input.act);
         let picked = match input.click {
             Some(dmenu::Hit::Cap(key)) if key < self.keys.len() => Some(key),
@@ -475,13 +465,14 @@ impl KeyMap {
                 self.change = Some(key);
             }
         }
-        false
     }
 
     /// A new key is waited for.
     fn hear(&mut self, place: usize, input: Input, duties: &Duties, run: impl FnOnce(&Trade) -> Result<(), String>) {
         let from = self.keys[place].clone();
-        let stops = input.fresh.contains(&ESC) || input.by_pad && input.act & BACK != 0 || input.click == Some(dmenu::Hit::Leave);
+        // (So does a click on something else of the menu, which does nothing more.)
+        let elsewhere = input.click.is_some_and(|hit| !matches!(hit, dmenu::Hit::Cap(_)));
+        let stops = input.fresh.contains(&ESC) || input.by_pad && input.act & BACK != 0 || elsewhere;
         if stops {
             (self.change, self.at) = (None, place);
             return;
@@ -562,8 +553,6 @@ impl KeyMap {
             .to_owned(),
         };
         dmenu::KeyMap {
-            title: t("look.keymap.title").to_owned(),
-            back: t("look.list.back").to_owned(),
             caps: self.keys.iter().map(|key| dmenu::Cap { label: key.label.clone(), at: key.at, tone: duties.tone(key.code) }).collect(),
             at: self.at,
             waiting: self.change,
@@ -571,7 +560,6 @@ impl KeyMap {
             name: key.name.clone(),
             lines,
             says,
-            hint: t("look.keymap.hint").to_owned(),
         }
     }
 
@@ -640,10 +628,10 @@ mod tests {
 
     impl Played {
         fn new() -> Self {
-            Played { map: KeyMap::of(picture(false, false)), duties: usual(), live: true, fails: false, done: Vec::new() }
+            Played { map: KeyMap::of(false, picture(false, false)), duties: usual(), live: true, fails: false, done: Vec::new() }
         }
 
-        fn step(&mut self, input: Input) -> Step {
+        fn step(&mut self, input: Input) -> bool {
             let (done, fails) = (&mut self.done, self.fails);
             self.map.step(input, &self.duties, self.live, |trade| {
                 if fails {
@@ -813,16 +801,16 @@ mod tests {
     #[test]
     fn a_change_can_be_left() {
         let mut played = Played::new();
-        for leaves in [Input { fresh: &[ESC], act: BACK, ..Input::default() }, Input { fresh: &[F], ..Input::default() }, Input { click: Some(dmenu::Hit::Leave), ..Input::default() }, Input { act: BACK, by_pad: true, ..Input::default() }] {
+        for leaves in [Input { fresh: &[ESC], act: BACK, ..Input::default() }, Input { fresh: &[F], ..Input::default() }, Input { click: Some(dmenu::Hit::Tab(0)), ..Input::default() }, Input { act: BACK, by_pad: true, ..Input::default() }] {
             played.click(F);
             assert!(played.map.waits());
-            assert_eq!(played.step(leaves), Step::Paint, "{leaves:?}");
+            assert!(played.step(leaves), "{leaves:?}");
             assert!(!played.map.waits() && played.map.at == played.at(F));
         }
         assert!(played.done.is_empty());
-        // Then the same closes the picture.
-        assert_eq!(played.step(Input { fresh: &[ESC], act: BACK, ..Input::default() }), Step::Close);
-        assert_eq!(played.step(Input { click: Some(dmenu::Hit::Leave), ..Input::default() }), Step::Close);
+        // Then the same is nothing to the picture: it is the menu's.
+        assert!(!played.step(Input { fresh: &[ESC], act: BACK, ..Input::default() }));
+        assert!(!played.step(Input { click: Some(dmenu::Hit::Tab(0)), ..Input::default() }));
     }
 
     #[test]
@@ -849,6 +837,11 @@ mod tests {
             played.map.keys[played.map.at].name.clone()
         };
         assert_eq!([RIGHT, DOWN, LEFT, UP, UP].map(|act| go(&mut played, act)), ["E", "D", "S", "W", "2"]);
+        // Past the uppermost and the lowest there is none, which the menu is told: it goes on from there.
+        for (key, act) in [(ESC, UP), (0x20, DOWN)] {
+            played.map.at = played.at(key);
+            assert!(!played.step(Input { act, ..Input::default() }) && played.map.at == played.at(key));
+        }
         // Every key can be come to.
         let mut seen = std::collections::BTreeSet::from([played.map.at]);
         let mut open: Vec<usize> = seen.iter().copied().collect();
@@ -874,8 +867,8 @@ mod tests {
     fn the_mouse_over_a_key_tells_of_it() {
         let mut played = Played::new();
         let over = Some(played.at(F));
-        assert_eq!(played.step(Input { over, ..Input::default() }), Step::Paint);
+        assert!(played.step(Input { over, ..Input::default() }));
         assert_eq!(played.map.view(&played.duties).name, "F");
-        assert_eq!(played.step(Input { over, ..Input::default() }), Step::Nothing);
+        assert!(!played.step(Input { over, ..Input::default() }));
     }
 }
