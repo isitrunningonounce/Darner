@@ -426,7 +426,7 @@ const DARNERS: &[Setting] = &[
         // value, so 0 is not one). The game clock's least step follows the cap, so the title
         // keeps time at any of them.
         choices: &[
-            c("20", 20.0),
+            c("20", 20.0), c("25", 25.0),
             c("30", 30.0),
             c("40", 40.0),
             c("60", 60.0),
