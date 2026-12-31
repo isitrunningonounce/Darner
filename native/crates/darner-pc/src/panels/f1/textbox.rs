@@ -265,6 +265,13 @@ fn of_the_window(kept: usize) -> Option<(usize, bool)> {
     (layout != 0).then_some((layout as i32 as isize as usize, kept & CAPS != 0))
 }
 
+/// The keyboard's layout in the game's window (before its first key: this thread's).
+pub(super) fn layout() -> usize {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+    // SAFETY: a plain question about this thread.
+    of_the_window(WINDOWS.load(Relaxed)).map_or_else(|| unsafe { GetKeyboardLayout(0) } as usize, |(layout, _)| layout)
+}
+
 /// A key's letter in the keyboard's layout, with Shift, Caps Lock and AltGr as held now.
 pub(super) fn typed(vk: u8) -> Option<char> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, GetKeyboardLayout, HKL, MapVirtualKeyW, ToUnicodeEx};

@@ -10,7 +10,15 @@ Turn on **Mouse & keyboard** in **F1 → Controls** or use a KBM launcher. Fresh
 
 Started as Native (the default), the keyboard and mouse are played with **TrueKeys** by FiveNine: each key does the game's own action for what you are doing, prompts show your keys, and the mouse turns the camera directly. The keys and options are in `%LOCALAPPDATA%\darner\truekeys.ini`; a saved change counts within a second, only lines under `[native]` need a new start. A file made by a version up to v2026.12.24.04 gets one line at the next start, without which its nitro key did nothing, and one made up to v2026.12.25.01 gets I J K L as the pad's right stick in stores and on screens, if those keys are free. In the games on arcade machines and consoles they are that stick too (aiming, turning); a file whose I J K L lines are unchanged gets that by itself. A `truekeys.ini` beside the game is taken over the first time. Mouse sensitivity, up and down swapped and the camera in vehicles are also in **F1 → Controls**.
 
-**F1 → Controls → Keyboard and mouse controls** set to **Darner** brings back Darner's own controls with the key bindings page, from the next start. What follows is about those, and about Classic.
+**F1 → Controls → Key bindings** lists TrueKeys' keys, and its first row, **Keyboard picture**, shows them on a keyboard and a mouse (native program only):
+
+- Keys that do something and can be changed are cyan, keys that do something and stay as they are (the left and right mouse button, the wheel, `Esc`, `F7`) are grey, and free keys are dark. The letters are those of your keyboard's layout.
+- Point at a key to see what it does on foot, driving, flying and in menus. Actions of small games and of the pages inside the weapon wheel are not listed.
+- Click a key, then press the new one, press a side button of the mouse, or click a key in the picture. The two keys trade places in all of `truekeys.ini`, as with the rows of the list; doing it again undoes it. `Esc` cancels. The arrow keys with `Enter`, or a controller's D-pad with `A`, work too.
+- Darner's own hotkeys (menu, panels, screenshot) are in the picture as well and stay in `controls.ini`. They can only go to a key the game does not use, and the game's keys not to one of theirs.
+- With Darner's own controls the picture shows the rows of its list, and the two keys trade places in all of them.
+
+**F1 → Controls → Keyboard and mouse controls** set to **Darner** brings back Darner's own controls with their key bindings page, from the next start. What follows is about those, and about Classic.
 
 **A mod that brings its own keyboard and mouse** (in the `mods` folder) has them instead: once it has taken the game's camera and input, TrueKeys and Darner's own controls stay off, and the button pictures are the mod's. Nothing has to be set for it. Controllers go through the mod too, and Frame Warp has no camera to turn. Keys the mod has for its own menu may be Darner's as well (F2 opens Darner's limits): change one of the two. The log says `a mod brings its own keyboard and mouse`. Mods that only read the controller, for a menu of theirs, get the pad and the keyboard from Darner's stand-in for the console's controller library.
 

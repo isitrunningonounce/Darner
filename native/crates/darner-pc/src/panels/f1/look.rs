@@ -20,7 +20,7 @@ use crate::panels::f1::base::gpu::overlay::dmenu::{self, BarSpot};
 use crate::panels::f1::base::modules::gameinput::bindings::{self, Action};
 use crate::panels::f1::base::modules::gameinput::mouse;
 
-use super::{State, neural, online, textbox};
+use super::{State, keymap, neural, online, textbox};
 use super::menu::{self, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, UP};
 
 /// Where the cursor is in the new look.
@@ -74,6 +74,8 @@ pub(super) struct Place {
     mapping: Option<Mapping>,
     /// The text box is open ([`text_poll`]): a row needed words.
     typing: Option<textbox::TextBox>,
+    /// The picture of the keyboard is open ([`key_map_poll`]).
+    key_map: Option<keymap::KeyMap>,
 }
 
 /// MAP CONTROLLER BUTTONS under way: the step (an index into [`MAP_STEPS`]), the
@@ -206,6 +208,8 @@ pub(super) enum Item {
     Bind(usize),
     /// The key layout (`mouse::Profile`: classic, modern, custom), at once.
     Profile,
+    /// The picture of the keyboard, with what each key does (`super::keymap`).
+    KeyMap,
     /// KEYBIND PRESETS: Enter lists the saved and shared presets (`super::keybinds`).
     KeybindPresets,
     /// An action: every key, the mouse's sensitivity and its switches back to
@@ -996,7 +1000,7 @@ pub(super) fn find_poll(s: &mut State, held: u32, raw_vks: &[u8], now: std::time
 /// put on, then the action that resets them all (its Reset defaults).
 fn fill_bindings(tabs: &mut [Tab], profile: mouse::Profile) {
     for section in tabs.iter_mut().flat_map(|t| t.sections.iter_mut()).filter(|s| s.title == BINDINGS) {
-        section.items = [Item::Profile, Item::KeybindPresets].into_iter()
+        section.items = [Item::KeyMap, Item::Profile, Item::KeybindPresets].into_iter()
             .chain(mouse::CONTROLS.iter().enumerate()
                 .filter(|(_, meta)| mouse::supports_binding(profile, meta.key))
                 .map(|(i, _)| Item::Bind(i)))
@@ -1395,6 +1399,29 @@ fn t_section(title: &'static str) -> &'static str {
 }
 
 /// Which page is shown.
+/// Puts the cursor on that row, in whatever tab it is.
+#[cfg(test)]
+pub(super) fn pick_item(s: &mut State, item: Item) {
+    let there = tabs(s).iter().enumerate().find_map(|(tab, page)| Some((tab, rows(page).iter().position(|&row| row == item)?)));
+    let (tab, row) = there.expect("the row is in a tab");
+    s.menu.look.tab = tab;
+    s.menu.look.row.resize(s.menu.look.row.len().max(tab + 1), 0);
+    s.menu.look.row[tab] = row;
+    s.menu.look.bar = None;
+}
+
+/// Whether line `row` of the list that was painted is that row.
+#[cfg(test)]
+pub(super) fn is_item(s: &State, row: usize, item: Item) -> bool {
+    rows(&tabs(s)[s.menu.look.tab]).get(row_item(s, row)) == Some(&item) && !matches!(view(s).lines.get(row), Some(Line::Heading(_)))
+}
+
+/// What is on the keys of the picture that is open.
+#[cfg(test)]
+pub(super) fn key_map_keys(s: &State) -> Vec<String> {
+    s.menu.look.key_map.as_ref().unwrap().view(&keymap::Duties::default()).caps.into_iter().map(|cap| cap.label).collect()
+}
+
 #[cfg(test)]
 pub(super) fn page_now(s: &State) -> usize {
     s.menu.look.tab
@@ -1672,6 +1699,7 @@ fn tools_action(item: Item) -> Option<&'static str> {
         Item::ImportSave => "look.import_save",
         Item::ExportControls => "look.share.export_controls",
         Item::ImportControls => "look.share.import_controls",
+        Item::KeyMap => "look.keymap",
         Item::KeybindPresets => "look.keybinds",
         Item::AutoDetect => "look.auto",
         Item::ZipLogs => "look.zip_logs",
@@ -2010,6 +2038,10 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
         Item::ResetAll => super::tools::reset_all(s),
         Item::ExportSave => super::tools::export_save(s),
         Item::ImportSave => super::tools::open_import(s),
+        Item::KeyMap => {
+            let narrow = matches!(menu_layout(s).as_str(), "left" | "right");
+            s.menu.look.key_map = Some(keymap::KeyMap::new(narrow));
+        }
         Item::KeybindPresets => super::tools::open_keybinds(),
         Item::AutoDetect => super::tools::run_auto(s),
         Item::ZipLogs => super::tools::zip_logs(s),
@@ -2273,6 +2305,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::ExportControls
         | Item::ImportControls
         | Item::ImportSave
+        | Item::KeyMap
         | Item::KeybindPresets
         | Item::AutoDetect
         | Item::ZipLogs
@@ -2531,6 +2564,8 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
         }
         dmenu::Hit::Answer(yes) => act_on(s, if yes { CONFIRM } else { BACK }),
         dmenu::Hit::Key(k) => text_key(s, k),
+        // (The picture hears its own clicks: `key_map_poll`.)
+        dmenu::Hit::Cap(_) | dmenu::Hit::Leave => {}
         dmenu::Hit::Tab(tab) => {
             super::tools::close_list();
             // The tab that is open already: up from its page.
@@ -2941,6 +2976,12 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     run_action(s, item, armed);
                 }
             }
+            // (A click on a row is RIGHT, and this one is there for the mouse.)
+            Some(&item @ Item::KeyMap) => {
+                if act & (CONFIRM | RIGHT) != 0 {
+                    run_action(s, item, armed);
+                }
+            }
             Some(Item::ShotName) => {
                 if act & RESET != 0 {
                     name_shots(s, "");
@@ -3285,6 +3326,7 @@ struct View {
     bar: Option<dmenu::ActionBar>,
     /// The text box, open.
     text_box: Option<dmenu::TextBox>,
+    key_map: Option<dmenu::KeyMap>,
 }
 
 /// The look's own words in the language shown.
@@ -3394,7 +3436,7 @@ fn view(s: &State) -> View {
                         pending,
                     }
                 }
-                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
+                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeyMap | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
                     let key = action_key(item).unwrap_or_default();
                     Line::Row {
                         label: t(&format!("{key}.label")).to_owned(),
@@ -3705,7 +3747,7 @@ fn view(s: &State) -> View {
                 notes,
             )
         }
-        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeyMap | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
             let key = tools_action(item).unwrap_or_default();
             (t(&format!("{key}.label")).to_owned(), t(&format!("{key}.about")).to_owned(), Vec::new(), Vec::new())
         }
@@ -4159,6 +4201,7 @@ fn view(s: &State) -> View {
         waiting: waiting_card(s, &tabs, chinese),
         bar: Some(action_bar(s, chinese)),
         text_box: text_box_view(s),
+        key_map: s.menu.look.key_map.as_ref().map(|map| map.view(&keymap::Duties::now())),
         hover_tab: s.menu.look.hover_tab,
         top: s.menu.look.top.filter(|&(t, ..)| t == tab).map(|(_, top, free)| (top, free)),
         chinese,
@@ -4576,6 +4619,7 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         editing: v.editing,
         bar: v.bar.clone(),
         text_box: v.text_box.clone(),
+        key_map: v.key_map.clone(),
     }
 }
 
@@ -4665,6 +4709,58 @@ pub(super) fn text_poll(s: &mut State, held: u32, pad: u32, before: u32, keys: &
             true
         }
     }
+}
+
+/// Whether the picture of the keyboard is open (it takes every key, button and click then).
+pub(super) fn key_map_open(s: &State) -> bool {
+    s.menu.look.key_map.is_some()
+}
+
+/// Whether it waits for a new key.
+pub(super) fn key_map_waits(s: &State) -> bool {
+    s.menu.look.key_map.as_ref().is_some_and(keymap::KeyMap::waits)
+}
+
+/// Closes it, with nothing waited for any more.
+pub(super) fn close_key_map(s: &mut State) {
+    if s.menu.look.key_map.take().is_some() {
+        mouse::set_capturing_rebind(false);
+    }
+}
+
+/// One poll with it open: what the menu is asked just now (a held direction again and again), the keys held and those pressed this poll. Whether to
+/// paint.
+pub(super) fn key_map_poll(s: &mut State, act: u32, keys: &[u8], fresh: &[u8]) -> bool {
+    let point = cursor_on_output();
+    let clicks = mouse::take_menu_clicks();
+    let _ = mouse::take_menu_wheel();
+    let hit_of = |(at, size): mouse::MenuClick| dmenu::painted_output().and_then(|output| client_to_output(at, size, output)).and_then(dmenu::hit_at);
+    let moved = std::mem::replace(&mut s.menu.look.last_cursor, point) != point;
+    let over = match point.filter(|_| moved).and_then(dmenu::hit_at) {
+        Some(dmenu::Hit::Cap(key)) => Some(key),
+        _ => None,
+    };
+    let Some(map) = s.menu.look.key_map.as_mut() else { return false };
+    let button = if map.waits() { mouse::take_rebind_mouse_vk() } else { None };
+    let input = keymap::Input {
+        act,
+        by_pad: keys.is_empty(),
+        fresh,
+        button,
+        click: first_hit(clicks, hit_of),
+        over,
+    };
+    // (The files are only asked when something was.)
+    let duties = if input.asks() { keymap::Duties::now() } else { keymap::Duties::default() };
+    let waited = map.waits();
+    let step = map.step(input, &duties, mouse::live_enabled(), keymap::Trade::run);
+    if map.waits() != waited {
+        mouse::set_capturing_rebind(!waited);
+    }
+    if step == keymap::Step::Close {
+        close_key_map(s);
+    }
+    step != keymap::Step::Nothing
 }
 
 /// What the open text box shows.

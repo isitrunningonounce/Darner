@@ -298,6 +298,92 @@ fn the_mouse_reaches_the_lines_of_a_list(output: [u32; 2]) {
     assert_eq!(picked(), None);
 }
 
+/// (Part of the test below: the menu is open.) Nothing is written: no key gets another place here.
+fn the_picture_of_the_keyboard_opens_and_hears_the_mouse(output: [u32; 2], pictures: Option<&Path>) {
+    use overlay::dmenu::{Hit, hit_at};
+    let before = look::page_now(state().as_ref().unwrap());
+    let is_open = || look::key_map_open(state().as_ref().unwrap());
+    let waits = || look::key_map_waits(state().as_ref().unwrap());
+    let press = |vk: u8, what: u32| {
+        input_with_state(what, 0, &[vk]);
+        input_with_state(0, 0, &[]);
+    };
+    let confirm = || {
+        look::act_on(state().as_mut().unwrap(), CONFIRM);
+        menu::show(state().as_ref().unwrap());
+    };
+    for (place, language) in [("middle", "en"), ("left", "ru"), ("middle", "zh-CN")] {
+        i18n::set_language(Some(language));
+        menu::set_value(state().as_mut().unwrap(), "menu_layout", Some(place));
+        look::pick_item(state().as_mut().unwrap(), look::Item::KeyMap);
+        menu::show(state().as_ref().unwrap());
+        press(0x0D, CONFIRM);
+        assert!(is_open() && !waits(), "{place}");
+        let hits = |name: &str, output: [u32; 2]| {
+            let pane = overlay::painted((output[0], output[1])).unwrap();
+            if let Some(to) = pictures {
+                png(&to.join(format!("keymap-{place}-{language}-{name}.png")), output, &pane);
+            }
+            let points = (0..pane.size[1]).step_by(9).flat_map(|y| (0..pane.size[0]).step_by(9).map(move |x| (x, y)));
+            points.filter_map(|(x, y)| Some(((pane.at[0] + x, pane.at[1] + y), hit_at((pane.at[0] + x, pane.at[1] + y))?))).collect::<Vec<_>>()
+        };
+        // Every key of the picture is somewhere in the menu, and nothing of what is behind it.
+        let caps = look::key_map_keys(state().as_ref().unwrap());
+        let small = hits("small", [1280, 720]);
+        let large = hits("large", output);
+        for (size, all) in [([1280, 720], &small), (output, &large)] {
+            for i in 0..caps.len() {
+                assert!(all.iter().any(|(_, hit)| *hit == Hit::Cap(i)), "{place}, {size:?}: {} is nowhere", caps[i]);
+            }
+            assert!(all.iter().any(|(_, hit)| *hit == Hit::Leave) && all.iter().all(|(_, hit)| matches!(hit, Hit::Cap(_) | Hit::Leave)));
+        }
+        // A click on F, where it is in the window, waits for a key; Esc leaves that, and then the picture, and not the menu.
+        let (point, _) = large.iter().copied().find(|(_, hit)| matches!(hit, Hit::Cap(i) if caps[*i] == "F")).unwrap();
+        let click = |(x, y): (u32, u32)| {
+            base::mouse::clicked(((x as i32, y as i32), (output[0] as i32, output[1] as i32)));
+            input_with_state(0, 0, &[]);
+            input_with_state(0, 0, &[]);
+        };
+        click(point);
+        if base::mouse::live_enabled() {
+            assert!(waits() && darner_input::mnk::capturing_rebind());
+            hits("waits", output);
+            press(0x1B, BACK);
+            overlay::painted((output[0], output[1])).unwrap();
+        }
+        assert!(is_open() && !waits() && !darner_input::mnk::capturing_rebind());
+        press(0x1B, BACK);
+        assert!(!is_open() && menu_open());
+        // A click on the row opens it too (its name is the row's under the cursor).
+        let pane = overlay::painted((output[0], output[1])).unwrap();
+        let (rows, picked) = look::page_rows(state().as_ref().unwrap());
+        assert_eq!(rows[picked], i18n::text("look.keymap.label"));
+        let points = (0..pane.size[1]).step_by(9).map(|y| (pane.at[0] + pane.size[0] / 4, pane.at[1] + y));
+        let row = points.filter(|&at| matches!(hit_at(at), Some(Hit::Row { row, .. }) if look::is_item(state().as_ref().unwrap(), row, look::Item::KeyMap))).next().expect("the row is in the picture");
+        click(row);
+        assert!(is_open());
+        overlay::painted((output[0], output[1])).unwrap();
+        // BACK closes it as Esc does; and F1 closes all of it, waiting or not.
+        let (leave, _) = large.iter().copied().find(|(_, hit)| *hit == Hit::Leave).unwrap();
+        click(leave);
+        assert!(!is_open() && menu_open());
+        confirm();
+        overlay::painted((output[0], output[1])).unwrap();
+        click(point);
+        assert!(is_open());
+        input_with_state(TOGGLE, 0, &[]);
+        input_with_state(0, 0, &[]);
+        assert!(!is_open() && !menu_open() && !darner_input::mnk::capturing_rebind());
+        input_with_state(TOGGLE, 0, &[]);
+        input_with_state(0, 0, &[]);
+        assert!(menu_open() && !is_open());
+    }
+    i18n::set_language(Some("en"));
+    menu::set_value(state().as_mut().unwrap(), "menu_layout", None);
+    look::click(state().as_mut().unwrap(), Hit::Tab(before));
+    overlay::painted((output[0], output[1])).unwrap();
+}
+
 fn the_mouse_finds_the_way_back_from_a_trainer_page(output: [u32; 2]) {
     use overlay::dmenu::{Hit, hit_at};
     let rows = || look::page_rows(state().as_ref().unwrap());
@@ -359,6 +445,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     the_search_leads_to_the_benchmark(&mut panels);
     the_mouse_reaches_the_lines_of_a_list(output);
     the_mouse_finds_the_way_back_from_a_trainer_page(output);
+    the_picture_of_the_keyboard_opens_and_hears_the_mouse(output, pictures.as_deref());
     let mut key = |vk, down| panels.turn(Some(crate::panels::Event::Key { vk, down }), std::time::Instant::now());
     let page = || look::page_now(state().as_ref().unwrap());
     let before = page();

@@ -203,6 +203,38 @@ pub struct TextBox {
     pub hint: String,
 }
 
+/// Whether a key of the picture does something, and whether that can go to another key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapTone {
+    Set,
+    Fixed,
+    Free,
+}
+
+/// A key of the picture: what is on it, and where it is (left, top, width and height, in keys).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cap {
+    pub label: String,
+    pub at: [f32; 4],
+    pub tone: CapTone,
+}
+
+/// The picture of the keyboard and the mouse, over the whole box: the keys, the one it tells of and the one that waits for its new place, what the
+/// colours mean (as [`CapTone`] has them), the key's name, what it does (where, and what), what can be done with it or was done, and how to work it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyMap {
+    pub title: String,
+    pub back: String,
+    pub caps: Vec<Cap>,
+    pub at: usize,
+    pub waiting: Option<usize>,
+    pub legend: [String; 3],
+    pub name: String,
+    pub lines: Vec<(String, String)>,
+    pub says: String,
+    pub hint: String,
+}
+
 /// What the box shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuView {
@@ -253,6 +285,8 @@ pub struct MenuView {
     pub question: Option<Question>,
     /// The text box (F1's typing), over everything while it is open.
     pub text_box: Option<TextBox>,
+    /// The picture of the keyboard, in the place of everything while it is open.
+    pub key_map: Option<KeyMap>,
     /// How much of the box's ground the game shows through, in percent.
     pub see: u8,
     /// The text's own scale (1 the reference).
@@ -463,6 +497,9 @@ pub enum Hit {
     Answer(bool),
     /// A key of the text box's keyboard.
     Key(usize),
+    /// A key of the picture of the keyboard, and the way back from it.
+    Cap(usize),
+    Leave,
     Bar(BarSpot),
     Entry(usize),
     OffMenu,
@@ -485,6 +522,9 @@ struct Hits {
     /// The text box's keys; while it is open nothing else takes a click.
     keys: Vec<(usize, [u32; 4])>,
     typing: bool,
+    /// The picture's keys and its way back; while it is open nothing else takes a click.
+    caps: Vec<(usize, [u32; 4])>,
+    leave: Option<[u32; 4]>,
     /// The list: its tab, first row, rows in all and rows shown ([`painted_list`]).
     list: (usize, usize, usize, usize),
     /// The action bar's places, the open menu's entries (by line) and the menu's panel.
@@ -529,6 +569,9 @@ impl Hits {
         };
         if h.typing {
             return h.keys.iter().find(|(_, r)| inside(*r, at)).map(|(k, _)| Hit::Key(*k));
+        }
+        if let Some(leave) = h.leave {
+            return if inside(leave, at) { Some(Hit::Leave) } else { h.caps.iter().find(|(_, r)| inside(*r, at)).map(|(cap, _)| Hit::Cap(*cap)) };
         }
         if let Some((yes, _)) = h.answers.iter().find(|(_, r)| inside(*r, at)) {
             return Some(Hit::Answer(*yes));
@@ -2042,7 +2085,132 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
             c.text_mid(px(x0 + 24.0), px(hy) + n as i32 * px(18.0), &line, body, theme::LABEL, false);
         }
     }
+    if let Some(map) = &v.key_map {
+        draw_key_map(&mut c, map, &g, v.text, k, &mut hits);
+    }
     Some((c, hits))
+}
+
+/// The picture of the keyboard: from the box's side, the title's middle, the keys' top, and between two keys.
+const MAP_SIDE: f32 = 20.0;
+const MAP_TITLE: f32 = 38.0;
+const MAP_TOP: f32 = 72.0;
+const MAP_GAP: f32 = 1.5;
+/// What is under the keys has this much at least.
+const MAP_UNDER: f32 = 200.0;
+/// From the names of the places to what the key does there.
+const MAP_PLACES: f32 = 150.0;
+const MAP_LINE: f32 = 23.0;
+
+/// The colours of a key: its ground and how much of it covers what is behind, its edge, and what is on it.
+fn cap_colours(tone: CapTone) -> (Rgb, f32, Rgb, Rgb) {
+    match tone {
+        CapTone::Set => (theme::CYAN, 0.34, theme::CYAN, theme::WHITE),
+        CapTone::Fixed => (theme::LABEL, 0.2, theme::MUTED, theme::LABEL),
+        CapTone::Free => (theme::GRAPH_BG, 1.0, theme::BORDER, theme::MUTED),
+    }
+}
+
+/// [`KeyMap`], over all that was painted.
+fn draw_key_map(c: &mut Canvas, map: &KeyMap, g: &Geo, text: f32, k: f32, hits: &mut Hits) {
+    let p = |x: f32| x * k;
+    let px = |x: f32| (x * k).round() as i32;
+    let font = |size: f32, bold: bool| Face::ui(((size * text.clamp(0.8, 1.6) * k).round() as u32).max(8), bold);
+    let rect = |[x0, y0, x1, y1]: [f32; 4]| [x0, y0, x1, y1].map(|x| (x * k).round().max(0.0) as u32);
+    let hair = p(1.0).max(1.0);
+    c.shade((p(2.0), p(4.0), p(g.w - 2.0), p(g.h - 2.0)), theme::BG, theme::ROW_HI, 1.0, 1.0);
+    // The way back, at the right, and the title in what it leaves.
+    let word = font(15.0, true);
+    let wide = c.text_size(&map.back, word).0 as f32 / k + 32.0;
+    let back = [g.w - MAP_SIDE - wide, MAP_TITLE - 16.0, g.w - MAP_SIDE, MAP_TITLE + 16.0];
+    c.round_rect((p(back[0]), p(back[1]), p(back[2]), p(back[3])), p(16.0), theme::LABEL, theme::LABEL, 0.9, Some(p(1.5)));
+    c.text_mid(px(back[0] + 16.0), px(MAP_TITLE), &map.back, word, theme::LABEL, false);
+    hits.leave = Some(rect(back));
+    let title = cut(c, &map.title, font(22.0, true), px(back[0] - MAP_SIDE - 16.0));
+    c.text_mid(px(MAP_SIDE), px(MAP_TITLE), &title, font(22.0, true), theme::TEXT, false);
+
+    // The keys, as large as there is room.
+    let far = |from: usize| map.caps.iter().map(|cap| cap.at[from] + cap.at[from + 2]).fold(1.0, f32::max);
+    let (across, down) = (far(0), far(1));
+    let key = ((g.w - 2.0 * MAP_SIDE) / across).min((g.h - MAP_TOP - MAP_UNDER) / down);
+    let left = (g.w - across * key) / 2.0;
+    for (i, cap) in map.caps.iter().enumerate() {
+        let [x, y, w, h] = cap.at.map(|v| v * key);
+        let whole = [left + x, MAP_TOP + y, left + x + w, MAP_TOP + y + h];
+        hits.caps.push((i, rect(whole)));
+        let at = (p(whole[0] + MAP_GAP), p(whole[1] + MAP_GAP), p(whole[2] - MAP_GAP), p(whole[3] - MAP_GAP));
+        let ink = if map.waiting == Some(i) {
+            c.round_rect(at, p(5.0), theme::AMBER, theme::AMBER, 1.0, None);
+            theme::BG
+        } else if map.at == i {
+            c.round_rect(at, p(5.0), theme::PINK, theme::CYAN, 1.0, None);
+            theme::BG
+        } else {
+            let (ground, alpha, edge, ink) = cap_colours(cap.tone);
+            c.round_rect(at, p(5.0), ground, ground, alpha, None);
+            c.round_rect(at, p(5.0), edge, edge, 0.9, Some(hair));
+            ink
+        };
+        // (Smaller rather than cut, if it must.)
+        let room = (at.2 - at.0 - p(4.0)) as i32;
+        let face = [14.0, 12.0, 10.5, 9.0].map(|size| font(size, true)).into_iter().find(|&face| c.text_width(&cap.label, face) <= room);
+        let face = face.unwrap_or(font(9.0, true));
+        let label = cut(c, &cap.label, face, room);
+        let wide = c.text_width(&label, face);
+        c.text_mid(((at.0 + at.2) / 2.0).round() as i32 - wide / 2, ((at.1 + at.3) / 2.0).round() as i32, &label, face, ink, false);
+    }
+
+    // What the colours mean.
+    let mut y = MAP_TOP + down * key + 24.0;
+    let small = font(14.0, false);
+    let mut x = MAP_SIDE;
+    for (tone, says) in [CapTone::Set, CapTone::Fixed, CapTone::Free].into_iter().zip(&map.legend) {
+        let (ground, alpha, edge, _) = cap_colours(tone);
+        let at = (p(x), p(y - 7.0), p(x + 14.0), p(y + 7.0));
+        c.round_rect(at, p(3.0), ground, ground, alpha, None);
+        c.round_rect(at, p(3.0), edge, edge, 0.9, Some(hair));
+        x += 21.0 + c.text_mid(px(x + 21.0), px(y), says, small, theme::LABEL, false) as f32 / k + 22.0;
+    }
+    y += 20.0;
+    c.shade((p(MAP_SIDE), p(y), p(g.w - MAP_SIDE), p(y) + hair), theme::DIVIDER, theme::DIVIDER, 1.0, 1.0);
+
+    // At the foot how to work it, and over that what can be done or was done.
+    let room = px(g.w - 2.0 * MAP_SIDE);
+    let mut foot = g.h - 26.0;
+    let said = font(16.0, true);
+    for line in wrapped(c, &map.hint, small, room).iter().rev() {
+        // (While a key waits, the line over it says all there is to do. It keeps its place.)
+        if map.waiting.is_none() {
+            c.text_mid(px(MAP_SIDE), px(foot), line, small, theme::MUTED, false);
+        }
+        foot -= 19.0;
+    }
+    foot -= 7.0;
+    let ink = if map.waiting.is_some() { theme::AMBER } else { theme::CYAN };
+    for line in wrapped(c, &map.says, said, room).iter().rev() {
+        c.text_mid(px(MAP_SIDE), px(foot), line, said, ink, false);
+        foot -= 22.0;
+    }
+
+    // The key, and what it does where.
+    y += 25.0;
+    let name = cut(c, &map.name, font(22.0, true), room);
+    c.text_mid(px(MAP_SIDE), px(y), &name, font(22.0, true), theme::TEXT, false);
+    y += 30.0;
+    let (place_face, what_face) = (font(15.0, true), font(15.0, false));
+    for (place, what) in &map.lines {
+        let place = cut(c, place, place_face, px(MAP_PLACES - 10.0));
+        for (n, line) in wrapped(c, what, what_face, px(g.w - 2.0 * MAP_SIDE - MAP_PLACES)).iter().enumerate() {
+            if y > foot {
+                return;
+            }
+            if n == 0 {
+                c.text_mid(px(MAP_SIDE), px(y), &place, place_face, theme::CYAN, false);
+            }
+            c.text_mid(px(MAP_SIDE + MAP_PLACES), px(y), line, what_face, theme::TEXT, false);
+            y += MAP_LINE;
+        }
+    }
 }
 
 /// Whether a pixel is the box's ground (its dark gradient), which the game may show through.
