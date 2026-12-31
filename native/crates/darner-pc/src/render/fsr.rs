@@ -196,10 +196,21 @@ struct Library {
 }
 
 static FSR: OnceLock<Library> = OnceLock::new();
+static ACTIVE_VERSION: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Whether FSR is to be had.
 pub(super) fn there() -> bool {
     FSR.get().is_some()
+}
+
+/// The active FSR upscaler version string reported by the library when the context was created.
+pub(crate) fn active_version() -> Option<String> {
+    ACTIVE_VERSION.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The active FSR frame generation version string reported by the library when the context was created.
+pub(crate) fn active_fg_version() -> Option<String> {
+    generated::active_version()
 }
 
 /// Loads the library of `folder`: what it can be called by, and its file.
@@ -372,7 +383,11 @@ impl Context {
         let mut provider = Provider { header: alone(PROVIDER), id: 0, name: std::ptr::null() };
         // SAFETY: the context just made, and a place for the answer.
         let named = unsafe { (library.query)(&mut context.made, &mut provider.header) } == 0;
-        tracing::info!("FSR: made for at most {:?} to {:?}, marks {:#x}: {}", engine.most, engine.output, engine.flags, text(if named { provider.name } else { std::ptr::null() }));
+        let provider_name = text(if named { provider.name } else { std::ptr::null() });
+        if named && provider_name != "?" {
+            *ACTIVE_VERSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(provider_name.clone());
+        }
+        tracing::info!("FSR: made for at most {:?} to {:?}, marks {:#x}: {}", engine.most, engine.output, engine.flags, provider_name);
         Ok(context)
     }
 

@@ -3984,6 +3984,14 @@ fn view(s: &State) -> View {
             let mut notes = Vec::new();
             if opt.def.key == "upscaler" {
                 notes.push(t("look.basic.dlss5_note").to_owned());
+                if let Some(ver) = crate::render::fsr::active_version() {
+                    notes.push(format!("\tActive FSR: {ver}"));
+                }
+            }
+            if matches!(opt.def.key, "frame_generation" | "frame_generator")
+                && let Some(ver) = crate::render::fsr::active_fg_version()
+            {
+                notes.push(format!("\tActive FSR FG: {ver}"));
             }
             if let Some(own) = kept_from_draw_distance(s, opt.def.key) {
                 notes.push(crate::panels::f1::base::core::i18n::format("look.draw_distance.kept", &[&own]));

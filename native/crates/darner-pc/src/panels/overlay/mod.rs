@@ -243,7 +243,14 @@ impl Facts {
             let [w, h] = self.made.output;
             let (rays, missing) = reconstruction(&self.made.reconstruction);
             let name = self.made.upscaler.map_or("Title's own", |(name, _)| name);
-            let mut rows = vec![metric("Upscaler", name.to_owned() + rays, if missing { theme::AMBER } else { theme::CYAN }), metric("Output", format!("{w} \u{d7} {h}"), theme::TEXT)];
+            let upscaler_text = match (self.made.upscaler, self.made.fsr_version.as_deref()) {
+                (Some(("FSR", _)), Some(ver)) => format!("FSR {ver}{rays}"),
+                _ => name.to_owned() + rays,
+            };
+            let mut rows = vec![metric("Upscaler", upscaler_text, if missing { theme::AMBER } else { theme::CYAN }), metric("Output", format!("{w} \u{d7} {h}"), theme::TEXT)];
+            if let Some(ver) = self.made.fg_version.as_deref() {
+                rows.push(metric("Frame gen", format!("FSR {ver}"), theme::CYAN));
+            }
             // (While some are being made, stutter and missing things come from that.)
             rows.extend((n.waiting > 0).then(|| metric("Shaders", format!("{} queued", n.waiting), theme::AMBER)));
             parts.push(rows);
@@ -290,9 +297,16 @@ impl Facts {
             }
             let (rays, missing) = reconstruction(&self.made.reconstruction);
             rows.push(match self.made.upscaler {
+                Some(("FSR", _)) => {
+                    let label = self.made.fsr_version.as_deref().map_or_else(|| "FSR".to_owned(), |v| format!("FSR {v}"));
+                    metric("Upscaler", label + rays, if missing { theme::AMBER } else { theme::CYAN })
+                }
                 Some((name, _)) => metric("Upscaler", name.to_owned() + rays, if missing { theme::AMBER } else { theme::CYAN }),
                 None => metric("Upscaler", "Title's own".to_owned() + rays, if missing { theme::AMBER } else { theme::MUTED }),
             });
+            if let Some(ver) = self.made.fg_version.as_deref() {
+                rows.push(metric("Frame gen", format!("FSR {ver}"), theme::CYAN));
+            }
             let reflex = ["Off", "On", "On + boost", "Rests (XeSS)"][usize::from(self.made.reflex.min(render::reflex::RESTING))];
             rows.push(metric("Reflex", reflex.into(), on(self.made.reflex > 0)));
             rows.push(if self.made.rays { strong("Ray tracing", "Hardware (DXR)".into(), theme::PINK) } else { metric("Ray tracing", "Off".into(), theme::MUTED) });

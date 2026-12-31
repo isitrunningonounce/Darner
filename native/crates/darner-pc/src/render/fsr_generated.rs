@@ -10,6 +10,13 @@
 //! (GPL-3.0-or-later).
 use std::sync::{LazyLock, Mutex};
 
+static ACTIVE_VERSION: Mutex<Option<String>> = Mutex::new(None);
+
+/// The active FSR frame generation version string reported by the library when the context was created.
+pub(super) fn active_version() -> Option<String> {
+    ACTIVE_VERSION.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 use super::super::dlssg::For;
 use super::super::generate::{self, Copies, Inputs, Said, View};
 use super::super::passes::{self, Is, Pass};
@@ -367,6 +374,9 @@ impl Generation {
             (library.query)(&mut context, &mut provider.header) == 0
         };
         let name = text(if named { provider.name } else { std::ptr::null() });
+        if named && name != "?" {
+            *ACTIVE_VERSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(name.clone());
+        }
         tracing::info!("frame generation: FSR's is made for {of:?}, marks {marks:#x}: {name}, {} MB of the card's memory", bytes[0] >> 20);
         Ok(made)
     }
