@@ -1184,7 +1184,7 @@ and when that is late it looks at the stacks of all threads, every eight millise
 then; in usual frames nobody is, but for one look every three seconds to compare with. The log has the stacks by numbers.
 
 A stall needs no switch (`render/still.rs`): when the window has shown no new picture for 0.4 s, and again after 4 s, the log gets the stacks of all threads
-at once, how many pipelines are asked for, the card's memory and how far its queues are, and when the picture goes on, how long it stood. At most six short
+at once, how many pipelines are asked for, the card's memory and the PC's, how far the card's queues are, and when the picture goes on, how long it stood. At most six short
 ones a run, a minute apart, and three long ones. `DARNER_STILL=0` leaves it out.
 No more threads are stopped once that has taken 0.25 s, or 2 s for the second report: with no memory left on the PC all of them took up to 11 s.
 

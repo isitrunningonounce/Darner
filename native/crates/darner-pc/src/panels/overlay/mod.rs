@@ -124,6 +124,15 @@ impl Memory {
     }
 }
 
+/// The same as words for the log.
+pub(crate) fn memory_line() -> Option<String> {
+    let mib = |bytes: u64| bytes >> 20;
+    Memory::now().map(|m| {
+        let (free, all, left, own, there) = (mib(m.free), mib(m.all), mib(m.left), mib(m.committed), mib(m.game));
+        format!("{free} of {all} MiB of the PC's memory free, {left} MiB left with the page file; the game has {own} MiB, {there} of it in memory")
+    })
+}
+
 /// For each frame since the last figures: draws, those left out, and microseconds of each kind of [`render::slow`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Each {

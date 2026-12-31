@@ -45,6 +45,9 @@ fn work() {
                 darner_loader::dump_stacks_within(if time < LONG { SHORT_TAKES } else { LONG_TAKES });
                 let memory = card::memory().map_or(String::new(), |memory| format!("; {}", card::memory_line(memory)));
                 tracing::warn!("while it stood: {} pipelines asked for and not made{memory}", hooks::pipelines_waiting());
+                if let Some(memory) = crate::panels::memory_line() {
+                    tracing::warn!("while it stood: {memory}");
+                }
                 tracing::warn!("while it stood: {}", super::how_far());
             }
             Some(Say::GoesOn(time)) => tracing::warn!("the picture goes on; it stood still for {:.1} s", time.as_secs_f64()),
