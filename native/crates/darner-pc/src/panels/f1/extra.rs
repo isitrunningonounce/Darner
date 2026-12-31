@@ -34,6 +34,11 @@ pub(super) struct Start {
 }
 
 const OFF_ON: &[(&str, &str)] = &[("0", "menu.choice.off"), ("1", "menu.choice.on")];
+const ANTILAG2_MODES: &[(&str, &str)] = &[
+    ("0", "menu.choice.off"),
+    ("1", "look.start.antilag2.on_pause_fg"),
+    ("2", "look.start.antilag2.on_with_fg"),
+];
 
 /// The preload's worker counts the menu offers, auto first.
 pub const PRELOAD_WORKERS: &[(&str, &str)] = &[
@@ -697,6 +702,7 @@ pub(super) const STARTS: &[Start] = &[
     // Darner's F1 > Frame generation and Display and info rows the base had not
     // (`darner run` sets their variables: `apps/darner/src/display_rows.rs`).
     Start { key: "fsr4_int8", store: Store::Menu, values: OFF_ON, first: Some("DARNER_FSR4_INT8") },
+    Start { key: "antilag2", store: Store::Menu, values: ANTILAG2_MODES, first: Some("DARNER_ANTILAG2") },
     Start { key: "movie_gate", store: Store::Menu, values: OFF_ON, first: Some("DARNER_MOVIE_GATE") },
     // The words over the picture when the view changes (`crate::settings::change_first_person`).
     Start { key: "view_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
@@ -1290,6 +1296,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "quiet_behind",
     "fps_behind",
     "building_notice",
+    "antilag2",
     "pace",
     "screenshot_folder",
     "pause_idle",
@@ -1527,6 +1534,12 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     }
     if o.key == "cutscene_gate" {
         crate::render::generate::rest_in_cutscenes(value == "1");
+        return;
+    }
+    if o.key == "antilag2" {
+        let mode = value.parse::<u32>().unwrap_or(0);
+        crate::render::antilag::set_mode(mode);
+        tracing::info!("settings       menu: antilag2 -> {}", name(o.values[to].1));
         return;
     }
     if o.key == "fg_backend" && value == "streamline" {

@@ -250,7 +250,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     // the rows changed this session (`tabs`).
     (
         QUICK,
-        &[("look.section.quick", &["+picture_preset", "resolution", "frame_rate", "upscaler", "upscaler_mode", "frame_generation", "+ray_tracing", "reflex"])],
+        &[("look.section.quick", &["+picture_preset", "resolution", "frame_rate", "upscaler", "upscaler_mode", "frame_generation", "+ray_tracing", "reflex", "+antilag2"])],
     ),
     // Darner's F1 order: picture, screen effects, lighting, memory, frame
     // generation, display and info, stats panel, controls, tools.
@@ -264,7 +264,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.presets", &["+picture_preset"]),
             (
                 "look.section.output",
-                &["resolution", "*console", "+aspect_ratio", "+ultrawide", "+ultrawide_scale", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "frame_warp", "frame_warp_reach", "+adapter"],
+                &["resolution", "*console", "+aspect_ratio", "+ultrawide", "+ultrawide_scale", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "+antilag2", "frame_warp", "frame_warp_reach", "+adapter"],
             ),
             ("look.section.upscaler", &["+dlss_preset", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance", "car_detail_distance"]),
@@ -1155,6 +1155,9 @@ fn tabs(s: &State) -> Vec<Tab> {
                                 if key == "ultrawide_scale" && !crate::engine::budget::wide() {
                                     return None;
                                 }
+                                if key == "antilag2" && !crate::render::antilag::offered() {
+                                    return None;
+                                }
                                 return super::extra::start(key).map(Item::Start);
                             }
                             if k == "*console" {
@@ -1170,6 +1173,10 @@ fn tabs(s: &State) -> Vec<Tab> {
                             }
                             // Frame Warp only where the card offers it (NGX ready).
                             if (k == "frame_warp" || k == "frame_warp_reach") && !crate::panels::f1::base::gpu::dlss::framewarp::offered() {
+                                return None;
+                            }
+                            // Replace NVIDIA Reflex with AMD Anti-Lag 2 on Radeon cards.
+                            if k == "reflex" && crate::render::antilag::offered() {
                                 return None;
                             }
                             Some(Item::Opt(o))
@@ -3982,6 +3989,11 @@ fn view(s: &State) -> View {
             let mut options = vec![(with_size(s, opt, None, default_text), opt.wanted.is_none())];
             options.extend((0..opt.def.choices.len()).map(|i| (with_size(s, opt, Some(i), opt.display_text(Some(i))), opt.wanted == Some(i))));
             let mut notes = Vec::new();
+            if opt.def.key == "antilag2"
+                && let Some(st) = crate::render::antilag::status()
+            {
+                notes.push(format!("\t{st}"));
+            }
             if opt.def.key == "upscaler" {
                 notes.push(t("look.basic.dlss5_note").to_owned());
             }

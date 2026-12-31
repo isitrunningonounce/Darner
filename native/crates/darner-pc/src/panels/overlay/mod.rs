@@ -293,8 +293,14 @@ impl Facts {
                 Some((name, _)) => metric("Upscaler", name.to_owned() + rays, if missing { theme::AMBER } else { theme::CYAN }),
                 None => metric("Upscaler", "Title's own".to_owned() + rays, if missing { theme::AMBER } else { theme::MUTED }),
             });
-            let reflex = ["Off", "On", "On + boost", "Rests (XeSS)"][usize::from(self.made.reflex.min(render::reflex::RESTING))];
-            rows.push(metric("Reflex", reflex.into(), on(self.made.reflex > 0)));
+            if self.made.reflex == 0
+                && let Some(state) = self.made.antilag2
+            {
+                rows.push(metric("Anti-Lag 2", state.into(), on(state.eq_ignore_ascii_case("ON"))));
+            } else {
+                let reflex = ["Off", "On", "On + boost", "Rests (XeSS)"][usize::from(self.made.reflex.min(render::reflex::RESTING))];
+                rows.push(metric("Reflex", reflex.into(), on(self.made.reflex > 0)));
+            }
             rows.push(if self.made.rays { strong("Ray tracing", "Hardware (DXR)".into(), theme::PINK) } else { metric("Ray tracing", "Off".into(), theme::MUTED) });
             parts.push(rows);
         }
