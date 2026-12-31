@@ -312,7 +312,9 @@ fn the_picture_of_the_keyboard_opens_and_hears_the_mouse(output: [u32; 2], pictu
         look::act_on(state().as_mut().unwrap(), CONFIRM);
         menu::show(state().as_ref().unwrap());
     };
-    for (place, language) in [("middle", "en"), ("left", "ru"), ("middle", "zh-CN")] {
+    // (The language is that of the tests beside this one too: others only for whoever looks at the pictures.)
+    let shown: &[_] = if pictures.is_some() { &[("middle", "en"), ("left", "ru"), ("middle", "zh-CN")] } else { &[("middle", "en"), ("left", "en")] };
+    for &(place, language) in shown {
         i18n::set_language(Some(language));
         menu::set_value(state().as_mut().unwrap(), "menu_layout", Some(place));
         look::pick_item(state().as_mut().unwrap(), look::Item::KeyMap);
