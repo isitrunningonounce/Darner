@@ -61,7 +61,15 @@ pub(super) fn room(bytes: u64) -> u64 {
     of(bytes.saturating_sub(more(bytes)))
 }
 
-/// What stays free beyond [`SHORT`] of so many bytes that Windows gives: what `DARNER_CARD_RESERVE_MB` asks for, else [`spared`].
+/// Bytes that something of ours is about to take in one piece, and is to find free ([`ask`]).
+static WANTED: AtomicU64 = AtomicU64::new(0);
+
+/// So much is to become free soon, on top of the usual (0: no more). Whoever fills the card leaves it alone, and textures nobody shows make room.
+pub(super) fn ask(bytes: u64) {
+    WANTED.store(bytes, Relaxed);
+}
+
+/// What stays free beyond [`SHORT`] of so many bytes that Windows gives: what `DARNER_CARD_RESERVE_MB` asks for, else [`spared`]; and what is asked for now ([`ask`]).
 pub(super) fn more(bytes: u64) -> u64 {
     static ASKED: OnceLock<Option<u64>> = OnceLock::new();
     let asked = *ASKED.get_or_init(|| {
@@ -72,7 +80,7 @@ pub(super) fn more(bytes: u64) -> u64 {
         }
         more
     });
-    asked.unwrap_or_else(|| spared(bytes))
+    asked.unwrap_or_else(|| spared(bytes)) + WANTED.load(Relaxed)
 }
 
 /// What a card spares by itself. (It grows with what Windows gives, so that nothing jumps when another program takes some of the card.)

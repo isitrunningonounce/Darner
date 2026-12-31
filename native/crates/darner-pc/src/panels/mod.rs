@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use darner_input::{Asked, OwnKey, mnk, own_keys, pad};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_CONTROL};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_CONTROL, VK_SHIFT};
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClientRect, HTCLIENT, IDC_ARROW, LoadCursorW, SetCursor, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_SETCURSOR, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
@@ -282,6 +282,29 @@ fn left_alone(key: usize, open: bool, ours: bool) -> bool {
     !ours && !open && (0x70..=0x73).contains(&key)
 }
 
+const END: u8 = 0x23;
+
+/// Whether that press is for VIPT: End (not the number pad's), which neither Darner nor either of its keyboard controls uses by itself. Only for who has had
+/// VIPT on since the start, and not while the player has the key for something else.
+fn for_vipt(key: usize, lparam: isize, seen: bool, taken: impl FnOnce(u8) -> bool) -> bool {
+    const EXTENDED: isize = 1 << 24;
+    seen && key == END.into() && lparam & EXTENDED != 0 && !taken(END)
+}
+
+/// (Of the trainer's hotkeys any with that key counts, whatever is held with it: with Ctrl + End on one of them, End alone stays the player's too.)
+fn has_other_use(key: u8) -> bool {
+    darner_input::key_is_taken(key) || in_hotkeys(key, (0..crate::trainer::ACTIONS.len()).map(crate::trainer::key))
+}
+
+fn in_hotkeys(key: u8, mut hotkeys: impl Iterator<Item = u16>) -> bool {
+    hotkeys.any(|hotkey| hotkey & 0xff == u16::from(key))
+}
+
+/// Whether [`for_vipt`] would take End.
+pub(crate) fn end_is_free() -> bool {
+    !has_other_use(END)
+}
+
 /// A message for the game's window. True: it was for a panel, and Windows has nothing more to do with it.
 pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     const F10: usize = 0x79;
@@ -296,6 +319,7 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     }
     let again = lparam & STILL_DOWN != 0;
     let ctrl = || unsafe { GetKeyState(VK_CONTROL.into()) } < 0;
+    let shift = || unsafe { GetKeyState(VK_SHIFT.into()) } < 0;
     let bundle = bundle_chord(wparam, ctrl, again);
     let key = |down| tell(Event::Key { vk: which(wparam, lparam), down });
     // (While the menu waits for a key, any may be it.)
@@ -325,6 +349,14 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
         WM_KEYDOWN if ours && own == Some(OwnKey::Fps) => {
             if !again {
                 rows::turn_fps_line();
+            }
+            true
+        }
+        WM_KEYDOWN if ours && own.is_none() && !open() && for_vipt(wparam, lparam, render::vipt::seen(), has_other_use) => {
+            match shift() {
+                _ if again => {}
+                false => rows::turn_vipt(),
+                true => rows::turn_vipt_split(),
             }
             true
         }
@@ -879,6 +911,23 @@ mod tests {
         assert!([0x70, 0x79].iter().all(|&key| !message(WM_KEYDOWN, key, 0)) && !open());
         asked(Asked::Menu);
         assert!(!open());
+    }
+
+    #[test]
+    fn end_is_for_vipt_unless_something_else_has_it() {
+        const RIGHT: isize = 1 << 24;
+        let free = |_| false;
+        let keys = |seen, lparam| (0..=0xff).filter(|&key| for_vipt(key, lparam, seen, free)).collect::<Vec<usize>>();
+        assert_eq!(keys(true, RIGHT), [0x23]);
+        assert!(keys(false, RIGHT).is_empty(), "who never had it on has no use for it");
+        assert!(keys(true, 0).is_empty(), "1 on the number pad, without its lock");
+        assert!(!for_vipt(0x23, RIGHT, true, |_| true), "the player's own choice goes first");
+        // A hotkey of the trainer's with Ctrl held is such a choice; one without a key is none.
+        let hotkeys = |k: u16| in_hotkeys(END, [0, 0x24, k].into_iter());
+        assert!(hotkeys(0x23) && hotkeys(0x23 | crate::trainer::CTRL) && hotkeys(0x23 | crate::trainer::SHIFT) && !hotkeys(0) && !hotkeys(0x24));
+        // And it opens or closes nothing of Darner's.
+        assert_eq!(wanted(&[0x23]), 0);
+        assert!(!left_alone(0x23, false, false) && !screenshot::is_key(0x23));
     }
 
     #[test]

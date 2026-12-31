@@ -141,7 +141,9 @@ pub(crate) fn press(vk: u8) {
     // SAFETY: a plain question, and messages for the game's window.
     unsafe {
         let scan = MapVirtualKeyW(vk.into(), MAPVK_VK_TO_VSC_EX);
-        let key = 1 | (scan as isize & 0xff) << 16 | isize::from(scan >> 8 != 0) << 24;
+        // (Asked for a key the number pad has as well, it answers with the number pad's.)
+        let extended = scan >> 8 != 0 || matches!(vk, 0x21..=0x28 | 0x2d | 0x2e);
+        let key = 1 | (scan as isize & 0xff) << 16 | isize::from(extended) << 24;
         // (F10 is one of the system's keys, as those are that go down with Alt.)
         let (down, up) = if vk == VK_F10 as u8 { (WM_SYSKEYDOWN, WM_SYSKEYUP) } else { (WM_KEYDOWN, WM_KEYUP) };
         PostMessageA(window, down, vk.into(), key);

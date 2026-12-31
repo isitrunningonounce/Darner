@@ -947,6 +947,16 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "rr_raw", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RR_RAW") },
     // What water mirrors gathered from its rays (`crate::render::smooth`): off by default, at once.
     Start { key: "water_filter", store: Store::Menu, values: OFF_ON, first: Some("DARNER_WATER_FILTER") },
+    // VIPT's path traced light and how many rays it may use (`crate::render::vipt`): off by default, at once.
+    Start { key: "vipt", store: Store::Menu, values: OFF_ON, first: None },
+    Start {
+        key: "vipt_profile",
+        store: Store::Menu,
+        values: &[("normal", "Normal"), ("light", "Light"), ("high", "High"), ("max", "Max")],
+        first: None,
+    },
+    Start { key: "vipt_shadows", store: Store::Menu, values: ON_OFF, first: None },
+    Start { key: "vipt_split", store: Store::Menu, values: OFF_ON, first: None },
     // The glass of one beer bottle gets the numbers its material lacks (`crate::render::glass`): off by default, at once.
     Start { key: "glass_color", store: Store::Menu, values: OFF_ON, first: Some("DARNER_GLASS_COLOR") },
     Start {
@@ -1432,6 +1442,13 @@ pub(super) fn pick(s: &mut State, i: usize, to: usize) {
     {
         set(s, rr, on);
     }
+}
+
+/// Whether the file has another value than `to`, whatever [`current`] says: VIPT's keys count until the next start and leave the file as it is.
+pub(super) fn keeps_other(s: &State, i: usize, to: usize) -> bool {
+    let o = &STARTS[i];
+    let kept = || menu::value(s, o.key).and_then(|kept| o.values.iter().position(|(v, _)| *v == kept)).unwrap_or(default_of(o));
+    o.key.starts_with("vipt") && kept() != to
 }
 
 /// A start option set to its value `to` and kept.

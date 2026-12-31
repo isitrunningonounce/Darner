@@ -21,6 +21,7 @@ use super::rr;
 use super::sharpen;
 use super::stretch;
 use super::upscaler::{self, Who};
+use super::vipt;
 use super::xess_scaled;
 
 pub(super) type Params = c_void;
@@ -293,6 +294,8 @@ struct Asked {
     refused: Option<([u32; 2], [u32; 2], u32)>,
     /// Which made the picture before this one (that with the rays: `true`); none: there is nothing before the next.
     last: Option<bool>,
+    /// The light of that picture was VIPT's ([`vipt::guides`]).
+    of_paths: bool,
 }
 
 static CONTEXTS: Mutex<Option<HashMap<usize, Asked>>> = Mutex::new(None);
@@ -806,11 +809,25 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     map.pointer(c"ViewToClipMatrix", projection.as_ptr().cast());
                     let clean = if hdr && rr::raw() { rr::light(&renderer.device, list, &color, masks[0].as_deref(), render) } else { None };
                     map.resource(c"DLSS.Input.Bias.Current.Color.Mask", clean.as_ref().map_or(std::ptr::null_mut(), |c| c[1].as_raw()));
-                    make(f, asked.last != Some(true), clean.as_ref().map_or(&color.resource, |c| &c[0]))
+                    let colour = clean.as_ref().map_or(&color.resource, |c| &c[0]);
+                    let given = vipt::guides::Given { guides: &guides, mask: clean.as_ref().map(|c| &c[1]), colour, view: &found.view };
+                    // SAFETY: an open list of ours; the textures are at home in it.
+                    let told = unsafe { vipt::guides::tell(&renderer.device, list, renderer.space.frames(), render, &given) };
+                    let turned = std::mem::replace(&mut asked.of_paths, told.is_some()) != told.is_some();
+                    if let Some(told) = &told {
+                        told.names.iter().for_each(|(name, texture)| map.resource(name, texture.as_raw()));
+                        // (With how far these rays went and the camera it finds itself how mirrored things move.)
+                        map.resource(c"GBuffer.SpecularMvec", std::ptr::null_mut());
+                    } else if turned {
+                        // (A name keeps what it was given last.)
+                        map.resource(vipt::guides::RESPONSE, std::ptr::null_mut());
+                    }
+                    make(f, asked.last != Some(true) || turned, told.as_ref().map_or(colour, |t| &t.colour))
                 })();
                 match made {
                     Ok(()) => {
                         rr::made();
+                        vipt::pictured(render, renderer.space.frames(), true);
                         asked.last = Some(true);
                         asked.missed = 0;
                         asked.before = found.exact.then_some(found.view);
@@ -827,6 +844,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             asked.steady = None;
             let missed = asked.missed;
             asked.missed = missed.saturating_add(1);
+            // Only a missing input on an otherwise unchanged RR stream may be bridged.
+            // A rejected evaluation, a reset or an explicit switch must stand down at once.
+            let bridge = missed == 0 && asked.last == Some(true) && found.is_none() && !reset && rr::on() && !rr::given_up();
             // (No DLSS is made for one picture or two: its memory is more than a full card has.)
             if rr::on() && asked.feature.is_none() && stretch::wanted(missed) {
                 let format = |f: u32| plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32));
@@ -834,6 +854,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                 let into = (between.as_ref().unwrap_or(&out.resource), format(out.format));
                 match stretch::record(&renderer.device, list, from, render, into, output, jitter) {
                     Ok(()) => {
+                        vipt::substituted(render, renderer.space.frames(), bridge);
                         asked.last = None;
                         return Ok(());
                     }
@@ -851,6 +872,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             }
             let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), &color.resource);
             asked.last = done.is_ok().then_some(false);
+            vipt::substituted(render, renderer.space.frames(), bridge && done.is_ok());
             done
         })();
         clock::part("sharpening");

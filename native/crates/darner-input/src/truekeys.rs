@@ -713,6 +713,19 @@ fn now_in(file: &Path) -> Result<String, String> {
     }
 }
 
+/// Whether TrueKeys plays, and its file has that key anywhere.
+pub(crate) fn uses(key: u8) -> bool {
+    on() && seen(|text| names(text.unwrap_or(USUAL), key))
+}
+
+fn names(text: &str, key: u8) -> bool {
+    let words = |line: &str| {
+        let mut words = line.split('#').next().unwrap_or("").split(|c: char| !c.is_alphanumeric() && c != '_');
+        words.any(|word| crate::mnk::key(word) == Some(key))
+    };
+    text.lines().filter(|line| !line.trim_start().starts_with([';', '['])).any(words)
+}
+
 /// Changes such a line; the game has it within a second.
 pub fn set_mouse(name: &str, value: &str) -> Result<PathBuf, String> {
     let file = file().ok_or("there is no folder for truekeys.ini")?;
@@ -734,6 +747,16 @@ pub fn reset() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_is_known_which_keys_are_taken() {
+        const END: u8 = 0x23;
+        const PAGE_UP: u8 = 0x21;
+        assert!(names(USUAL, PAGE_UP), "it moves between the tabs of the game's menus");
+        assert!(!names(USUAL, END), "the usual keys leave it to `darner-pc` (`panels::for_vipt`)");
+        assert!(names("[native]\nEnd = JUMP\n", END) && names("[keys]\naim = LShift+End # ADS\n", END));
+        assert!(!names("[end]\n# End = JUMP\n;End = JUMP\nQ = JUMP # not End\n", END));
+    }
 
     #[test]
     fn it_plays_unless_the_player_wants_something_else() {

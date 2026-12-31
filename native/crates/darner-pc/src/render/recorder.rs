@@ -50,6 +50,7 @@ use super::trail;
 use super::work;
 use super::decode::BufferView;
 use super::views::{BLOCK, Blocks, Mapped, NULL, RawView, SYSTEM, TITLE, Views, WORDS, short_word};
+use super::vipt;
 use crate::d3d::err;
 use crate::title::get;
 
@@ -407,6 +408,7 @@ impl Renderer {
     pub(crate) fn frame(&self) {
         super::card::look();
         rr::frame();
+        vipt::frame(self);
         if !self.ends.frame(Instant::now(), |when| self.lists.through(when)) {
             return;
         }
@@ -466,7 +468,7 @@ impl Renderer {
             format!("; recording offload: {off} offloaded, {inl} inline, {fl} flushes, {lists} lists")
         } else {
             String::new()
-        }
+        } + &vipt::line()
     }
 }
 
@@ -678,6 +680,7 @@ pub(crate) struct Recorder {
     /// The list's own, where the card leaves marks, and whose the list is if it is one of ours alone ([`trail`]).
     step: Option<trail::Step>,
     own: Option<&'static str>,
+    vipt: paths::Segment,
     /// Recent programs by API object, so alternating pipelines need no lookup each time (cleared between segments).
     program_cache: [Option<(usize, Arc<Program>)>; 16],
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
@@ -734,6 +737,8 @@ mod structures;
 #[path = "estimate.rs"]
 pub(crate) mod estimate;
 use estimate::{Estimate, Role};
+#[path = "vipt/record.rs"]
+mod paths;
 
 impl Recorder {
     /// `compute_queue`: the context records for a compute queue.
@@ -779,6 +784,7 @@ impl Recorder {
             ring: (0, BLOCK),
             bench: None,
             skin: None,
+            vipt: paths::Segment::default(),
             last_view: None,
             word_scratch: Vec::new(),
             offload: offload::enabled().then(offload::Sink::new),
@@ -1099,6 +1105,7 @@ impl Recorder {
         self.program = None;
         self.program_cache = std::array::from_fn(|_| None);
         self.object = 0;
+        self.vipt = paths::Segment::default();
     }
 
     /// The bits raised for a draw or dispatch, after the passes that want to be called were; and those before that.
@@ -1248,6 +1255,9 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
             };
+            if vipt::open() {
+                self.vipt_lamps(work);
+            }
             if !self.arguments(&list, Pipe::Graphics, made, quad) {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(Pipe::Graphics, "LEFT OUT (arguments)", None, None, None);
@@ -1420,6 +1430,7 @@ impl Recorder {
                 self.write_down(pipe, "LEFT OUT (no pipeline)", None, None, None);
                 return;
             };
+            let behind = if vipt::open() { self.vipt_before(pipe) } else { paths::Behind::Nothing };
             let list = self.raw_list();
             if clock::running().is_some() || crash::on() {
                 let names = self.program.as_ref().map(|(_, p)| p.names()).unwrap_or_default();
@@ -1441,6 +1452,14 @@ impl Recorder {
                 self.worked = true;
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(pipe, "LEFT OUT (no rays)", None, None, None);
+                return;
+            }
+            if behind == paths::Behind::LeftOut {
+                self.write_down(pipe, "LEFT OUT (its light is VIPT's)", None, None, None);
+                // (It says where the camera is all the same.)
+                if rr::makes() {
+                    self.tell_of_rays(pipe);
+                }
                 return;
             }
             if let Some(program) = self.hashes()[0].filter(|p| asked_groups::counts(*p)) {
@@ -1494,8 +1513,14 @@ impl Recorder {
                 self.follow(&list, pipe, &made.plan, role);
             }
             if rr::makes() {
-                self.even_out(pipe);
+                if !self.vipt_mirrors() {
+                    self.even_out(pipe);
+                }
                 self.own_rays(pipe);
+            }
+            // (Last: ours go over what is there, and over what was done to it.)
+            if behind != paths::Behind::Nothing {
+                self.vipt_behind(pipe, behind);
             }
             self.smooth(pipe);
         }
@@ -1989,6 +2014,20 @@ impl Recorder {
     /// Sets a pipeline, its root signature and everything its plan names. `false`: it cannot run.
     unsafe fn arguments(&mut self, list: &ID3D12GraphicsCommandList7, pipe: Pipe, made: &Made, quad: u32) -> bool {
         let (Some(state), Some(signature)) = (made.state(), made.signature.as_ref()) else { return false };
+        // SAFETY: objects that live as long as the pipelines do; a list of ours.
+        unsafe { self.arguments_of(list, pipe, signature, &made.plan, quad, Some((made, state.as_raw() as usize))) }
+    }
+
+    /// The engine sets its pipeline here, before the signature. VIPT supplies its own pipelines for a shared plan.
+    unsafe fn arguments_of(
+        &mut self,
+        list: &ID3D12GraphicsCommandList7,
+        pipe: Pipe,
+        signature: &ID3D12RootSignature,
+        plan: &Plan,
+        quad: u32,
+        pipeline: Option<(&Made, usize)>,
+    ) -> bool {
         let n = usize::from(pipe != Pipe::Graphics);
         // SAFETY: the caller's.
         let Some(roots) = (unsafe { pipe.roots(self.ctx) }) else {
@@ -1999,10 +2038,10 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.table(pipe, n, i, &roots) };
         }
-        // SAFETY: objects that live as long as the pipelines do; a list of ours.
+        // SAFETY: as above.
         unsafe {
-            if self.state != state.as_raw() as usize {
-                self.state = state.as_raw() as usize;
+            if let Some((made, state)) = pipeline && self.state != state {
+                self.state = state;
                 if let Some(s) = &mut self.offload {
                     if let Some(pso) = made.ready_for_offload() {
                         s.set_pso(pso);
@@ -2025,7 +2064,6 @@ impl Recorder {
                 }
             }
         }
-        let plan = &made.plan;
         if let Some(param) = plan.system
             && !self.sets[n].system
         {

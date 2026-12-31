@@ -55,6 +55,11 @@ pub static ROWS: &[Row] = &[
     now("cores", "DARNER_CORES", &["free", "ccd"]),
     now("fog_filter", "DARNER_FOG_FILTER", &["1", "0"]),
     now("water_filter", "DARNER_WATER_FILTER", &["0", "1"]),
+    // (No variable: the menu alone turns it on, and says what it waits for.)
+    Row { key: "vipt", var: None, does: Does::Now(&["0", "1"]) },
+    Row { key: "vipt_profile", var: None, does: Does::Now(&["normal", "light", "high", "max"]) },
+    Row { key: "vipt_shadows", var: None, does: Does::Now(&["1", "0"]) },
+    Row { key: "vipt_split", var: None, does: Does::Now(&["0", "1"]) },
     now("hair", "DARNER_PC_RENDER_HAIR", crate::render::hair::CHOICES),
     now("glass_color", "DARNER_GLASS_COLOR", &["0", "1"]),
     always("rebar", "The game writes straight into the card's memory. The renderer needs that and has no other way."),
@@ -78,7 +83,7 @@ pub static ROWS: &[Row] = &[
 ];
 
 /// Which of its values each row has.
-static AT: [AtomicUsize; 40] = [const { AtomicUsize::new(0) }; 40];
+static AT: [AtomicUsize; 48] = [const { AtomicUsize::new(0) }; 48];
 const _: () = assert!(ROWS.len() <= AT.len());
 /// Whether the start's advice is wanted, and what limits the frames is shown.
 static ADVICE: AtomicBool = AtomicBool::new(true);
@@ -139,6 +144,10 @@ pub fn set(key: &str, value: &str) -> bool {
         "cores" => cores::keep(value == "ccd"),
         "fog_filter" => render::smooth::ask_fog(on),
         "water_filter" => render::smooth::ask_water(on),
+        "vipt" => render::vipt::ask(on),
+        "vipt_profile" => render::vipt::ask_profile(value),
+        "vipt_shadows" => render::vipt::ask_shadows(on),
+        "vipt_split" => render::vipt::ask_split(on),
         "hair" => return render::hair::set(value),
         "glass_color" => render::glass::ask(on),
         "audio_heap_lock" => darner_sound::stays(on),
@@ -181,6 +190,35 @@ pub(crate) fn turn_fps_line() {
 /// F2: shows or hides what limits the frames.
 pub(crate) fn turn_limits() {
     set("what_limits_fps", if limits() { "0" } else { "1" });
+}
+
+/// End: the light by paths, on or off until the next start. (That it is on is said when it is seen: [`render::vipt::owe`].)
+pub(crate) fn turn_vipt() {
+    if !render::vipt::on() {
+        return begin_vipt();
+    }
+    render::vipt::off_for_now();
+    set("vipt", "0");
+    crate::panels::brief("VIPT off");
+}
+
+fn begin_vipt() {
+    set("vipt", "1");
+    render::vipt::owe();
+    if !render::vipt::ready() {
+        crate::panels::brief("VIPT is starting: a few seconds, the first time a minute or more");
+    }
+}
+
+/// Shift and End: that light beside the game's own, or over the whole picture. While it is off this turns it on, to be compared.
+pub(crate) fn turn_vipt_split() {
+    let on = render::vipt::on();
+    let both = !on || !render::vipt::split();
+    set("vipt_split", if both { "1" } else { "0" });
+    if !on || !render::vipt::runs() {
+        return begin_vipt();
+    }
+    crate::panels::brief(if both { render::vipt::BOTH } else { render::vipt::WHOLE });
 }
 
 /// Before the card, the sound and the system: the rows as the environment has them, else as they are by themselves. The title's program is at `base`.

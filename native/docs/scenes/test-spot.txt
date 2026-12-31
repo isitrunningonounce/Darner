@@ -18,7 +18,8 @@
 #   player hide|show            hides the player, whose idle pose differs run to run
 #   key NAME [TIMES]            presses a key as the player would (up, down, left, right, enter, escape, tab, pageup, pagedown, delete, f9,
 #                               f10): for the panels over the picture, which alone hear of it while a scene runs
-#   set KEY VALUE               one of the settings of settings.ini gets another value while the title runs; the file stays as it is
+#   set KEY VALUE               one of the settings of settings.ini gets another value while the title runs; the file stays as it is. So does a row
+#                               of the menu that counts at once, by its key and value there, like vipt 1 or vipt_profile light
 #   explode X Y Z [COUNT [SCALE [KIND]]]
 #                               so many explosions at once (1 to 16; the first there, the others 5 m around it), so many times as strong
 #                               (1; 0.1 to 10), of the title's kind of that number (55, the trainer's; 0 to 55, what the others look like is not

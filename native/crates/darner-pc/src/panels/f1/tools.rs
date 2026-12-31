@@ -476,7 +476,7 @@ pub(super) fn reset_all(s: &mut State) {
             continue;
         }
         let default = super::extra::default_of(start);
-        if super::extra::current(s, i) != default {
+        if super::extra::current(s, i) != default || super::extra::keeps_other(s, i, default) {
             super::extra::set(s, i, default);
         }
     }

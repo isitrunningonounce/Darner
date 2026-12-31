@@ -961,6 +961,42 @@ The settings count from the next frame on; their variables are `DARNER_AMBIENT`,
 at a register, as ours for AMD's cards does, it is looked for among those numbers too; if something is not where it is looked for, the reason is among those
 of the line of counts and the engine's light stays.
 
+## Light by paths (VIPT)
+
+`render/vipt.rs`, F1 > Picture > "VIPT — Experimental", off by default. It is a hybrid: the engine draws its surfaces and shades the picture at the end as ever, but the light
+that falls on each pixel, what each mirrors, the light of lamps and the sun's shade come from paths of ours. Those go through the structures the engine builds for its own rays
+("Structures for rays"), with its materials, textures, lamps, sun and sky. NVIDIA's Ray Reconstruction makes a picture of it, so it runs only with DLSS, Ray Reconstruction and ray tracing on.
+It turns none of them on by itself.
+
+* **Queues.** The passes share one buffer on the graphics queue. With parallel compute active, or asynchronous compute on the original recording threads,
+  VIPT leaves the engine's light in place and gives the reason in F1 before making its pipelines. CPU recording offload is separate. Its queued bindings are
+  flushed before VIPT issues direct commands. In comparison the divider is an interface panel, outside the lighting and Ray Reconstruction histories.
+* **Where it stands.** `vipt/record.rs` is a part of the recorder. Before some of the engine's dispatches ours take over what was bound for them (materials, lamps, sky, surfaces); at the
+  final gather of its light probes the frame's paths are made; behind the passes that hand light on, ours is put where the final shading reads it. `vipt/tracer.rs` has the order.
+  The engine's programs are known by the hashes of the pack.
+* **Raw mirrors.** With Ray Reconstruction the engine may resolve its mirrors without earlier frames (`rr/filters.rs`), by other programs. Ours stand behind those as behind the usual ones,
+  and after what `rr/own.rs` does there; `rr/energy.rs` is left out where ours is. Water's surface and depth are taken where its rays begin, as only that program has them in both.
+* **What ours find where.** Such a program runs on the engine's two tables with a root signature of its own. `vipt/places.rs` says for each register which entry of which table it is,
+  not how the pack binds the engine's program, and refuses a program that reads what has no place there. Programs that need nothing of the engine's binding index the view heap themselves.
+* **What is left out.** In a frame whose light is ours the engine's probes and its rays for mirrors do not run (ten programs, and the one of two for the mirrors that runs). Whether it is ours is known from the last gather
+  (`Here::runs`); a frame that stands back leaves nothing out from the next one on.
+* **When it stands back.** What lasts is looked at once a frame (`Here::turn`): the programs, the card, Ray Reconstruction, the size of the picture against the card's memory, the pipelines.
+  The rest is looked at in the frame (`begins`, `scenes`): that Ray Reconstruction made the last pictures, that the structures were named in these frames and are built. The row in F1 says which.
+* **What it holds.** One buffer of 440, 629 or 960 MiB by the size of the picture before DLSS, three small ones, the pipelines, and eight textures for Ray Reconstruction. They are made by a thread when it is turned on
+  (a driver takes a minute or more for the programs the first time) and go when it is turned off, once the card is through with the lists that may use them. Turned off by its key they stay for a minute (`COMPARES`), without a dispatch or a barrier of ours:
+  whoever presses it wants to see both lights in turn. The note of the key says that it is on when the first frame of ours is made, not before (`Here::news`).
+* **Room on the card.** Windows puts memory made on a full card into the machine's and leaves it there, where the passes take thirty times as long. So the large buffer is asked for first
+  (`limit::ask`: textures nobody shows make room), made in a heap that is not resident, given the highest priority, and only then made resident (`vipt/world.rs`). It waits
+  1.5 seconds for room with 256 MiB to spare, then takes room with 64, and after twelve seconds what there is.
+* **Beside the game's own light** (`vipt_split`, Shift + End): the programs leave the left half of the picture alone (word 5 of theirs), so nothing of the engine's light is left out in those
+  frames, its haze stays on both sides, and the card makes both lights. What is left out and what the programs are told is looked at once a frame, so the two never disagree.
+* **What is kept from frame to frame** is let go when the size, the profile or the light's owner changes. A camera that jumps is seen by the programs themselves.
+  So it is, several times over the 22 seconds the sky takes to follow, when the game's clock leaps by more than twenty minutes (a night slept through, a scene's `clock`): the light kept of
+  the old hour would stay in the haze for about a minute. Generated pictures take no part.
+* **Ray Reconstruction** gets eight guides in place of the engine's (`vipt/guides.rs`), in the same list right before NVIDIA's call. When the light changes hands its history begins anew.
+* **What it did** is in the log's line of the recorder ("VIPT: ... frames of ours"), and every ten seconds or so what the programs themselves counted (`vipt/looks.rs`), read without waiting.
+* **The cache** has nothing of it: its pipelines are made as those of our other passes are, and no program of the engine's changes.
+
 ## Filters of our own
 
 `smooth.rs`, after PengVIn's filters. Two of the engine's steps make a picture of a few rays a frame and lean on the frames before for the rest. Ours run

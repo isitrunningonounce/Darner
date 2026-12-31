@@ -1938,7 +1938,7 @@ pub(super) fn wanted() -> bool {
 }
 
 /// Whether a phase is split in this run: then, and only then, the jobs' order and priorities follow the split's rules.
-pub(super) fn active() -> bool {
+pub(crate) fn active() -> bool {
     SPLIT_INSTALLED.load(Ordering::Acquire) || P11_SPLIT_INSTALLED.load(Ordering::Acquire)
 }
 

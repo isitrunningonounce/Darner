@@ -235,6 +235,12 @@ fn survived<T>(once: &'static Once, what: &str, work: impl FnOnce() -> T) -> Opt
     catch_unwind(AssertUnwindSafe(work)).map_err(|_| once.call_once(|| tracing::error!("input: {what}"))).ok()
 }
 
+/// Whether the player has that key for anything: in the game, whoever's controls are played with, or in Darner's `controls.ini`.
+pub fn key_is_taken(key: u8) -> bool {
+    let darners = || controls_ini::all().values().flat_map(|keys| keys.split([',', '+'])).any(|name| mnk::key(name) == Some(key));
+    mnk::uses(key) || truekeys::uses(key) || darners()
+}
+
 /// The window's messages (raw input, keys, wheel, focus): an answer when the message is ours.
 pub fn window_message(window: isize, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
     static ONCE: Once = Once::new();

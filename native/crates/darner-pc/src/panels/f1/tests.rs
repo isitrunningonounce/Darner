@@ -112,6 +112,42 @@ fn fast_simulation_round_trip() {
     std::fs::remove_dir(dir).unwrap();
 }
 
+/// VIPT's key counts until the next start and leaves the file as it is: then what puts rows back has to go by the file too.
+/// (In a program of its own: others count on it being off.)
+#[test]
+fn what_vipt_s_key_turned_off_is_still_kept() {
+    const CHILD: &str = "VIPT_KEY_TEST_FOLDER";
+    let Some(folder) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        let folder = std::env::temp_dir().join(format!("darner-vipt-key-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        cmd.current_dir(&folder).args(["--exact", "panels::f1::tests::what_vipt_s_key_turned_off_is_still_kept"]).env(CHILD, &folder);
+        let output = cmd.output().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        let result = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && result.contains("1 passed"), "{result}");
+        return;
+    };
+    let mut s = State { file: file::File::parse(""), path: folder.join("settings.ini"), opts: Vec::new(), menu: menu::Menu::default(), live: true };
+    let vipt = extra::start("vipt").unwrap();
+    let stands = |s: &State| (menu_value(&s.path, "vipt"), extra::current(s, vipt), extra::keeps_other(s, vipt, 0));
+    extra::set(&mut s, vipt, 1);
+    assert_eq!(stands(&s), (Some("1".into()), 1, true));
+    crate::rows::turn_vipt();
+    assert_eq!(stands(&s), (Some("1".into()), 0, true));
+    extra::set(&mut s, vipt, 0);
+    assert_eq!(stands(&s), (None, 0, false));
+    let shadows = extra::start("vipt_shadows").unwrap();
+    assert_eq!(extra::current(&s, shadows), 0);
+    extra::set(&mut s, shadows, 1);
+    assert_eq!(menu_value(&s.path, "vipt_shadows"), Some("0".into()));
+    assert_eq!(extra::current(&s, shadows), 1);
+    assert_eq!(stands(&s), (None, 0, false));
+    extra::set(&mut s, shadows, 0);
+    assert_eq!(menu_value(&s.path, "vipt_shadows"), None);
+    assert_eq!(extra::current(&s, shadows), 0);
+}
+
 #[test]
 fn the_pacing_row_shows_what_the_variable_makes_the_program_do() {
     let row = &extra::STARTS[extra::start("fg_backend").unwrap()];
