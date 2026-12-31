@@ -31,7 +31,7 @@ Started as Native (the default), the keyboard and mouse are played with **TrueKe
 | A / B / X / Y | `Shift` or `Enter` / `R` or `Backspace` / `Space` / `F` |
 | LB / RB | `Tab` / `Q` |
 | L3 / R3 | `Ctrl` / middle mouse button |
-| View / Menu / D-pad | `V` / `Esc` / arrow keys |
+| View / Menu / D-pad | `V` / `Esc` (in the game's menus and screens: back) / arrow keys |
 
 - At the wheel, `W` and `S` control throttle and brake, `Shift` and `Ctrl` lean, and `Space` acts as the handbrake. With the radial wheel closed, right and left click send LB and RB. F8 toggles vehicle camera auto-center.
 - While a radial wheel is open, the mouse selects a sector and the scroll wheel steps through items. In game menus, hover selects an item, left and right click confirm and go back, and the wheel navigates up and down. On the world map, drag with the left or middle button to pan and scroll to zoom around the cursor.

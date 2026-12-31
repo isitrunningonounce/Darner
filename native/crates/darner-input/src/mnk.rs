@@ -2661,6 +2661,7 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         *m = Mouse::default();
         *wheel() = Wheel::default();
         crate::native_actions::clear_wheel();
+        ESCAPE_IS.store(escape(0, false, false), Relaxed);
         return Some(Sample { pad: PadState::default(), retain_taps: false });
     };
     m.sync_window(hwnd as usize, lost);
@@ -2891,10 +2892,46 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         [pad.left_x, pad.left_y] = with_keys(m.stick, [pad.left_x, pad.left_y]);
     }
     pad = took.over(pad);
+    let is = escape(ESCAPE_IS.load(Relaxed), held(ESCAPE), crate::mouselook::menu_or_paused().is_some_and(goes_back));
+    ESCAPE_IS.store(is, Relaxed);
+    if is == ESCAPE_BACK {
+        pad.buttons = back_for_escape(b, pad.buttons, held);
+    }
     pad.buttons |= phone_pad.buttons | radio_buttons;
     pad.right_trigger = pad.right_trigger.max(phone_pad.right_trigger);
     slowed_on_map(&mut pad, ui, key_stick_menu());
     Some(m.triggers.finish(pad, on_foot && !unlocked))
+}
+
+const ESCAPE: u8 = 0x1B;
+/// What Esc is while it is held: nothing yet (0), the key it is bound as, or the way back.
+static ESCAPE_IS: AtomicU8 = AtomicU8::new(0);
+const ESCAPE_AS_BOUND: u8 = 1;
+const ESCAPE_BACK: u8 = 2;
+
+/// What Esc is from this frame on. That is settled as it goes down: the press that opens the pause menu does not close it again, and the one that
+/// closes a screen does not open the pause menu behind it.
+fn escape(was: u8, held: bool, screen: bool) -> u8 {
+    match (held, was) {
+        (false, _) => 0,
+        (true, 0) if screen => ESCAPE_BACK,
+        (true, 0) => ESCAPE_AS_BOUND,
+        (true, _) => was,
+    }
+}
+
+/// The title's screens (by [`crate::mouselook::menu_or_paused`]) that B leaves. Not the title screen, and not a pause that is no menu.
+fn goes_back(screen: &str) -> bool {
+    matches!(screen, "map" | "user_pause" | "menu_pause" | "pause_menu" | "shop_menu" | "modal")
+}
+
+/// The pad's buttons with Esc as B, if it is bound as Menu. Another key of Menu's that is held stays that.
+fn back_for_escape(b: &Bindings, buttons: u32, held: impl Fn(u8) -> bool) -> u32 {
+    if !b.buttons.contains(&(ESCAPE, MENU)) {
+        return buttons;
+    }
+    let others = b.buttons.iter().any(|&(vk, bit)| bit == MENU && vk != ESCAPE && vk != 0 && held(vk));
+    (if others { buttons } else { buttons & !MENU }) | B
 }
 
 /// `DARNER_FLIGHT_MOUSE=1`: in the pilot's seat the mouse tilts the aircraft (the left stick) and leaves the camera alone.
@@ -3238,6 +3275,29 @@ mod tests {
         assert_eq!([pad(b'W', true).right_trigger > 0.0, pad(b'S', true).left_trigger > 0.0, pad(b'A', true).left_x < 0.0], [true; 3]);
         assert_eq!([pad(0x11, true).buttons, pad(0x20, true).buttons], [B, A], "back and select");
         assert_eq!(pad(0x11, false).buttons, 0, "it leans without the phone");
+    }
+
+    #[test]
+    fn escape_opens_the_pause_menu_and_leaves_the_games_screens() {
+        // Pressed in the world: the menu it opens is not closed by the same press. Let go and pressed again: back.
+        let mut is = 0;
+        let turns = [(true, false), (true, true), (false, true), (true, true), (true, false), (false, false), (true, false)];
+        let seen = turns.map(|(held, screen)| {
+            is = escape(is, held, screen);
+            is
+        });
+        assert_eq!(seen, [ESCAPE_AS_BOUND, ESCAPE_AS_BOUND, 0, ESCAPE_BACK, ESCAPE_BACK, 0, ESCAPE_AS_BOUND]);
+        assert!(["map", "pause_menu", "shop_menu", "modal"].into_iter().all(goes_back));
+        assert!(!["frontend", "no_local_player", "sys_pause", "extra_pause"].into_iter().any(goes_back));
+
+        let b = parse("Menu = Esc, P\nB = R, Backspace\n").unwrap();
+        let of = |b: &Bindings, buttons, keys: &[u8]| back_for_escape(b, buttons, |vk| keys.contains(&vk));
+        assert_eq!(of(&b, MENU | X, &[ESCAPE]), B | X);
+        assert_eq!(of(&b, MENU, &[ESCAPE, b'P']), B | MENU, "P is the pause menu's still");
+        // Who gave Esc to something else keeps that.
+        for text in ["Menu = P\nB = R\n", "Menu = P\nX = Esc\n"] {
+            assert_eq!(of(&parse(text).unwrap(), X, &[ESCAPE]), X);
+        }
     }
 
     #[test]
