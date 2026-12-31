@@ -9,6 +9,8 @@ use anyhow::{Context, Result, bail};
 pub(super) struct Part {
     name: &'static str,
     hash: &'static str,
+    /// Matches outside the compressor's window, in increasing destination order.
+    copies: &'static [(u32, u32, u32)],
     packed: &'static [u8],
 }
 
@@ -21,7 +23,15 @@ impl Part {
 
     /// The file, unpacked.
     pub(super) fn bytes(&self) -> Result<Vec<u8>> {
-        let bytes = crate::packed::inflate(self.packed).with_context(|| format!("unpacking {}", self.name))?;
+        let mut bytes = crate::packed::inflate(self.packed).with_context(|| format!("unpacking {}", self.name))?;
+        // Each match lies entirely before its destination. Restore the original
+        // bytes before checking the hash or writing anything to the installation.
+        for &(from, to, n) in self.copies {
+            if from > to || n > to - from || u64::from(to) + u64::from(n) > bytes.len() as u64 {
+                bail!("invalid repeated bytes in {}", self.name);
+            }
+            bytes.copy_within(from as usize..(from + n) as usize, to as usize);
+        }
         if blake3::hash(&bytes).to_hex().as_str() != self.hash {
             bail!("{} is damaged in this darner.exe", self.name);
         }
@@ -100,6 +110,10 @@ pub(super) fn cpp_runtime(folder: &Path, game: &Path, system: &Path) -> Result<V
 }
 
 #[cfg(test)]
+#[path = "../../build_support/copies.rs"]
+mod copies;
+
+#[cfg(test)]
 pub(super) mod tests {
     use super::super::tests::Scratch;
     use super::*;
@@ -108,7 +122,7 @@ pub(super) mod tests {
         use std::io::Write;
         let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
         z.write_all(bytes).unwrap();
-        Part { name, hash: blake3::hash(bytes).to_hex().as_str().to_owned().leak(), packed: z.finish().unwrap().leak() }
+        Part { name, copies: &[], hash: blake3::hash(bytes).to_hex().as_str().to_owned().leak(), packed: z.finish().unwrap().leak() }
     }
 
     #[test]
@@ -128,6 +142,28 @@ pub(super) mod tests {
         std::fs::remove_file(folder.join(MAKER)).unwrap();
         assert!(write(&folder, &[]).unwrap_err().to_string().contains(MAKER));
         assert!(write(&folder, &[Part { hash: "0", ..part(MAKER, b"x") }]).unwrap_err().to_string().contains("damaged"));
+    }
+
+    #[test]
+    fn long_matches_restore_shifted_copies_before_hashing() {
+        let block: Vec<u8> = (0..4096u32).flat_map(|i| i.wrapping_mul(0x9e3779b9).to_le_bytes()).collect();
+        let mut data = block.clone();
+        data.resize(40_003, 0);
+        data.extend_from_slice(&block);
+        data.resize(90_009, 1);
+        data.extend_from_slice(&block);
+        let hash = blake3::hash(&data).to_hex().to_string().leak();
+        let copies = copies::copies(&data);
+        assert!(copies.iter().map(|t| t.2).sum::<u32>() >= 24_000);
+        let mut sparse = data.clone();
+        for &(_, to, n) in &copies {
+            sparse[to as usize..(to + n) as usize].fill(0);
+        }
+        let good = Part { hash, copies: copies.leak(), ..part(LIBRARY, &sparse) };
+        assert_eq!(good.bytes().unwrap(), data);
+        assert!(Part { copies: &[(0, 1, 2)], ..good }.bytes().is_err());
+        assert!(Part { copies: &[(0, u32::MAX, 1)], ..good }.bytes().is_err());
+        assert!(Part { copies: &[], ..good }.bytes().is_err());
     }
 
     #[test]

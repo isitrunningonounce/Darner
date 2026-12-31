@@ -9,6 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "build_support/copies.rs"]
+mod copies;
+
 /// The commit the program is built from, for the first line of its log
 /// (`src/header.rs`): `DARNER_COMMIT` where the build sets it (a source
 /// archive has no repository), else what git says of the checkout, with
@@ -41,12 +44,16 @@ fn source_commit() {
 /// carries files this way and inflates them where it writes them out (`packed`), which keeps
 /// darner.exe under the 50 MB a chat upload takes.
 fn pack(src: &Path, name: &str) -> PathBuf {
+    let input = std::fs::read(src).unwrap_or_else(|e| panic!("{}: {e}", src.display()));
+    pack_bytes(&input, name)
+}
+
+fn pack_bytes(bytes: &[u8], name: &str) -> PathBuf {
     use std::io::Write;
     let dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("packed");
     std::fs::create_dir_all(&dir).expect("packed folder");
-    let bytes = std::fs::read(src).unwrap_or_else(|e| panic!("{}: {e}", src.display()));
     let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
-    z.write_all(&bytes).expect("deflate");
+    z.write_all(bytes).expect("deflate");
     let out = dir.join(name);
     std::fs::write(&out, z.finish().expect("deflate")).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
     out
@@ -196,6 +203,7 @@ fn bundle_d3d12() {
 /// them to `native\` beside itself (`src/native/parts.rs`). Without the variable none are carried; with it, one that is missing fails the build.
 /// `DARNER_NATIVE_LIST=<file>`, the same for the list of the engine's pipelines that `darner pipeline-list --carry` made.
 fn bundle_native() {
+    println!("cargo:rerun-if-changed=build_support/copies.rs");
     println!("cargo:rerun-if-env-changed=DARNER_NATIVE_DIR");
     println!("cargo:rerun-if-env-changed=DARNER_NATIVE_LIST");
     let mut text = String::from("pub static PARTS: &[Part] = &[\n");
@@ -203,9 +211,14 @@ fn bundle_native() {
         for name in ["darner_native.dll", "darner-native.exe"] {
             let file = dir.join(name);
             println!("cargo:rerun-if-changed={}", file.display());
-            let bytes = std::fs::read(&file).unwrap_or_else(|e| panic!("DARNER_NATIVE_DIR: {}: {e}", file.display()));
-            let packed = pack(&file, &format!("{name}.z"));
-            text.push_str(&format!("    Part {{ name: {name:?}, hash: \"{}\", packed: include_bytes!({:?}) }},\n", blake3::hash(&bytes), packed));
+            let mut bytes = std::fs::read(&file).unwrap_or_else(|e| panic!("DARNER_NATIVE_DIR: {}: {e}", file.display()));
+            let hash = blake3::hash(&bytes);
+            let copies = if name == "darner_native.dll" { copies::copies(&bytes) } else { Vec::new() };
+            for &(_, to, n) in &copies {
+                bytes[to as usize..(to + n) as usize].fill(0);
+            }
+            let packed = pack_bytes(&bytes, &format!("{name}.z"));
+            text.push_str(&format!("    Part {{ name: {name:?}, hash: \"{hash}\", copies: &{copies:?}, packed: include_bytes!({packed:?}) }},\n"));
         }
     }
     text.push_str("];\n");
@@ -216,7 +229,7 @@ fn bundle_native() {
             let bytes = std::fs::read(&file).unwrap_or_else(|e| panic!("DARNER_NATIVE_LIST: {}: {e}", file.display()));
             assert!(bytes.starts_with(b"VICPSOS1"), "DARNER_NATIVE_LIST: {} is no list of pipelines", file.display());
             let packed = pack(&file, "render.pipelines.z");
-            text.push_str(&format!("Some(Part {{ name: \"render.pipelines\", hash: \"{}\", packed: include_bytes!({:?}) }});\n", blake3::hash(&bytes), packed));
+            text.push_str(&format!("Some(Part {{ name: \"render.pipelines\", copies: &[], hash: \"{}\", packed: include_bytes!({:?}) }});\n", blake3::hash(&bytes), packed));
         }
         None => text.push_str("None;\n"),
     }
