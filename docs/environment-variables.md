@@ -614,5 +614,11 @@ Darner's switches of its last F1 tab. Each is kept in the menu's own file (`menu
 | `DARNER_SCRIPT_NULL` | `0`, `1` | on | A script that calls a method of an object that is gone, where its next step tests the answer, gets the answer 0 and goes on instead of ending the game (build b99f876b), and so does one that reads an entry of a list or a field of an object that is not there; what is written to such an object is left out; each place is logged once. `0` leaves the crash. |
 | `DARNER_SKIP_TITLE_ASSERTS` | `0`, `1` | off | `1` steps over a title's own `int3` assert in its image when the next byte is code (not padding), logging each site once. A trial: a failed check may still end the run later. |
 | `DARNER_PACKED_GRASS` | `0`, `1` | on for NVIDIA cards with `SV_Barycentrics`; off elsewhere | Uses `PACKED` (`form = 4`) grass mesh/pixel shaders generated on the player's PC, cutting `TEXCOORD1`+`TEXCOORD2` from 2 linear `f32` rows to 1 `i32` constant row to improve mesh occupancy. `0` forces `USUAL` (`form = 0`); `1` opts in on non-NVIDIA cards with `SV_Barycentrics`. Plan: promote to all `SV_Barycentrics` cards or remove the switch after AMD testing. |
+| `DARNER_FG_CAR_FIX` | `0`, `1` | on | Swaps AMD FSR 3.1 FG disocclusion and interpolation passes for patched builds with a car/foot shadow mask (full HLSL sources in `shaders/fgcar`). `0` disables. |
+| `DARNER_FG_EDGE_FIX` | `0`, `1` | on | Turn-aware screen-edge fade for FSR 3.1 FG (`fsr3-edge-turn.patch`). Only fades edges while moving forward, avoiding double-vision during camera turns. `0` disables. |
+| `DARNER_FG_CAR_FOLLOW` | `0`, `1` | on | Tracks the player vehicle mark at speed using road-relative motion and up to 24 px of prior frame motion. `0` disables. |
+| `DARNER_FG_FOOT_FIX` | `0`, `1` | on | Tracks the player shadow on foot when no vehicle is masked. `0` disables. |
+| `DARNER_FSR_EARLIER` | `0`, `1` | auto (off when `fgcar` active) | Overrides upstream `earlier_depth.hlsl` pass alongside FSR FG. |
+
 
 Rows of the tab shown dimmed, not in this build (the part of Darner's renderer they drive is not in the base; see PARITY.md): `DARNER_RELAY`, `DARNER_CARD_STEPS`, `DARNER_PLACED_FILLS`, `DARNER_NARROW_BARRIERS`, `DARNER_INDIRECT_BATCH`, `DARNER_PORT_CONSTANTS`, `DARNER_THIN`, `DARNER_JOIN_PARTS`, `DARNER_ASYNC_SUBMIT`, `DARNER_BAKE_FLUSH_NARROW`. They are not read.
