@@ -450,21 +450,43 @@ impl Recorder {
         self.worked = true;
     }
 
+    /// Swaps any card -> beside relocations whose GPU copy has now completed.
+    pub(crate) fn finish_moved_pictures(&mut self) {
+        let r = self.shared();
+        if !r.textures.has_pending_moves() {
+            return;
+        }
+        let done = r.lists.move_done();
+        let moved = r.textures.finish_moves(done, |epoch| r.lists.move_lost(epoch));
+        if !moved.is_empty() {
+            r.views.took_places(&moved);
+        }
+    }
+
     /// Pictures nobody writes lie beside a full card, and on the card again once somebody does.
     ///
     /// # Safety
     /// See [`Self::begin`].
     pub(crate) unsafe fn move_pictures(&mut self, full: Option<u32>) {
+        self.finish_moved_pictures();
         let these = self.r.textures.moves(full);
+        if these.is_empty() {
+            return;
+        }
+        // Close any earlier list so our cross-queue waits and move signal wrap only the relocation copies.
+        self.end();
         // SAFETY: the caller's.
-        if these.is_empty() || !unsafe { self.begin() } {
+        if !unsafe { self.begin() } {
             return;
         }
         // SAFETY: as above.
         unsafe { self.barriers() };
         self.mark(clock::COPIES, || "pictures that lie elsewhere from now on".into());
         let r = self.shared();
-        let mut moved = HashMap::new();
+        let epoch = r.lists.reserve_move();
+        let mut waits_compute = false;
+        let mut returning = Vec::new();
+        let mut going_beside = Vec::new();
         for (object, old) in these {
             let new = match r.textures.elsewhere(&old) {
                 Ok(new) => new,
@@ -473,6 +495,10 @@ impl Recorder {
                     continue;
                 }
             };
+            let last = old.used.last();
+            if old.beside && old.wrote_by_compute() {
+                waits_compute = true;
+            }
             let whole = Range::whole(&old);
             self.tracker.visit_for_move(&old, whole, false);
             self.tracker.visit_for_move(&new, whole, true);
@@ -490,11 +516,37 @@ impl Recorder {
             self.tracker.after_visit(&new, whole);
             self.tracker.memory();
             self.worked = true;
-            if r.textures.takes_place(object, &old, &new) {
-                moved.insert(old.id, new);
+            if old.beside {
+                returning.push((object, old, new));
+            } else {
+                going_beside.push((object, old, new, last));
             }
         }
-        r.views.took_places(&moved);
+        if !self.worked {
+            self.end();
+            return;
+        }
+        if let Some(open) = &mut self.open {
+            open.sync.move_epoch = epoch;
+            open.sync.waits_compute = waits_compute;
+        }
+        // Close and send the copy list before publishing returning textures or deferring going-beside swaps.
+        self.end();
+        if !returning.is_empty() {
+            r.lists.publish_move(epoch);
+            let mut moved = HashMap::new();
+            for (object, old, new) in returning {
+                if r.textures.takes_place(object, &old, &new) {
+                    moved.insert(old.id, new);
+                }
+            }
+            r.views.took_places(&moved);
+        }
+        for (object, old, new, last) in going_beside {
+            r.textures.defer_move(object, old, new, last, epoch);
+        }
+        // Synchronous test harnesses complete the GPU copy inside `self.end()`.
+        self.finish_moved_pictures();
     }
 
     /// One of those, in a list that has it at home.

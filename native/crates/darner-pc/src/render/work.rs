@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
-use super::recorder::Open;
+use super::recorder::{MoveSync, Open};
 use crate::d3d::err;
 
 /// Lists that have a clock, by their number.
@@ -374,7 +374,7 @@ mod tests {
             for number in 0..3 {
                 let allocator: ID3D12CommandAllocator = gpu.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
                 let list: ID3D12GraphicsCommandList7 = gpu.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).unwrap();
-                let open = Open { list, number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+                let open = Open { list, number, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() };
                 work.begins(&open, true);
                 work.ends(&open);
                 open.list.Close().unwrap();
@@ -452,7 +452,7 @@ mod tests {
         let [from, to] = [(); 2].map(|()| committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_NONE));
         let run = |number, asked| {
             gpu.run(|list| {
-                let open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+                let open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() };
                 work.begins(&open, asked);
                 // SAFETY: buffers of this size; nobody else uses them.
                 unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };

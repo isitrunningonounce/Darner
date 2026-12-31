@@ -433,3 +433,97 @@ fn copies_that_are_done_are_waited_for_once() {
     // (The card goes on: what it waited for was there.)
     gpu.run(|_| {});
 }
+
+/// A compute list tagged `after_move` waits on queue 0's `moves_fence` even when queued while queue 0 is gated; a wasted move list still
+/// signals `moves_fence` and records the epoch as lost so compute queues never hang and pending swaps abort.
+#[test]
+fn compute_queue_waits_for_move_epoch_and_lost_move_unblocks() {
+    let Some(b) = Bench::new() else { return };
+    b.put(&[42, 0, 0]);
+    let gate = Box::leak(Box::new(AtomicU64::new(0)));
+    let gate_addr = gate.as_ptr() as u64;
+    let done = [Arc::new(Word::default()), Arc::new(Word::default())];
+
+    let epoch = b.s.reserve_move();
+    assert_eq!(epoch, 1);
+    b.s.publish_move(epoch);
+    assert_eq!(b.s.move_epoch(), 1);
+
+    // Queue 0 copies slot 0 -> 1 behind `gate`, signaling `move_epoch = 1`.
+    let Order::Run(mut move_list) = b.copy(false, 0, 1) else { unreachable!() };
+    move_list.sync.move_epoch = epoch;
+    b.s.go(0, vec![Order::Wait { address: gate_addr, value: 1 }, Order::Run(move_list)]);
+    b.s.signal(0, &done[0], 1);
+
+    // Queue 1 copies slot 1 -> 2 with `after_move = 1`: must wait for queue 0's move copy!
+    let Order::Run(mut comp_list) = b.copy(true, 1, 2) else { unreachable!() };
+    comp_list.sync.after_move = epoch;
+    b.s.go(1, vec![Order::Run(comp_list)]);
+    b.s.signal(1, &done[1], 1);
+
+    // While queue 0 is gated, queue 1 must NOT have completed yet.
+    std::thread::sleep(Duration::from_millis(15));
+    b.s.land();
+    assert_eq!((done[0].now(), done[1].now(), b.s.move_done()), (0, 0, 0));
+
+    // Release gate: queue 0 copies 42 -> slot 1, signals moves_fence = 1, then queue 1 copies slot 1 -> slot 2.
+    b.s.told(gate_addr, 1);
+    b.until("both queues finish after move", || done[0].now() == 1 && done[1].now() == 1);
+    assert_eq!(b.has(3), [42, 42, 42]);
+    assert!(b.s.move_done() >= 1);
+
+    // A wasted move list for epoch 2 must still unblock queue 1 and mark epoch 2 as lost.
+    let epoch2 = b.s.reserve_move();
+    assert_eq!(epoch2, 2);
+    b.s.publish_move(epoch2);
+    let mut lost = b.s.open(false).unwrap();
+    lost.sync.move_epoch = epoch2;
+    // SAFETY: closing our fresh test list before wasting it.
+    unsafe { lost.list.Close().unwrap() };
+    b.s.waste(lost);
+    assert!(b.s.move_lost(epoch2));
+    assert!(!b.s.move_lost(epoch2));
+
+    let Order::Run(mut comp2) = b.copy(true, 0, 2) else { unreachable!() };
+    comp2.sync.after_move = epoch2;
+    b.s.go(1, vec![Order::Run(comp2)]);
+    b.s.signal(1, &done[1], 2);
+    b.until("compute queue unblocked after wasted move", || done[1].now() == 2);
+    b.quiet();
+}
+
+/// A graphics move list returning a texture written on a compute queue (`waits_compute = true`) waits for the compute queue's `beside_written`
+/// fence before copying.
+#[test]
+fn graphics_move_waits_for_compute_beside_write() {
+    let Some(b) = Bench::new() else { return };
+    b.put(&[99, 0, 0]);
+    let gate = Box::leak(Box::new(AtomicU64::new(0)));
+    let gate_addr = gate.as_ptr() as u64;
+    let done = [Arc::new(Word::default()), Arc::new(Word::default())];
+
+    // Queue 1 (compute) writes slot 0 -> 1 behind `gate`, tagged `wrote_beside = true`.
+    let Order::Run(mut comp_write) = b.copy(true, 0, 1) else { unreachable!() };
+    comp_write.sync.wrote_beside = true;
+    b.s.go(1, vec![Order::Wait { address: gate_addr, value: 1 }, Order::Run(comp_write)]);
+    b.s.signal(1, &done[1], 1);
+
+    // Queue 0 (graphics) copies slot 1 -> 2 with `waits_compute = true`: must wait for queue 1's write!
+    let epoch = b.s.reserve_move();
+    let Order::Run(mut gfx_move) = b.copy(false, 1, 2) else { unreachable!() };
+    gfx_move.sync.move_epoch = epoch;
+    gfx_move.sync.waits_compute = true;
+    b.s.go(0, vec![Order::Run(gfx_move)]);
+    b.s.signal(0, &done[0], 1);
+
+    // While queue 1 is gated, queue 0 must wait.
+    std::thread::sleep(Duration::from_millis(15));
+    b.s.land();
+    assert_eq!((done[0].now(), done[1].now()), (0, 0));
+
+    // Release gate: queue 1 writes 99 -> slot 1, then queue 0 copies 99 -> slot 2.
+    b.s.told(gate_addr, 1);
+    b.until("graphics move finishes behind compute write", || done[0].now() == 1 && done[1].now() == 1);
+    assert_eq!(b.has(3), [99, 99, 99]);
+    b.quiet();
+}
