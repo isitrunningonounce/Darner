@@ -782,6 +782,8 @@ impl Sheet {
 struct Flight {
     allocator: ID3D12CommandAllocator,
     list: ID3D12GraphicsCommandList7,
+    /// What the card marks it with ([`super::trail`]).
+    step: Option<super::trail::Step>,
     until: u64,
     pictures: Vec<Arc<Tex>>,
     keeps: Vec<Box<dyn std::any::Any + Send>>,
@@ -870,7 +872,7 @@ impl Air {
                     list.Close().map_err(err("the present's list"))?;
                     (allocator, list.cast::<ID3D12GraphicsCommandList7>().map_err(err("a list that knows barriers"))?)
                 };
-                self.all.push(Flight { allocator, list, until: 0, pictures: Vec::new(), keeps: Vec::new() });
+                self.all.push(Flight { allocator, list, step: None, until: 0, pictures: Vec::new(), keeps: Vec::new() });
                 self.all.len() - 1
             }
         };
@@ -883,6 +885,7 @@ impl Air {
             f.allocator.Reset().map_err(err("the present's list again"))?;
             f.list.Reset(&f.allocator, None).map_err(err("the present's list again"))?;
         }
+        f.step = super::trail::begins(&f.list, "the present's list");
         Ok(i)
     }
 
@@ -893,6 +896,7 @@ impl Air {
         f.until = self.n;
         // SAFETY: a list of ours, closed here; what it uses is kept with it.
         unsafe {
+            super::trail::ends(&f.list, f.step.take());
             f.list.Close().map_err(err("the present's list closes"))?;
             queue.ExecuteCommandLists(&[Some(f.list.cast().map_err(err("the present's list"))?)]);
             queue.Signal(&self.fence, self.n).map_err(err("a present"))

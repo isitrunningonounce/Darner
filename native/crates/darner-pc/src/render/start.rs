@@ -161,6 +161,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         let (space, views, all) = (space.clone(), views.clone(), space.clone());
         super::crash::ask(Box::new(move |va| space.what_is(va).or_else(|| views.beside(va))), Box::new(move || all.whereabouts()));
     }
+    super::trail::start(&device);
     let mut lists = Submission::new(&device, graphics.clone(), space.mapper().clone())?;
     if super::wine::queues_in_step() {
         tracing::info!("PC renderer: the card's queues wait for each other's memory and textures (DARNER_PC_RENDER_WINE_SYNC=0: they do not)");

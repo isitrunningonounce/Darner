@@ -190,6 +190,11 @@ pub(super) fn is_own() -> bool {
     (*held(&TAKEN)).is_some_and(|taken| taken.who == Who::Own)
 }
 
+/// What the engine has by now, for the report of a lost card. (Nothing is chosen by asking.)
+pub(super) fn name_now() -> &'static str {
+    (*held(&TAKEN)).map_or("not chosen yet", |taken| taken.who.name())
+}
+
 /// Which one in the place of the engine's own it has, and the size it draws in for a picture so large (none: its own, or nobody has asked yet).
 pub(super) fn draws_for([width, height]: [u32; 2]) -> Option<(&'static str, [u32; 2])> {
     let Choice { who, part } = (*held(&TAKEN)).filter(|taken| taken.who != Who::Own)?;

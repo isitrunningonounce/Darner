@@ -647,6 +647,13 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         inverted: asked.flags & DEPTH_INVERTED != 0,
         vectors_jittered: asked.flags & VECTORS_JITTERED != 0,
     };
+    // (For the report of a lost card.)
+    let name = match () {
+        () if asked.fsr.is_some() => "upscaler (FSR)",
+        () if asked.by_xess => "upscaler (XeSS)",
+        () if found.is_some() => "upscaler (Ray Reconstruction)",
+        () => "upscaler (DLSS)",
+    };
     let mut record = |list: &ID3D12GraphicsCommandList7| {
         turn(list, &out.resource, Is::Home, Is::Written);
         if let Some(context) = &mut asked.fsr {
@@ -870,7 +877,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         }
     };
     // SAFETY: the caller's.
-    unsafe { r.aside("upscaler", &used, recorded_with_the_bundle) };
+    unsafe { r.aside(name, &used, recorded_with_the_bundle) };
     if let Some(bundled) = bundled {
         let (lists, began) = (renderer.lists.clone(), Instant::now());
         bundled.recorded(r.last(), asked.last == Some(true), Box::new(move || lists.through(began)));

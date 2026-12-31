@@ -1227,6 +1227,11 @@ was lost, so the log can still name them then.
   The word `rays` among the hashes keeps all that rays can hit: each list of instances (`-top-<address>.bin`, 64 bytes an instance), every
   structure's line (`-structures.txt`), what became of each since the start (`-past.txt`), the corners of every triangle (`-corners.bin`) and
   where each structure's are (`-places.bin`).
+* When the card is lost, the failure line always says what the card had begun and not finished ("by the card's marks ...", `trail.rs`): the card writes two
+  numbers into memory of the process for each list and for the large steps inside of one. The libraries' own lists have no marks.
+  The report of a game that stood still for half a minute has the same, for a card that hangs and is not lost.
+  Behind that stands for how long the card finished nothing, and what the player had on, as it was noted within the last second.
+  `DARNER_CARD_MARKS=0`: none.
 * `DARNER_D3D12_DRED=1` (by itself in the one start after a lost card, where a frame takes the card about a fifth longer, without the slow look at ray lists, not under Wine, where the record stays empty and each draw takes four times as long; `0`: never): when the card is lost, the host's failure line says which command of which of our lists it was at, by name (an indirect one with the size the card read for it), and what other list (the window's, Streamline's) it stopped in (`crash.rs`:
   a marker in front of every draw, dispatch and build), and the address it could not read, if it kept one, with what lies there and what went
   lately. (Windows' system log has the driver's own record beside it, source `nvlddmkm`: the same `ESR` address in two losses is the same

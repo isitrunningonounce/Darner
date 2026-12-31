@@ -46,6 +46,7 @@ use super::slow;
 use super::space::{Space, Wants};
 use super::targets::Targets;
 use super::textures::{Shape, Tex, Textures};
+use super::trail;
 use super::work;
 use super::decode::BufferView;
 use super::views::{BLOCK, Blocks, Mapped, NULL, RawView, SYSTEM, TITLE, Views, WORDS, short_word};
@@ -672,6 +673,9 @@ pub(crate) struct Recorder {
     /// The engine's pipeline record of the last draw, and the program of the API object in use.
     object: usize,
     program: Option<(usize, Arc<Program>)>,
+    /// The list's own, where the card leaves marks, and whose the list is if it is one of ours alone ([`trail`]).
+    step: Option<trail::Step>,
+    own: Option<&'static str>,
     /// Recent programs by API object, so alternating pipelines need no lookup each time (cleared between segments).
     program_cache: [Option<(usize, Arc<Program>)>; 16],
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
@@ -758,6 +762,8 @@ impl Recorder {
             bound: Vec::new(),
             object: 0,
             program: None,
+            step: None,
+            own: None,
             program_cache: std::array::from_fn(|_| None),
             copies: Rows::default(),
             went: 0,
@@ -901,6 +907,7 @@ impl Recorder {
                 self.number = listing::number();
                 open.name = self.number;
                 work::begins(&open);
+                self.step = trail::begins(&open.list, "a list");
                 if let Some(s) = &mut self.offload {
                     s.begin(open.list.clone());
                     s.set_descriptor_heaps(&r.views.heaps());
@@ -984,6 +991,12 @@ impl Recorder {
             }
             clock::closes(&mut open);
             work::ends(&open);
+            trail::is(self.step, || match (self.own, &self.program) {
+                (Some(name), _) => name.into(),
+                (None, Some((_, program))) => format!("a {}list, {} last", if self.compute_queue { "compute " } else { "" }, program.names()).into(),
+                (None, None) => "a list without a program".into(),
+            });
+            trail::ends(&open.list, self.step.take());
             // SAFETY: a list of ours, recorded on this thread.
             if let Err(e) = unsafe { open.list.Close() } {
                 r.why(&format!("a list that does not close: {e}"));
@@ -1017,6 +1030,7 @@ impl Recorder {
             return false;
         }
         textures.iter().for_each(|t| self.tracker.open(t));
+        self.own = Some(name);
         self.crumb(|| format!("lists of our own: {name}"));
         if let Some(clock) = clock::running() {
             // (As in [`Self::mark`]: nobody else may be recording into the list.)
@@ -1037,6 +1051,7 @@ impl Recorder {
         self.tracker.memory();
         self.worked = true;
         self.end();
+        self.own = None;
         true
     }
 
