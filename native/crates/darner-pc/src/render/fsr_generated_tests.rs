@@ -131,7 +131,10 @@ fn a_frame_is_three_calls_of_one_number_and_a_refusal_says_which() {
     let want: Vec<_> = [true, false, false].into_iter().zip(0..).flat_map(|(reset, n)| [(CONFIGURE, n, false), (PREPARE, n, reset), (GENERATE, n, reset)]).collect();
     assert_eq!(*CALLS.lock().unwrap(), want);
     let at = |t: &ID3D12Resource| t.as_raw() as usize;
-    let one = [(at(&copies.depth), 28, READ), (at(&copies.vectors), 18, READ), (at(&picture), 17, READ), (at(&into[0]), 17, WRITTEN)];
+    // (The picture and what is made of it are ours, without the darker rim.)
+    let ours = made.rim.as_ref().unwrap().lock().unwrap().plain[0].1.clone();
+    assert!(ours.iter().all(|t| ![at(&picture), at(&into[0])].contains(&at(t))));
+    let one = [(at(&copies.depth), 28, READ), (at(&copies.vectors), 18, READ), (at(&ours[0]), 17, READ), (at(&ours[1]), 17, WRITTEN)];
     assert_eq!(*TEXTURES.lock().unwrap(), [one, one, one].concat());
     drop(made);
     assert_eq!(GONE.load(Relaxed), 0x55);
@@ -280,7 +283,7 @@ fn a_depth_is_what_the_camera_before_saw_of_what_stands_still() {
     let mut distances = Distances::default();
     let mut made = Err(String::new());
     let words_of = |to: &View| distance_words(&said, &road.view(0), to).unwrap();
-    gpu.run(|list| made = distances.record(list, &copies, &picture, &words_of(&road.view(1)), SIZE));
+    gpu.run(|list| made = distances.record(list, &copies, &picture, &words_of(&road.view(1)), SIZE, None));
     let got = words(&gpu, &made.unwrap()[0], DXGI_FORMAT_R32_FLOAT, SIZE);
     let off = |got: &[u32], want: &[u32]| got.iter().zip(want).filter(|(g, w)| (f32::from_bits(**g) - f32::from_bits(**w)).abs() > 2e-3 * f32::from_bits(**w).max(1e-4)).count();
     assert!(off(&now, &was) > 10_000, "the two are the same");
@@ -291,7 +294,7 @@ fn a_depth_is_what_the_camera_before_saw_of_what_stands_still() {
     let still = vec![0; now.len()];
     fill(&gpu, &copies.vectors, DXGI_FORMAT_R16G16_FLOAT, SIZE, &still);
     let mut made = Err(String::new());
-    gpu.run(|list| made = distances.record(list, &copies, &picture, &words_of(&road.view(0)), SIZE));
+    gpu.run(|list| made = distances.record(list, &copies, &picture, &words_of(&road.view(0)), SIZE, None));
     assert_eq!(off(&words(&gpu, &made.unwrap()[0], DXGI_FORMAT_R32_FLOAT, SIZE), &now), 0);
     assert_eq!(distances.depths.len(), 1);
     // The engine's has a stencil too, and is made for drawing.
@@ -309,7 +312,7 @@ fn a_depth_is_what_the_camera_before_saw_of_what_stands_still() {
     });
     fill(&gpu, &copies.vectors, DXGI_FORMAT_R16G16_FLOAT, SIZE, &moved);
     let mut made = Err(String::new());
-    gpu.run(|list| made = distances.record(list, &engines, &picture, &words_of(&road.view(1)), SIZE));
+    gpu.run(|list| made = distances.record(list, &engines, &picture, &words_of(&road.view(1)), SIZE, None));
     assert_eq!(off(&words(&gpu, &made.unwrap()[0], DXGI_FORMAT_R32_FLOAT, SIZE), &was), few);
     let complaints = gpu.complaints();
     assert!(complaints.is_empty(), "{}", complaints.join(" | "));
@@ -610,7 +613,7 @@ fn go_with_the_car(gpu: &Gpu, step: f32, light: Light) -> [f32; 2] {
         let to = distance_words(&said, &street.view(n as f32), &street.view(n as f32 - 1.0)).unwrap();
         let mut made = Err(String::new());
         gpu.run(|list| {
-            made = distances.record(list, &copies, &picture, &to, SIZE);
+            made = distances.record(list, &copies, &picture, &to, SIZE, None);
             distances.keep(list, &picture).unwrap();
         });
         // (The first has none before it.)
@@ -631,23 +634,131 @@ fn go_with_the_car(gpu: &Gpu, step: f32, light: Light) -> [f32; 2] {
     all.map(|[others, of]| others / of)
 }
 
-/// Driving fast, the picture between two is near the true one behind the car, where its shadow was left on the road. Only where `DARNER_FSR_PATH` names AMD's folder.
+/// How much of its light a place half way to a corner has left, and one in it, by what is known of the rim.
+fn left_of_light(gpu: &Gpu, rim: &Rim) -> [f32; 2] {
+    if rim.anew {
+        return [1.0; 2];
+    }
+    let curve = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
+    gpu.copy_rows(&rim.curves[rim.now], &curve, DXGI_FORMAT_R32G32B32A32_FLOAT, [1, 1], 256, false);
+    let c: Vec<f32> = gpu.read_buffer(&curve, 0, 8).chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    [0.5f32, 1.0].map(|d| (c[0] * d + c[1] * d * d).exp())
+}
+
+/// The rim is found in the pictures of a drive, and what is taken out of a picture comes back as it was, white corners too.
 #[test]
-fn the_library_leaves_no_trail() {
+fn the_darker_rim_is_measured_and_taken_out_and_laid_back() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [640, 360];
+    let street = Street { step: 1.0, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day };
+    let copies = copies(&gpu, SIZE);
+    let texture = |flags| generate::texture(&gpu.device, &plain(SIZE, FINER, flags)).unwrap();
+    let (picture, back) = (texture(D3D12_RESOURCE_FLAG_NONE), texture(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
+    let said = Said { render: SIZE, vectors_size: SIZE, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
+    let (mut distances, mut rim) = (Distances::default(), Rim::default());
+    for n in 0..40 {
+        street.give(&gpu, n as f32, SIZE, &copies, &picture);
+        let to = distance_words(&said, &street.view(n as f32), &street.view(n as f32 - 1.0)).unwrap();
+        gpu.run(|list| {
+            distances.record(list, &copies, &picture, &to, SIZE, Some(&mut rim)).unwrap();
+            distances.keep(list, &picture).unwrap();
+        });
+    }
+    let [half_way, corner] = left_of_light(&gpu, &rim);
+    println!("half way to a corner {half_way:.3} of the light (truly 0.775), in it {corner:.3} (0.55)");
+    assert!((half_way - 0.775).abs() < 0.03 && (corner - 0.55).abs() < 0.05, "{half_way} {corner}");
+    let white = |x: f32, y: f32| (x - 0.5).abs() > 0.4 && (y - 0.5).abs() > 0.4;
+    let given: Vec<u32> = places(SIZE).map(|(x, y)| {
+        let far = ((x - 0.5).powi(2) + (y - 0.5).powi(2)) * 2.0;
+        (if white(x, y) { 1023 } else { (600.0 * (1.0 - 0.45 * far)) as u32 }) * 0x10_0401 | 3 << 30
+    }).collect();
+    fill(&gpu, &picture, FINER, SIZE, &given);
+    let [without, _] = rim.plain(&gpu.device, SIZE).unwrap();
+    gpu.run(|list| {
+        rim.lay(&gpu.device, list, (&picture, FINER), (&without, FINER), SIZE, false);
+        rim.lay(&gpu.device, list, (&without, FINER), (&back, FINER), SIZE, true);
+    });
+    let even: Vec<u32> = words(&gpu, &without, FINER, SIZE).iter().zip(places(SIZE)).filter(|(_, (x, y))| !white(*x, *y)).map(|(v, _)| v & 1023).collect();
+    let (least, most) = (*even.iter().min().unwrap(), *even.iter().max().unwrap());
+    let off = words(&gpu, &back, FINER, SIZE).iter().zip(&given).map(|(g, w)| (g & 1023).abs_diff(w & 1023)).max().unwrap();
+    println!("without the rim from {least} to {most}; laid back at most {off} of 1023 off");
+    assert!((most - least) * 100 < most * 8, "{least} to {most}");
+    assert!(off <= 4, "{off} of 1023 off");
+    // After a cut nothing is known, and nothing is done.
+    rim.anew = true;
+    gpu.run(|list| rim.lay(&gpu.device, list, (&picture, FINER), (&without, FINER), SIZE, false));
+    assert!(words(&gpu, &without, FINER, SIZE).iter().zip(&given).all(|(g, w)| (g & 1023).abs_diff(w & 1023) <= 1));
+    let complaints = gpu.complaints();
+    assert!(complaints.is_empty(), "{}", complaints.join(" | "));
+}
+
+/// Where the pictures do not say what the rim is, there is soon none for us, and never a stronger one than there is.
+#[test]
+fn a_rim_that_cannot_be_told_is_forgotten() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [640, 360];
+    let copies = copies(&gpu, SIZE);
+    let picture = generate::texture(&gpu.device, &plain(SIZE, FINER, D3D12_RESOURCE_FLAG_NONE)).unwrap();
+    let said = Said { render: SIZE, vectors_size: SIZE, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
+    let day = Street { step: 1.0, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day };
+    // By day for 30 pictures, then 25 of something else: what its light is multiplied by, by its number.
+    let bright = |_: i32| 1.0f32;
+    let ways: [(&str, Street, &dyn Fn(i32) -> f32, f32); 6] = [
+        ("a fade to black", day, &|k| (1.0 - k as f32 / 15.0).max(0.0), 0.97),
+        ("light that comes back", day, &|k| 0.3 + 0.7 * (k as f32 / 20.0).min(1.0), 0.0),
+        ("it stands still", Street { step: 0.0, ..day }, &bright, 0.97),
+        ("night, lights of its own", Street { light: Light::Own, rim: 0.0, ..day }, &bright, 0.9),
+        ("night, lamps", Street { light: Light::Lamps, rim: 0.0, ..day }, &bright, 0.9),
+        ("no rim", Street { rim: 0.0, ..day }, &bright, 0.95),
+    ];
+    let mut wrong = Vec::new();
+    for (name, then, light, least) in ways {
+        let (mut distances, mut rim) = (Distances::default(), Rim::default());
+        let mut corners = Vec::new();
+        for n in 0..55 {
+            let k = n - 30;
+            let street = if k < 0 { day } else { then };
+            street.give(&gpu, n as f32, SIZE, &copies, &picture);
+            if k >= 0 && light(k) != 1.0 {
+                let all: Vec<u32> = street.paint(n as f32, SIZE).iter().map(|v| ((v & 1023) as f32 * light(k)) as u32 * 0x10_0401 | 3 << 30).collect();
+                fill(&gpu, &picture, FINER, SIZE, &all);
+            }
+            let to = distance_words(&said, &street.view(n as f32), &street.view(n as f32 - 1.0)).unwrap();
+            gpu.run(|list| {
+                distances.record(list, &copies, &picture, &to, SIZE, Some(&mut rim)).unwrap();
+                distances.keep(list, &picture).unwrap();
+            });
+            if k >= 0 {
+                corners.push(left_of_light(&gpu, &rim)[1]);
+            }
+        }
+        let (darkest, last) = (corners.iter().copied().fold(1.0, f32::min), corners[24]);
+        println!("{name}: a corner has {:.2} of its light, at the least {darkest:.2}, and {last:.2} in the end", corners[0]);
+        if last < least || darkest < 0.5 {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Driving fast, the picture between two is near the true one behind the car, where its shadow was left on the road, and at the sides, where a frame of
+/// light stood. Only where `DARNER_FSR_PATH` names AMD's folder.
+#[test]
+fn the_library_leaves_no_trail_and_no_frame_of_light() {
     let Some(folder) = std::env::var_os("DARNER_FSR_PATH").map(PathBuf::from).filter(|f| f.join(PART).is_file()) else { return };
     let Some(gpu) = Gpu::get() else { return };
     let library: &'static Library = Box::leak(Box::new(load(&folder).unwrap().0));
     const SIZE: [u32; 2] = [1280, 720];
-    let texture = |flags| generate::texture(&gpu.device, &plain(SIZE, DXGI_FORMAT_R10G10B10A2_UNORM, flags)).unwrap();
+    let texture = |flags| generate::texture(&gpu.device, &plain(SIZE, FINER, flags)).unwrap();
     let (copies, picture, into) = (copies(&gpu, SIZE), texture(D3D12_RESOURCE_FLAG_NONE), [texture(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)]);
     let said = Said { render: SIZE, vectors_size: SIZE, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
     let mut wrong = Vec::new();
     for (step, turn, light) in [(1.0, 0.0, Light::Day), (2.5, 0.0, Light::Day), (1.5, 1.5, Light::Day), (1.0, 0.0, Light::Lamps)] {
-        let street = Street { step, turn, rim: 0.0, wide: 1.1, light };
-        let made = Generation::of(library, &gpu.device, For { size: SIZE, format: DXGI_FORMAT_R10G10B10A2_UNORM, render: SIZE }, marks(&said, DXGI_FORMAT_R10G10B10A2_UNORM, false)).unwrap();
+        let street = Street { step, turn, rim: 0.45, wide: 1.1, light };
+        let made = Generation::of(library, &gpu.device, For { size: SIZE, format: FINER, render: SIZE }, marks(&said, FINER, false)).unwrap();
         // Behind the car, at the sides, and on the road beside the car: what is off, of 255; how many places are by more than 20; how many there are.
         let mut sums = [[0f64; 3]; 3];
-        // (A while of driving comes first.)
+        // (The rim is known after about 20 pictures.)
         for n in -22..7 {
             street.give(&gpu, n as f32, SIZE, &copies, &picture);
             let (view, last) = (street.view(n as f32), street.view(n as f32 - 1.0));
@@ -660,7 +771,7 @@ fn the_library_leaves_no_trail() {
             if n < 3 {
                 continue;
             }
-            let (got, truth) = (words(&gpu, &into[0], DXGI_FORMAT_R10G10B10A2_UNORM, SIZE), street.paint(n as f32 - 0.5, SIZE));
+            let (got, truth) = (words(&gpu, &into[0], FINER, SIZE), street.paint(n as f32 - 0.5, SIZE));
             for (i, (g, t)) in got.iter().zip(&truth).enumerate() {
                 let (x, y) = (i as u32 % SIZE[0], i as u32 / SIZE[0]);
                 let off = f64::from((g & 1023).abs_diff(t & 1023)) / 4.0;
@@ -672,11 +783,69 @@ fn the_library_leaves_no_trail() {
         let [(behind, trail), (sides, _), (road, spots)] = sums.map(|[off, many, of]| (off / of, 100.0 * many / of));
         println!("{step} m, {turn} degrees a frame{}: behind the car {behind:.1} of 255 off, {trail:.1} % by more than 20; at the sides {sides:.1}; on the road {road:.1}, {spots:.1} %", if light == Light::Day { "" } else { ", lamps" });
         // (Under a lamp the car's shadow is as dark as the road between lamps in places.)
-        if trail > if light == Light::Day { 1.0 } else { 3.0 } {
+        if trail > if light == Light::Day { 1.0 } else { 3.0 } || sides > 3.0 {
             wrong.push((step, turn, trail, sides));
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
     let complaints = gpu.complaints();
     assert!(complaints.is_empty(), "{}", complaints.join(" | "));
+}
+
+/// Times for people: what the parts beside AMD's own take, driving and standing still.
+#[test]
+#[ignore = "a measurement"]
+fn what_the_shadow_and_the_rim_cost() {
+    let Some(gpu) = Gpu::get() else { return };
+    const RENDER: [u32; 2] = [1280, 720];
+    const SIZE: [u32; 2] = [1920, 1080];
+    let copies = copies(&gpu, RENDER);
+    let texture = |size, flags| generate::texture(&gpu.device, &plain(size, FINER, flags)).unwrap();
+    let (small, last, picture, into) = (texture(RENDER, D3D12_RESOURCE_FLAG_NONE), texture(SIZE, D3D12_RESOURCE_FLAG_NONE), texture(SIZE, D3D12_RESOURCE_FLAG_NONE), texture(SIZE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
+    let said = Said { render: RENDER, vectors_size: RENDER, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
+    let mut queries: Option<ID3D12QueryHeap> = None;
+    // SAFETY: a plain creation.
+    unsafe { gpu.device.CreateQueryHeap(&D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: 6, NodeMask: 0 }, &mut queries) }.unwrap();
+    let (queries, times) = (queries.unwrap(), committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, 48, D3D12_RESOURCE_FLAG_NONE));
+    // SAFETY: a plain question.
+    let rate = unsafe { gpu.queue.GetTimestampFrequency() }.unwrap() as f64;
+    for (name, step) in [("standing still", 0.0), ("1 m a frame", 1.0), ("2.5 m a frame", 2.5)] {
+        let street = Street { step, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day };
+        let (mut distances, mut rim) = (Distances::default(), Rim::default());
+        let to = distance_words(&said, &street.view(2.0), &street.view(1.0)).unwrap();
+        street.give(&gpu, 2.0, RENDER, &copies, &small);
+        fill(&gpu, &last, FINER, SIZE, &street.paint(1.0, SIZE));
+        fill(&gpu, &picture, FINER, SIZE, &street.paint(2.0, SIZE));
+        let [without, _] = rim.plain(&gpu.device, SIZE).unwrap();
+        let mut all: Vec<[f64; 5]> = Vec::new();
+        for _ in 0..200 {
+            gpu.run(|list| {
+                // SAFETY: an open list, and places for the times.
+                let mark = |n| unsafe { list.EndQuery(&queries, D3D12_QUERY_TYPE_TIMESTAMP, n) };
+                // (The picture before is there for one look.)
+                distances.keep(list, &last).unwrap();
+                mark(0);
+                distances.record(list, &copies, &picture, &to, RENDER, None).unwrap();
+                mark(1);
+                distances.keep(list, &last).unwrap();
+                mark(2);
+                distances.record(list, &copies, &picture, &to, RENDER, Some(&mut rim)).unwrap();
+                mark(3);
+                rim.lay(&gpu.device, list, (&picture, FINER), (&without, FINER), SIZE, false);
+                mark(4);
+                rim.lay(&gpu.device, list, (&without, FINER), (&into, FINER), SIZE, true);
+                mark(5);
+                // SAFETY: as above.
+                unsafe { list.ResolveQueryData(&queries, D3D12_QUERY_TYPE_TIMESTAMP, 0, 6, &times, 0) };
+            });
+            let t: Vec<u64> = gpu.read_buffer(&times, 0, 48).chunks(8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).collect();
+            all.push(std::array::from_fn(|i| (t[i + 1] - t[i]) as f64 / rate * 1000.0));
+        }
+        let middle: [f64; 5] = std::array::from_fn(|i| {
+            let mut of: Vec<f64> = all.iter().map(|t| t[i]).collect();
+            of.sort_by(f64::total_cmp);
+            of[of.len() / 2]
+        });
+        println!("{name}: depth and shadows {:.3} ms, the rim measured {:.3}, taken out {:.3}, laid back {:.3}", middle[0], middle[2] - middle[0], middle[3], middle[4]);
+    }
 }
