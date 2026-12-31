@@ -71,9 +71,8 @@ static GET_RAW_INPUT_DEVICE_LIST: Lazy = Lazy::new("user32.dll", "GetRawInputDev
 static GET_RAW_INPUT_DEVICE_INFO_W: Lazy = Lazy::new("user32.dll", "GetRawInputDeviceInfoW");
 static WINE_GET_VERSION: Lazy = Lazy::new("ntdll.dll", "wine_get_version");
 
-/// Whether a PlayStation controller is connected: a gamepad of Sony's among Windows' raw input
-/// devices, or on Linux (PengVIn, Wine) among the kernel's HID devices. False where the host
-/// hides the controller.
+/// Select the PlayStation prompt pictures when Raw Input shows a Sony pad,
+/// or when the native Linux host finds one in its HID list.
 pub fn sony_pad_connected() -> bool {
     if sony_pad_in_windows_list() {
         return true;

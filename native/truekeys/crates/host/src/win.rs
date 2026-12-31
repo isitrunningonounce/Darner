@@ -328,6 +328,12 @@ unsafe fn system(name: &str) -> usize {
     SYSTEM_MODULES.iter().map(|m| module(m)).filter(|&b| b != 0).map(|b| exported(b, name)).find(|&a| a != 0).unwrap_or(0)
 }
 
+/// Inferred host paths must never be redirected through a guest filesystem.
+pub(crate) fn system_files() -> bool {
+    // SAFETY: same loaded system modules as during init.
+    FILES.iter().all(|f| f.get() != 0 && f.get() == unsafe { system(f.name) })
+}
+
 /// The game's imported file functions instead of the system's (for a host whose game folder only
 /// its own versions reach). False when the game imports none of them.
 pub fn use_game_files() -> bool {

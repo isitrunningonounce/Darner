@@ -778,7 +778,7 @@ mod tests {
         // The usual one as it was, with a player's own change in it.
         let before: String = with(USUAL, "sensitivity", "2.50")
             .lines()
-            .filter(|l| *l != "B = VEH_CAR_BOOST VEH_HORN" && *l != "G = VEH_HORN INTERACT_LOCKON_POS INTERACT_POS")
+            .filter(|l| *l != "B = VEH_CAR_BOOST VEH_HORN" && *l != "G = VEH_HORN INTERACT_LOCKON_POS INTERACT_POS" && *l != "G = key:G INTERACT_LOCKON_POS INTERACT_POS")
             .map(|l| format!("{l}\r\n"))
             .collect::<String>()
             .replace("H = VEH_HEADLIGHT_NEXT", "G = VEH_HORN\r\nH = VEH_HEADLIGHT_NEXT");
@@ -800,9 +800,22 @@ mod tests {
         assert!(own.starts_with("[native]\nN = PHONE VEH_CAR_BOOST\n[vehicle]\n# Nitro") && own.ends_with("\nN = VEH_CAR_BOOST VEH_HORN\nA = @STEER_LEFT\n"), "{own}");
     }
 
+    /// The usual file without the Photo Studio's four on I J K L, which came with TrueKeys 0.6.3.
+    fn before_photo() -> String {
+        let mut photo = false;
+        let lines = USUAL.lines().filter(move |l| {
+            if l.starts_with('[') {
+                photo = l.starts_with("[photo");
+            }
+            !photo
+        });
+        lines.map(|l| format!("{l}\n")).collect()
+    }
+
     /// The usual file as it was with the right stick on foot alone.
     fn on_foot_alone() -> String {
-        let without = USUAL.lines().filter(|l| !l.contains("@RS_"));
+        let old = before_photo();
+        let without = old.lines().filter(|l| !l.contains("@RS_"));
         without.flat_map(|l| std::iter::once(l).chain(STICK_ON_FOOT.into_iter().filter(move |_| l == "[foot]"))).map(|l| format!("{l}\r\n")).collect()
     }
 
@@ -811,7 +824,7 @@ mod tests {
         let before = with(&on_foot_alone(), "sensitivity", "2.50").replace("\r\n", "\n").replace('\n', "\r\n");
         let after = sticking(&before).expect("it is put in");
         assert_eq!(value(&after, "sensitivity"), Some("2.50"));
-        assert!(lines_of(&after) == lines_of(USUAL) && !after.replace("\r\n", "").contains('\n'));
+        assert!(lines_of(&after) == lines_of(&before_photo()) && !after.replace("\r\n", "").contains('\n'));
         // Once, and not in the usual one.
         assert_eq!((sticking(&after), sticking(USUAL)), (None, None));
         // Who has changed one of the keys, or uses one for something else as well, or has such groups, is left alone.
@@ -821,7 +834,7 @@ mod tests {
         }
         // One from before all of them gets there in the same start.
         let first: String = before.lines().filter(|l| !l.contains("SCRIPT_RIGHT_AXIS_")).map(|l| format!("{l}\n")).collect();
-        assert!(sticking(&turning(&first).unwrap()).is_some_and(|text| lines_of(&text) == lines_of(USUAL)));
+        assert!(sticking(&turning(&first).unwrap()).is_some_and(|text| lines_of(&text) == lines_of(&before_photo())));
     }
 
     #[test]

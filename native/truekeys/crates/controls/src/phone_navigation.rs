@@ -2,6 +2,23 @@ const PHONE_NAV_DISTANCE: i32 = 36;
 const PHONE_NAV_PULSE_MS: u64 = 65;
 const PHONE_NAV_REPEAT_MS: u64 = 120;
 
+/// Active phone routing mode for the current frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhoneMode {
+    /// Phone is open and being browsed (not in a call): mouse clicks and wheel use `[menu]`.
+    pub browsed: bool,
+    /// Relative mouse-movement navigation is active (`browsed` and `sensitivity > 0`):
+    /// mouse motion steps focus instead of turning the camera.
+    pub motion_nav: bool,
+}
+
+impl PhoneMode {
+    pub fn from_state(phone_on: bool, in_call: bool, sensitivity: f32) -> Self {
+        let browsed = phone_on && !in_call;
+        Self { browsed, motion_nav: browsed && sensitivity > 0.0 }
+    }
+}
+
 /// Turns relative motion into discrete presses of the phone's existing navigation keys.
 #[derive(Default)]
 pub struct PhoneNavigation {
@@ -93,5 +110,25 @@ mod tests {
         assert_eq!(nav.update(16, 36, 0, 0.33, false), None);
         assert_eq!(nav.update(32, 36, 0, 0.33, false), None);
         assert_eq!(nav.update(48, 1, 0, 0.33, false), Some(0x27));
+    }
+
+    #[test]
+    fn zero_sensitivity_keeps_phone_browsing_without_mouse_motion_nav() {
+        assert_eq!(
+            PhoneMode::from_state(true, false, 0.0),
+            PhoneMode { browsed: true, motion_nav: false }
+        );
+        assert_eq!(
+            PhoneMode::from_state(true, false, 1.0),
+            PhoneMode { browsed: true, motion_nav: true }
+        );
+        assert_eq!(
+            PhoneMode::from_state(true, true, 1.0),
+            PhoneMode { browsed: false, motion_nav: false }
+        );
+        assert_eq!(
+            PhoneMode::from_state(false, false, 1.0),
+            PhoneMode { browsed: false, motion_nav: false }
+        );
     }
 }

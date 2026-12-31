@@ -169,7 +169,7 @@ pub struct Mouse {
     /// The plug-in's own menu pointer (when the host hides the cursor): share of the window per
     /// mouse count, x 1920.
     pub menu_pointer_speed: f32,
-    /// Relative phone navigation. 0 leaves the phone's input alone.
+    /// Relative phone navigation. 0 keeps keyboard/wheel navigation only (clicks and wheel still use `[menu]`).
     pub phone_navigation_sensitivity: f32,
     /// Vehicles: the follow camera's auto-center (camera.rs): 0 on (the game's), 1 off, 2 auto
     /// (held for a moment after the mouse moves).
@@ -231,6 +231,8 @@ pub struct Config {
     /// The game runs under VODKA (set by the installer's VODKA option): its own keyboard and
     /// mouse mode is switched off in the bindings file it uses (vodka.rs).
     pub vodka: bool,
+    /// Switches overlay mode (overlay.rs) on and off; None: no key.
+    pub overlay_key: Option<u16>,
     /// Actions whose analog value the meter scales whatever presses them (native keys too).
     /// `*level` targets use the meter as their value already.
     pub pressure_actions: Vec<String>,
@@ -274,7 +276,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, hold_ms: 220, wheel_ms: 120, wheel_gap_ms: 130, host_pad: HostPad::Auto, log: false, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: alloc::vec!["VEH_MOVE_UD".into()], snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
+        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, hold_ms: 220, wheel_ms: 120, wheel_gap_ms: 130, host_pad: HostPad::Auto, log: false, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, overlay_key: None, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: alloc::vec!["VEH_MOVE_UD".into()], snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
     }
 }
 
@@ -683,6 +685,8 @@ impl Config {
             }
             "pressure_key" if value.is_empty() => self.pressure_key = None,
             "pressure_key" => self.pressure_key = Some(key_code(value).ok_or_else(|| alloc::format!("unknown key {value}"))?),
+            "overlay_key" if value.is_empty() => self.overlay_key = None,
+            "overlay_key" => self.overlay_key = Some(key_code(value).ok_or_else(|| alloc::format!("unknown key {value}"))?),
             "pressure_counts" => {
                 self.pressure_counts = value.parse::<f32>().ok().filter(|v| v.is_finite() && (20.0..=20_000.0).contains(v)).ok_or_else(|| alloc::format!("{key}: expected 20-20000 mouse counts"))?
             }
@@ -975,9 +979,13 @@ impl Config {
 
     /// What `key` does with the sections in `chain` (None: no section names it).
     pub fn lookup<'a>(&'a self, chain: &[usize], key: u16) -> Option<&'a [Target]> {
+        self.lookup_with_source(chain, key).map(|(_, targets)| targets)
+    }
+
+    pub fn lookup_with_source(&self, chain: &[usize], key: u16) -> Option<(&str, &[Target])> {
         for &i in chain {
             if let Some((_, t)) = self.sections[i].binds.iter().find(|(c, _)| *c == key) {
-                return Some(t);
+                return Some((&self.sections[i].name, t));
             }
         }
         None
@@ -1187,6 +1195,8 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert!(!Config::parse("[options]\npressure_note = off\n").0.pressure_note);
         assert!(!c.vodka, "off unless the installer's VODKA option set it");
         assert!(Config::parse("[options]\nvodka = on\n").0.vodka);
+        assert_eq!(Config::parse("[options]\noverlay_key = F6\n").0.overlay_key, Some(0x75));
+        assert_eq!(Config::parse("[options]\noverlay_key =\n").0.overlay_key, None);
         let (c, _) = Config::parse("[options]\npressure_key =\n");
         assert_eq!(c.pressure_key, None);
         let (_, notes) = Config::parse("[options]\npressure_counts = 0\n");
@@ -1486,7 +1496,18 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
             let has_talk = c.lookup(&c.chain(state, false), e).is_some_and(|t| t.iter().any(|t| matches!(&t.what, What::Layer(n) if n == "talk")));
             assert!(!has_talk, "{state}: no talk layer");
         }
-        let talk = c.with_layer(c.chain("car", false), "talk");
+        let g = key_code("G").unwrap();
+        let car = c.chain("car", false);
+        let confirm = c.lookup(&car, g).expect("G confirms vehicle prompts");
+        // (Darner: in a car and on a bike G names the horn itself, which the boost needs.)
+        assert!(confirm.iter().any(|t| t.what == What::Key(g) || matches!(&t.what, What::Action(n, ..) if n == "VEH_HORN")), "G keeps the native horn / quick ability");
+        for action in ["INTERACT_LOCKON_POS", "INTERACT_POS"] {
+            assert!(confirm.iter().any(|t| matches!(&t.what, What::Action(n, ..) if n == action)));
+        }
+        let talk = c.with_layer(car, "talk");
+        let talk_g = c.lookup(&talk, g).expect("G in talk layer");
+        assert_eq!(talk_g.len(), 1);
+        assert_eq!(talk_g[0].what, What::Key(g));
         for k in ["Mouse1", "Mouse2"] {
             assert!(c.binds_in("talk", key_code(k).unwrap()), "{k} replies");
             assert!(c.lookup(&talk, key_code(k).unwrap()).is_some());

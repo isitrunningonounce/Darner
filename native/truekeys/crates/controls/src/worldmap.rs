@@ -87,6 +87,15 @@ static ZOOM_AT: AtomicU64 = AtomicU64::new(0);
 static CURSOR_X: AtomicU32 = AtomicU32::new(0x3F00_0000); // 0.5
 static CURSOR_Y: AtomicU32 = AtomicU32::new(0x3F00_0000);
 static CURSOR_ON: AtomicU32 = AtomicU32::new(0);
+/// A place was picked in the map's list: the map has its centred cursor back until the mouse has
+/// moved by [`TAKE_BACK`] since (PICK_MOVED, a share of the screen, f32 bits).
+static PICKED: AtomicU32 = AtomicU32::new(0);
+static PICK_MOVED: AtomicU32 = AtomicU32::new(0);
+/// The eased move last seen toward a picked place (its start time in the camera; 0 none).
+static PICK_EASE: AtomicU32 = AtomicU32::new(0);
+/// How far (share of the screen) the mouse moves after a pick before it has the cursor again, so a
+/// nudge of the mouse doesn't close the picked place's card.
+const TAKE_BACK: f32 = 0.01;
 /// A drag queued since the last map update: from where the cursor was (the first spot) to where
 /// it is now (screen 0..1, f32 bits); DRAG_ON 1 while one is queued.
 static DRAG_ON: AtomicU32 = AtomicU32::new(0);
@@ -197,7 +206,34 @@ pub fn move_cursor(dx: f32, dy: f32) {
     };
     step(&CURSOR_X, dx);
     step(&CURSOR_Y, dy);
+    if PICKED.load(Ordering::Acquire) != 0 {
+        add_f32(&PICK_MOVED, dx.abs() + dy.abs());
+        if f32::from_bits(PICK_MOVED.load(Ordering::Acquire)) < TAKE_BACK {
+            return;
+        }
+    }
+    take_cursor();
+}
+
+/// The mouse has the map's cursor.
+fn take_cursor() {
+    PICKED.store(0, Ordering::Release);
     CURSOR_ON.store(1, Ordering::Release);
+}
+
+/// The map eases toward a place picked in its list (`ease`: when the move started, `target`: the
+/// place; either 0: no such move). At the start of each, the mouse lets go of the cursor: the game
+/// keeps the place's card only while it is under the cursor, and it ends up at the screen's centre.
+/// Returns whether one just started.
+fn place_picked(ease: u32, target: u32) -> bool {
+    let ease = if target == 0 { 0 } else { ease };
+    if PICK_EASE.swap(ease, Ordering::AcqRel) == ease || ease == 0 {
+        return false;
+    }
+    PICK_MOVED.store(0, Ordering::Relaxed);
+    PICKED.store(1, Ordering::Release);
+    CURSOR_ON.store(0, Ordering::Release);
+    true
 }
 
 /// Drags the map with the cursor: the cursor moves by a share of the screen and the map point under
@@ -205,6 +241,7 @@ pub fn move_cursor(dx: f32, dy: f32) {
 pub fn drag_cursor(dx: f32, dy: f32) {
     let (fx, fy) = (CURSOR_X.load(Ordering::Acquire), CURSOR_Y.load(Ordering::Acquire));
     move_cursor(dx, dy);
+    take_cursor();
     if DRAG_ON.load(Ordering::Acquire) == 0 {
         DRAG_FROM_X.store(fx, Ordering::Relaxed);
         DRAG_FROM_Y.store(fy, Ordering::Relaxed);
@@ -242,6 +279,7 @@ pub fn cursor_to(x: f32, y: f32, drag: bool) {
 pub fn reset_cursor() {
     CURSOR_X.store(0.5f32.to_bits(), Ordering::Relaxed);
     CURSOR_Y.store(0.5f32.to_bits(), Ordering::Relaxed);
+    PICKED.store(0, Ordering::Relaxed);
     CURSOR_ON.store(0, Ordering::Release);
 }
 
@@ -261,6 +299,7 @@ fn cursor() -> Option<Vec4> {
 /// Drops what is queued (the map closed).
 pub fn clear() {
     reset_cursor();
+    PICK_EASE.store(0, Ordering::Relaxed);
     DRAG_ON.store(0, Ordering::Release);
     PAN_X.store(0, Ordering::Relaxed);
     PAN_Y.store(0, Ordering::Relaxed);
@@ -335,6 +374,10 @@ unsafe extern "system" fn camera_fetched(holder: usize) -> usize {
     SEEN_MS.store(host::sys::now_ms().max(1), Ordering::Relaxed);
     if opening {
         return camera;
+    }
+    // A place picked in the list: the map's own centred, snapping cursor until the mouse moves.
+    if place_picked(((camera + 0x350) as *const u32).read_unaligned(), ((camera + 0x478) as *const u32).read_unaligned()) {
+        ((camera + 0x48B) as *mut u8).write(0);
     }
     let x = f32::from_bits(PAN_X.swap(0, Ordering::AcqRel));
     let y = f32::from_bits(PAN_Y.swap(0, Ordering::AcqRel));
@@ -511,6 +554,42 @@ mod tests {
         held.extend([81, 68]);
         assert_eq!(super::take_pan(&mut held, zqsd), (0, 0));
         assert_eq!(held, [87, 65, 1]);
+    }
+
+    // The only test that touches the cursor's statics (tests run in parallel).
+    #[test]
+    fn picking_a_place_gives_the_map_its_centred_cursor_back() {
+        let on = || super::cursor().map(|c| (c.0[0], c.0[1]));
+        super::reset_cursor();
+        assert!(on().is_none(), "centred until the mouse moves");
+        super::move_cursor(-0.0005, 0.0);
+        assert!(on().is_some(), "without a pick any motion takes it");
+        super::cursor_to(0.45, 0.53, false);
+        assert!(!super::place_picked(0, 0) && !super::place_picked(7, 0), "no picked place");
+        assert!(on().is_some());
+
+        assert!(super::place_picked(7, 0x3a01));
+        assert!(on().is_none(), "a pick lets go of the cursor");
+        super::move_cursor(0.002, 0.001);
+        assert!(on().is_none(), "a nudge doesn't take it back");
+        assert!(!super::place_picked(7, 0x3a01), "the same move is one pick");
+        super::cursor_to(0.48, 0.53, false);
+        let (x, y) = on().expect("a real move does");
+        assert!((x - 0.48).abs() < 1e-5 && (y - 0.53).abs() < 1e-5, "and it is where the mouse is");
+        assert!(!super::place_picked(7, 0x3a01) && on().is_some(), "the move under way doesn't undo that");
+
+        assert!(!super::place_picked(0, 0));
+        assert!(super::place_picked(9, 0x3a01), "the same place again is a new pick");
+        assert!(on().is_none());
+        super::drag_cursor(0.001, 0.0);
+        assert!(on().is_some(), "a drag takes it at once");
+        assert!(super::place_picked(11, 0x1501));
+        super::clear();
+        super::move_cursor(0.0005, 0.0);
+        assert!(on().is_some(), "a reopened map starts afresh");
+        assert!(super::place_picked(11, 0x1501), "a previous session cannot consume a new pick");
+        assert!(on().is_none());
+        super::clear();
     }
 
     #[test]

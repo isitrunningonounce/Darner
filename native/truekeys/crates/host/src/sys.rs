@@ -14,6 +14,7 @@ static FIND_CLOSE: Lazy = Lazy::new("kernel32.dll", "FindClose");
 
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const FILE_SHARE_READ: u32 = 1;
+const CREATE_NEW: u32 = 1;
 const CREATE_ALWAYS: u32 = 2;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 const INVALID: usize = usize::MAX;
@@ -100,6 +101,7 @@ pub fn exe_dir() -> Vec<u16> {
 }
 
 static EXE_DIR: crate::lock::Lock<Option<Vec<u16>>> = crate::lock::Lock::new(None);
+static SYS_GET_LAST_ERROR: Lazy = Lazy::new("kernel32.dll", "GetLastError");
 static SYS_GET_MODULE_FILE_NAME_W: Lazy = Lazy::new("kernel32.dll", "GetModuleFileNameW");
 static GET_COMMAND_LINE_W: Lazy = Lazy::new("kernel32.dll", "GetCommandLineW");
 static GET_CURRENT_DIRECTORY_W: Lazy = Lazy::new("kernel32.dll", "GetCurrentDirectoryW");
@@ -178,8 +180,17 @@ fn dir_of(p: &[u16]) -> Vec<u16> {
     }
 }
 
+/// The path of the process's exe (the host's, not the game's), from the system. Empty if unknown.
+pub fn process_exe() -> Vec<u16> {
+    module_path(SYS_GET_MODULE_FILE_NAME_W.get(), 0)
+}
+
 /// The folder of module `m` (0 = the process) through the `GetModuleFileNameW` at `f`.
 fn module_dir(f: usize, m: usize) -> Vec<u16> {
+    dir_of(&module_path(f, m))
+}
+
+fn module_path(f: usize, m: usize) -> Vec<u16> {
     if f == 0 {
         return Vec::new();
     }
@@ -189,7 +200,7 @@ fn module_dir(f: usize, m: usize) -> Vec<u16> {
     if n == 0 || n >= buf.len() {
         return Vec::new();
     }
-    dir_of(&buf[..n])
+    buf[..n].to_vec()
 }
 
 /// The base of the image holding this code (the stand-in DLL, or the game for a patched exe).
@@ -286,6 +297,10 @@ pub struct File(usize);
 impl File {
     /// Creates (or truncates) the file.
     pub fn create(path: &WidePath) -> Option<File> {
+        Self::open_for_write(path, CREATE_ALWAYS)
+    }
+
+    fn open_for_write(path: &WidePath, disposition: u32) -> Option<File> {
         let f = win::CREATE_FILE_W.get();
         if f == 0 {
             return None;
@@ -297,12 +312,12 @@ impl File {
                 GENERIC_WRITE,
                 FILE_SHARE_READ,
                 0,
-                CREATE_ALWAYS,
+                disposition,
                 FILE_ATTRIBUTE_NORMAL,
                 0,
             )
         };
-        (h != INVALID && h != 0).then_some(File(h))
+        (h != INVALID && h != 0).then(|| File(h))
     }
 
     /// Writes all of `data`.
@@ -376,6 +391,36 @@ pub fn env_var(name: &str) -> Option<Vec<u16>> {
 /// The whole file, up to `max` bytes.
 pub fn read_file(path: &WidePath, max: usize) -> Option<Vec<u8>> {
     crate::fs::read_path(path.as_ptr(), max)
+}
+
+/// For user-owned settings. Never truncate the target on a failed rename.
+/// None means create only, including when the first read could not establish
+/// whether a file exists. The comparison narrows races but is not a lock.
+pub fn write_file_checked(path: &WidePath, previous: Option<&[u8]>, data: &[u8]) -> bool {
+    let mv = MOVE_FILE_EX_W.get();
+    if mv == 0 {
+        return false;
+    }
+    let tmp = path.with_suffix(".truekeys-runtime-tmp");
+    let Some(mut file) = File::open_for_write(&tmp, CREATE_NEW) else {
+        return false;
+    };
+    let written = file.write(data);
+    file.flush();
+    drop(file);
+    let matches = written && read_file(&tmp, data.len()).as_deref() == Some(data)
+        && previous.is_none_or(|old| read_file(path, old.len()).as_deref() == Some(old));
+    // MOVEFILE_WRITE_THROUGH, plus MOVEFILE_REPLACE_EXISTING only for a file
+    // that we successfully read and rechecked.
+    let flags = if previous.is_some() { 8 | 1 } else { 8 };
+    // SAFETY: MoveFileExW's documented signature. Both paths are NUL terminated.
+    if matches && unsafe {
+        core::mem::transmute::<usize, extern "system" fn(*const u16, *const u16, u32) -> i32>(mv)(tmp.as_ptr(), path.as_ptr(), flags)
+    } != 0 {
+        return true;
+    }
+    delete_file(&tmp);
+    false
 }
 
 /// Writes `data` to a temporary file and moves it over `path` (else writes `path` directly).
@@ -454,6 +499,28 @@ fn attributes_ex(path: &WidePath) -> Option<[u8; 36]> {
     (ok != 0).then_some(data)
 }
 
+/// Resolve a host settings path only through the system's file APIs. Only a
+/// definite file/path-not-found permits trying a lower-priority location.
+pub fn regular_file(path: &WidePath) -> Option<bool> {
+    let (attr, error) = (win::GET_FILE_ATTRIBUTES_EX_W.get(), SYS_GET_LAST_ERROR.get());
+    if attr == 0 || error == 0 || !win::system_files() {
+        return None;
+    }
+    let mut data = [0u8; 36];
+    // SAFETY: GetFileAttributesExW(path, GetFileExInfoStandard, &data) and
+    // GetLastError() immediately after the failed call, on this thread.
+    unsafe {
+        let get = core::mem::transmute::<usize, extern "system" fn(*const u16, u32, *mut u8) -> i32>(attr);
+        let last = core::mem::transmute::<usize, extern "system" fn() -> u32>(error);
+        if get(path.as_ptr(), 0, data.as_mut_ptr()) == 0 {
+            return matches!(last(), 2 | 3).then_some(false);
+        }
+    }
+    let flags = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+    // FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT
+    (flags & (0x10 | 0x400) == 0).then_some(true)
+}
+
 /// The file's attributes (`None` when it doesn't exist).
 pub fn file_attributes(path: &WidePath) -> Option<u32> {
     attributes_ex(path).map(|d| u32::from_le_bytes([d[0], d[1], d[2], d[3]]))
@@ -470,6 +537,8 @@ pub fn file_stamp(path: &WidePath) -> Option<(u64, u64)> {
 #[derive(Clone, Copy, Debug)]
 pub struct Region {
     pub base: usize,
+    /// AllocationBase: for a MEM_IMAGE region, the owning module.
+    pub allocation_base: usize,
     pub size: usize,
     pub committed: bool,
     pub protect: u32,
@@ -502,7 +571,7 @@ pub fn query(addr: usize) -> Option<Region> {
     }
     let u64_at = |o: usize| u64::from_le_bytes(m[o..o + 8].try_into().unwrap()) as usize;
     let u32_at = |o: usize| u32::from_le_bytes(m[o..o + 4].try_into().unwrap());
-    Some(Region { base: u64_at(0), size: u64_at(24), committed: u32_at(32) == 0x1000, protect: u32_at(36), kind: u32_at(40) })
+    Some(Region { base: u64_at(0), allocation_base: u64_at(8), size: u64_at(24), committed: u32_at(32) == 0x1000, protect: u32_at(36), kind: u32_at(40) })
 }
 
 /// Whether the memory at `addr` can be read.

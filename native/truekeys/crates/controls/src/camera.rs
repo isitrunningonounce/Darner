@@ -147,6 +147,8 @@ const MOUSE_MOVE_ABSOLUTE: u16 = 1;
 /// Updates whether the game window currently has input focus. Clears buffered mouse counts on
 /// focus loss so movement while Alt-Tabbed never leaks back into the game.
 pub fn set_focused(focused: bool) {
+    // Overlay mode: the mouse is the overlay's, whatever the window's messages say.
+    let focused = focused && !crate::overlay::on();
     let was = RAW_FOCUSED.swap(focused, Ordering::Relaxed);
     if was && !focused {
         RAW_DELTA.clear();

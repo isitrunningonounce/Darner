@@ -493,6 +493,15 @@ mod tests {
     }
 
     #[test]
+    fn grate_prompt_follows_remapped_foot_groups() {
+        let ini = include_str!("../../../config/truekeys.ini");
+        let stock = Config::parse(ini).0;
+        assert_eq!(axis_keys(&stock, "foot", "MOVE_LR"), Some([0x41, 0x44]));
+        let custom = ini.replacen("A = @LS_LEFT ", "J = @LS_LEFT ", 1).replacen("D = @LS_RIGHT ", "L = @LS_RIGHT ", 1);
+        assert_eq!(axis_keys(&Config::parse(&custom).0, "foot", "MOVE_LR"), Some([0x4A, 0x4C]));
+    }
+
+    #[test]
     fn stash_axis_keys_follow_effective_bindings() {
         const AXIS: &str = "GAME_MENU_LEFT_AXIS_X";
         let (defaults, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));

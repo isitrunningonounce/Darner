@@ -20,15 +20,18 @@ struct Refocus {
     away: bool,
     blocked: u8,
     pull_inside: bool,
+    overlay_key: Option<u16>,
+    overlay_tap: bool,
 }
 
 impl Refocus {
     const fn new() -> Self {
-        Self { away: false, blocked: 0, pull_inside: false }
+        Self { away: false, blocked: 0, pull_inside: false, overlay_key: None, overlay_tap: false }
     }
 
     fn leave(&mut self) {
         self.away = true;
+        self.overlay_tap = false;
         self.pull_inside = false;
         self.blocked = 0;
     }
@@ -39,6 +42,52 @@ impl Refocus {
             self.pull_inside = confine;
             self.blocked = if confine { held } else { 0 };
         }
+    }
+
+    fn watch_overlay(&mut self, key: Option<u16>) {
+        if self.overlay_key != key {
+            self.overlay_key = key;
+            self.overlay_tap = false;
+        }
+    }
+
+    // Match only the configured control. No other message enters the game's input queue.
+    fn overlay_message(&mut self, msg: u32, w: usize, l: isize) {
+        let Some(key) = self.overlay_key else { return };
+        if self.away || self.overlay_tap {
+            return;
+        }
+        let matches = if crate::config::is_mouse_button(key) {
+            self.blocked & (1 << key) == 0 && match msg {
+                0x0201 | 0x0203 => key == 1, // left down or double click
+                0x0204 | 0x0206 => key == 2,
+                0x0207 | 0x0209 => key == 4,
+                0x020B | 0x020D => matches!((key, (w >> 16) & 0xFFFF), (5, 1) | (6, 2)),
+                _ => false,
+            }
+        } else {
+            // WM_KEYDOWN / WM_SYSKEYDOWN. Ignore repeats and distinguish left and right modifiers.
+            matches!(msg, 0x0100 | 0x0104) && l & (1 << 30) == 0 && match w {
+                0x10 => matches!((key, (l >> 16) & 0xFF), (0xA0, 0x2A) | (0xA1, 0x36)),
+                0x11 => key == 0xA2 + ((l >> 24) & 1) as u16,
+                0x12 => key == 0xA4 + ((l >> 24) & 1) as u16,
+                _ => w == usize::from(key),
+            }
+        };
+        self.overlay_tap = matches;
+    }
+
+    // Block only the buttons still down on the first game sample. A new click
+    // on any button already up is allowed on the very next frame.
+    fn game_button(&mut self, vk: u16, down: bool, resumed: bool) -> bool {
+        if resumed && down {
+            self.blocked |= 1 << vk;
+        }
+        self.button(vk, down)
+    }
+
+    fn take_overlay_tap(&mut self, key: Option<u16>) -> bool {
+        core::mem::take(&mut self.overlay_tap) && !self.away && key == self.overlay_key
     }
 
     fn button(&mut self, vk: u16, down: bool) -> bool {
@@ -242,6 +291,23 @@ mod window {
     const WM_ENTERSIZEMOVE: u32 = 0x0231;
     const WM_EXITSIZEMOVE: u32 = 0x0232;
     const HTCLIENT: isize = 1;
+
+    pub fn game_button(vk: u16, pressed: bool, resumed: bool) -> bool {
+        let down = os::async_key_down(i32::from(vk)) || pressed;
+        FOCUS.lock().game_button(vk, down, resumed)
+    }
+
+    pub fn watch_overlay(key: Option<u16>) {
+        FOCUS.lock().watch_overlay(key);
+    }
+
+    pub fn take_overlay_tap(key: Option<u16>) -> bool {
+        FOCUS.lock().take_overlay_tap(key)
+    }
+
+    pub fn overlay_message(msg: u32, wparam: usize, lparam: isize) {
+        FOCUS.lock().overlay_message(msg, wparam, lparam);
+    }
 
     pub fn key_down(vk: u16) -> bool {
         key_down_or(vk, false)
@@ -466,6 +532,60 @@ mod tests {
         focus.enter(1 << 1, false);
         assert!(!focus.pull_inside);
         assert!(focus.button(1, true));
+    }
+
+    #[test]
+    fn only_the_overlay_exit_key_can_leave_one_short_tap() {
+        use crate::config::key_code;
+        let mut f = Refocus::new();
+        for (name, msg, w, l) in [
+            ("Mouse1", 0x0201, 0, 0), ("Mouse1", 0x0203, 0, 0),
+            ("Mouse2", 0x0204, 0, 0), ("Mouse3", 0x0207, 0, 0),
+            ("Mouse4", 0x020B, 1 << 16, 0), ("Mouse5", 0x020D, 2 << 16, 0),
+            ("F6", 0x100, 0x75, 0), ("RCtrl", 0x100, 0x11, 1 << 24),
+            ("RAlt", 0x104, 0x12, 1 << 24), ("LShift", 0x100, 0x10, 0x2A << 16),
+        ] {
+            let key = key_code(name);
+            f.watch_overlay(key);
+            f.overlay_message(0x0202, 0, 0);
+            f.overlay_message(0x020A, 0, 0);
+            f.overlay_message(0x100, 0x78, 0);
+            assert!(!f.take_overlay_tap(key));
+            f.overlay_message(msg, w, l);
+            f.overlay_message(msg, w, l);
+            assert!(f.take_overlay_tap(key), "{name}");
+            assert!(!f.take_overlay_tap(key));
+        }
+        f.watch_overlay(key_code("F6"));
+        f.overlay_message(0x100, 0x75, 1 << 30);
+        assert!(!f.take_overlay_tap(key_code("F6")));
+    }
+
+    #[test]
+    fn overlay_taps_do_not_survive_focus_loss_or_remapping() {
+        let mut f = Refocus::new();
+        let key = crate::config::key_code("Mouse1");
+        f.overlay_message(0x0201, 0, 0);
+        f.watch_overlay(key);
+        assert!(!f.take_overlay_tap(key));
+        f.overlay_message(0x0201, 0, 0);
+        f.leave();
+        f.overlay_message(0x0201, 0, 0);
+        f.enter(1 << 1, true);
+        f.overlay_message(0x0201, 0, 0);
+        assert!(!f.take_overlay_tap(key));
+        f.button(1, false);
+        f.overlay_message(0x0201, 0, 0);
+        assert!(!f.take_overlay_tap(crate::config::key_code("Mouse2")));
+        f.overlay_message(0x0201, 0, 0);
+        f.watch_overlay(None);
+        assert!(!f.take_overlay_tap(key));
+        assert!(!f.game_button(2, true, true));
+        assert!(!f.game_button(2, true, false));
+        assert!(!f.game_button(2, false, false));
+        assert!(f.game_button(2, true, false));
+        assert!(!f.game_button(1, false, true));
+        assert!(f.game_button(1, true, false));
     }
 
     /// Two monitors, the second to the left of the main one.

@@ -2,7 +2,7 @@
 //! start-up. Lines are formatted into a fixed buffer (no allocator) and written with one `WriteFile`
 //! each.
 //!
-//! The file is only written when truekeys.ini says `log = on`: until the settings are read
+//! File and debugger output wait for `log = on` in truekeys.ini. Until the settings are read
 //! ([`set_enabled`]) lines are kept in memory (the first 8 KiB), then written to the file (on) or
 //! dropped (off, and a `truekeys.log` from an earlier run is deleted). When the runtime stays off
 //! without reading the settings, or panics, it switches the log on itself so the reason is written.
@@ -129,9 +129,20 @@ pub fn settle(dir: &[u16]) {
 /// What truekeys.ini says about the log (each time it is read): on opens the file with the lines
 /// so far; off closes it and deletes it, so no truekeys.log is left in the game's folder.
 pub fn set_enabled(on: bool) {
-    let was = WANTED.swap(if on { 1 } else { 2 }, Ordering::AcqRel);
+    let (was, n) = {
+        let mut early = EARLY.lock();
+        let was = WANTED.swap(if on { 1 } else { 2 }, Ordering::AcqRel);
+        if !on {
+            // A later live reload must not replay lines from an earlier session.
+            early.n = 0;
+        }
+        (was, early.n)
+    };
     if on && was != 1 {
         reopen();
+        if was == 0 && n != 0 {
+            debug_startup(n);
+        }
     } else if !on && was != 2 {
         close(HANDLE.swap(INVALID, Ordering::AcqRel));
         let path = *PATH.lock();
@@ -186,6 +197,9 @@ impl Write for Buf {
 
 /// Writes one line (also to the debugger output, which some hosts show in their log).
 pub fn line(args: core::fmt::Arguments<'_>) {
+    if WANTED.load(Ordering::Acquire) == 2 {
+        return;
+    }
     let mut buf = Buf { b: [0; 512], n: 0 };
     let t = win::now_ms().saturating_sub(T0.load(Ordering::Relaxed));
     let _ = write!(buf, "{:>6}.{:03} ", t / 1000, t % 1000);
@@ -197,19 +211,55 @@ pub fn line(args: core::fmt::Arguments<'_>) {
     let _ = buf.write_str("\n");
     {
         let mut early = EARLY.lock();
+        let mode = WANTED.load(Ordering::Acquire);
+        if mode == 2 {
+            return;
+        }
         let n = early.n;
         let take = buf.n.min(early.b.len() - n);
         early.b[n..n + take].copy_from_slice(&buf.b[..take]);
         early.n += take;
+        if mode == 0 {
+            return;
+        }
     }
     write(HANDLE.load(Ordering::Acquire), &buf.b[..buf.n]);
+    debug(&buf.b);
+}
+
+// Only at initial opt-in. Do not call a debugger with the spin lock held.
+#[inline(never)]
+fn debug_startup(n: usize) {
+    let mut snapshot = [0; 8193];
+    snapshot[..n].copy_from_slice(&EARLY.lock().b[..n]);
+    debug(&snapshot);
+}
+
+fn debug(z: &[u8]) {
     let ods = win::OUTPUT_DEBUG_STRING_A.get();
-    if ods != 0 {
-        let mut z = buf;
-        if z.n < z.b.len() {
-            z.b[z.n] = 0;
-        }
+    if ods != 0 && z.last() == Some(&0) {
         // SAFETY: OutputDebugStringA takes a null-terminated string.
-        unsafe { core::mem::transmute::<usize, extern "system" fn(*const u8)>(ods)(z.b.as_ptr()) };
+        unsafe { core::mem::transmute::<usize, extern "system" fn(*const u8)>(ods)(z.as_ptr()) };
+    }
+}
+
+#[cfg(test)]
+mod logging_tests {
+    #[test]
+    fn disabled_logging_does_not_buffer_or_format_messages() {
+        struct MustNotFormat;
+        impl core::fmt::Display for MustNotFormat {
+            fn fmt(&self, _: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                panic!("disabled log formatted a message");
+            }
+        }
+        use core::sync::atomic::Ordering;
+        let previous = super::WANTED.swap(0, Ordering::AcqRel);
+        super::line(format_args!("before the settings"));
+        assert!(super::EARLY.lock().n > 0);
+        super::set_enabled(false);
+        super::line(format_args!("{}", MustNotFormat));
+        assert_eq!(super::EARLY.lock().n, 0);
+        super::WANTED.store(previous, Ordering::Release);
     }
 }

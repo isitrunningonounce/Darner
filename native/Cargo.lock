@@ -575,18 +575,18 @@ dependencies = [
 
 [[package]]
 name = "truekeys-controls"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "truekeys-host",
 ]
 
 [[package]]
 name = "truekeys-host"
-version = "0.6.2"
+version = "0.6.3"
 
 [[package]]
 name = "truekeys-runtime"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "truekeys-controls",
  "truekeys-host",

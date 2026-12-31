@@ -1,6 +1,6 @@
 # TrueKeys in Darner
 
-TrueKeys by FiveNine (<https://github.com/FiveNine/truekeys>, version 0.6.2, commit `4393c80`), under the GNU GPL version 3 only
+TrueKeys by FiveNine (<https://github.com/FiveNine/truekeys>, version 0.6.3, commit `0ddda9a`), under the GNU GPL version 3 only
 ([LICENSE](LICENSE)). What it carries from others is in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 It is what the keyboard and the mouse do in the native program unless the player chooses Darner's own controls (F1, Controls, "Keyboard and mouse
@@ -26,6 +26,10 @@ The sources are TrueKeys' own but for these changes, each marked with "Darner" w
 - Darner's SDL reader tells TrueKeys when a Switch Pro Controller or paired Joy-Con is connected
   (or `DARNER_PROMPTS` forces a controller style), and `glyphs.rs` picks the Xbox, PlayStation or
   Nintendo pictures for the pad in use.
+- Darner's `truekeys.ini` differs from TrueKeys' (the grapple's blows and the parachute's smoke on F24, R in `[melee]`, I J K L as the pad's right
+  stick, the trunk's menu on U), and the code allows for it: the grate cutter's hidden key is 0x97 and not F24 (`grate.rs`); the punch's alias counts
+  the grapple's too, for native prompts, doors and the knife (`interaction.rs`, `door.rs`, `weapons.rs`); I J K L don't count as a binding of the
+  stats list's scroll (`pause_scroll.rs`). Something thrown that is aimed is not punched with as well (`lib.rs`).
 - The keys F8 and F11, which write files for its development, do nothing, and the status file is written only when `truekeys.ini` was read.
 
 For a newer version: copy its `crates`, `config`, `data` and `assets` over these and make the changes again. The test

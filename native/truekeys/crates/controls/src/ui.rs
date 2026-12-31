@@ -59,7 +59,8 @@ const LOCK_LEAVE: usize = 0x04D9_DAB0;
 const VALUE_RELEASE: usize = 0x00EA_EC00;
 const INVOKE: usize = 0x045F_7ED0;
 
-/// Each function's first bytes in the supported build: nothing is called unless all match.
+/// Each function's first bytes in the supported build. Only LOCK_ENTER also has
+/// a known host implementation (see lmb_lock below).
 const PROLOGUES: [(usize, [u8; 10]); 19] = [
     (GAME_ALLOC, [0xba, 0x10, 0x00, 0x00, 0x00, 0xe9, 0x36, 0x50, 0xe0, 0xff]),
     (MEMORY_URL, [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83]),
@@ -158,11 +159,67 @@ fn game_alloc(base: usize, size: u32) -> usize {
     unsafe { f::<unsafe extern "system" fn(u32) -> usize>(base, GAME_ALLOC)(size) }
 }
 
+// LMB 0.8.1's install_spin_sites replaces both the title lock and job pop.
+// larp_loader::replace leaves an exact-length jump with int3 padding. Require
+// the pair and check both destinations belong to the active host. Never call
+// a decoded address: the meter keeps using the game's own lock/unlock pair.
+fn spin_site(at: usize, bytes: &[u8], in_host: impl Fn(usize) -> bool, read: impl Fn(usize, &mut [u8]) -> bool) -> Option<usize> {
+    if bytes.len() < 6 || bytes[0] != 0xe9 || !bytes[5..].iter().all(|&b| b == 0xcc) {
+        return None;
+    }
+    let rel = i32::from_le_bytes(bytes[1..5].try_into().ok()?);
+    let dest = at.checked_add(5)?.checked_add_signed(rel as isize)?;
+    if in_host(dest) {
+        return Some(dest);
+    }
+    // The loader uses one nearby relay when the host is out of rel32 range.
+    let mut relay = [0; 14];
+    if !read(dest, &mut relay) || relay[..6] != [0xff, 0x25, 0, 0, 0, 0] {
+        return None;
+    }
+    let target = usize::from_le_bytes(relay[6..].try_into().ok()?);
+    in_host(target).then_some(target)
+}
+
+fn spin_pair(base: usize, in_host: impl Fn(usize) -> bool, read: impl Fn(usize, &mut [u8]) -> bool) -> bool {
+    let mut lock = [0; 12];
+    let mut pop = [0; 8];
+    let a = base + LOCK_ENTER;
+    let b = base + 0x04d9_da60;
+    if !read(a, &mut lock) || !read(b, &mut pop) {
+        return false;
+    }
+    matches!((spin_site(a, &lock, &in_host, &read), spin_site(b, &pop, &in_host, &read)),
+        (Some(x), Some(y)) if x != y)
+}
+
+#[cfg(not(test))]
+fn lmb_lock(base: usize) -> bool {
+    use crate::host::{native, os, sys};
+    if native::on() {
+        return false;
+    }
+    let exe = os::current_module_handle();
+    // SAFETY: these are loaded module names, no libraries are loaded here.
+    if exe == 0 || exe == base || !["larp.exe", "larp-znver5.exe"].iter().any(|name| {
+        unsafe { os::find_module(name) }.is_some_and(|p| p as usize == exe)
+    }) {
+        return false;
+    }
+    let in_host = |at| sys::query(at).is_some_and(|r| {
+        r.allocation_base == exe && r.kind == 0x1000000 && r.readable() && r.protect & 0xf0 != 0
+    });
+    spin_pair(base, in_host, os::read_memory)
+}
+
+#[cfg(test)]
+fn lmb_lock(_: usize) -> bool { false }
+
 fn prologues_match(base: usize) -> Option<usize> {
     PROLOGUES.iter().position(|(rva, bytes)| {
         // SAFETY: the supported image's code, mapped at `base`.
         let have = unsafe { core::slice::from_raw_parts((base + rva) as *const u8, bytes.len()) };
-        have != bytes
+        have != bytes && !(*rva == LOCK_ENTER && lmb_lock(base))
     })
 }
 
@@ -473,6 +530,35 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meter_accepts_only_the_paired_host_spin_sites() {
+        let base = 0x140000000;
+        let host = base + 0x1000_0000;
+        let in_host = |x| x == host || x == host + 128;
+        let pair = |len: usize, ok_relay: bool, dst: usize| spin_pair(base, in_host, |at, buf| {
+            if at == base + LOCK_ENTER || at == base + 0x04d9_da60 {
+                let is_lock = at == base + LOCK_ENTER;
+                let to = if is_lock { host } else { base + 0x1000 };
+                buf[0] = 0xe9;
+                buf[1..5].copy_from_slice(&((to as i64 - at as i64 - 5) as i32).to_le_bytes());
+                let end = if is_lock { buf.len() } else { len };
+                buf[5..end].fill(0xcc);
+                return true;
+            }
+            if at != base + 0x1000 || !ok_relay { return false; }
+            buf[..6].copy_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
+            buf[6..].copy_from_slice(&dst.to_le_bytes());
+            true
+        });
+        assert!(pair(8, true, host + 128));
+        assert!(!pair(7, true, host + 128)); // wrong entry length
+        assert!(!pair(8, false, host + 128)); // unreadable relay
+        assert!(!pair(8, true, base)); // not the host
+        assert!(!pair(8, true, host)); // both cannot be the same function
+        assert!(!spin_pair(base, in_host, |_, _| false));
+        assert!(spin_site(host, &[0xe9, 0, 0, 0, 0, 0xcc], |_| false, |_, _| true).is_none());
+    }
 
     #[test]
     fn the_movie_is_ours() {

@@ -808,6 +808,8 @@ mod tests {
         set_focus(false);
     }
 
+    // This test calls os::read_memory, which issues Linux system calls directly.
+    #[cfg(target_os = "linux")]
     #[test]
     #[cfg_attr(windows, ignore = "it reads memory as Linux does")]
     fn a_display_is_known_by_its_own_fields() {

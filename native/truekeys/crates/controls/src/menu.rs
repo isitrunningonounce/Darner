@@ -87,7 +87,8 @@ static DUMP_ASK: AtomicU32 = AtomicU32::new(0);
 static DUMP_DONE: AtomicU32 = AtomicU32::new(0);
 static DUMPS: AtomicU32 = AtomicU32::new(0);
 /// The UI systems seen by the message handler (up to 16).
-static SYSTEMS: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
+const MAX_SYSTEMS: usize = 16;
+static SYSTEMS: [AtomicUsize; MAX_SYSTEMS] = [const { AtomicUsize::new(0) }; MAX_SYSTEMS];
 static FREE_SINCE: AtomicU64 = AtomicU64::new(0);
 /// Per UI system: screens signature, since when (ms), the pointer last walked.
 static SIG: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
@@ -254,6 +255,12 @@ fn frame(base: usize) {
     let (px, py) = (f32::from_bits(PX.load(Ordering::Relaxed)), f32::from_bits(PY.load(Ordering::Relaxed)));
     let mut any = false;
     let mut settings = false;
+    // In Progress > Stats the parent carousel and the category column
+    // belong to different active UI systems. Reuse the list lookup needed
+    // for Settings so focus doesn't depend on which system was seen first.
+    let mut pages = [const { None }; MAX_SYSTEMS];
+    let mut category = None;
+    let pause = crate::pause_scroll::active(crate::hooks::learn::read_within);
     for (i, slot) in SYSTEMS.iter().enumerate() {
         let ui = slot.load(Ordering::Relaxed);
         if ui == 0 {
@@ -271,8 +278,24 @@ fn frame(base: usize) {
             write_dump(base, ui, &entries, px, py);
         }
         if MENU_ON.load(Ordering::Relaxed) {
-            any |= walk(base, i, &entries, now, px, py);
-            settings |= settings_controls(base, &entries, now, px, py);
+            if !pause {
+                any |= walk(base, i, &entries, now, px, py, None);
+                settings |= settings_controls(base, settings_list(base, &entries), now, px, py);
+                continue;
+            }
+            let list = settings_list(base, &entries);
+            if matches!(entries.as_slice(), [(1, _)]) {
+                if let Some(l) = list.filter(|l| l.root != l.inner) {
+                    category = Some(l.root);
+                }
+            }
+            pages[i] = Some((entries, list));
+        }
+    }
+    for (i, page) in pages.into_iter().enumerate() {
+        if let Some((entries, list)) = page {
+            any |= walk(base, i, &entries, now, px, py, category);
+            settings |= settings_controls(base, list, now, px, py);
         }
     }
     if dump {
@@ -583,6 +606,21 @@ fn list_item(base: usize, w: usize, px: f32, py: f32, depth: usize, clip: Option
     best
 }
 
+/// The card index would change the details without moving the category.
+fn covered_cards(base: usize, root: usize, column: usize) -> bool {
+    if root == column || r32(root + 0x16C) != 1 {
+        return false;
+    }
+    let children = r64(root + 0x170);
+    let cards = if ptr(children) { r64(children) } else { 0 };
+    if !visible(base, cards) || r64(cards) != base + SETTINGS_CLUSTER {
+        return false;
+    }
+    let Some(viewport) = bounds(base, root) else { return false };
+    bounds(base, cards).is_some_and(|r| r[2] > viewport[2])
+        && bounds(base, column).is_some_and(|r| crate::pause_scroll::category_column(viewport, r))
+}
+
 /// The visible direct row of `w` under the point, by index (lists whose controller can't be asked),
 /// through single-child scroll containers (carousels of cards).
 fn row_under(base: usize, mut w: usize, px: f32, py: f32) -> Option<(i32, f32, bool)> {
@@ -737,7 +775,7 @@ struct Target {
 
 /// One UI system's turn: moves the focus to what's under the pointer, when the menu holds still and
 /// the pointer moved. Returns whether this menu is one the hover works (for click gating).
-fn walk(base: usize, i: usize, entries: &[(usize, usize)], now: u64, nx: f32, ny: f32) -> bool {
+fn walk(base: usize, i: usize, entries: &[(usize, usize)], now: u64, nx: f32, ny: f32, category: Option<usize>) -> bool {
     let count: usize = entries.iter().map(|e| e.0).sum();
     let sig = entries.iter().fold(0u64, |a, &(c, sc)| {
         let first = if ptr(sc) { r64(sc) } else { 0 };
@@ -779,6 +817,12 @@ fn walk(base: usize, i: usize, entries: &[(usize, usize)], now: u64, nx: f32, ny
             let Some(root_w) = widget_of(r64(o + 0x30)) else { continue };
             if !visible(base, root_w) {
                 continue;
+            }
+            if count == 1 && kind == 0 && r64(o) == base + SETTINGS_CTRL
+                && category.is_some_and(|c| covered_cards(base, root_w, c))
+            {
+                // Do not overwrite the foreground list's click target.
+                return false;
             }
             let (px, py) = match bounds(base, top_root(root_w)) {
                 Some([rx, ry, rw, rh]) => (rx + nx * rw, ry + ny * rh),
@@ -1062,8 +1106,8 @@ fn scroll_to(base: usize, list: SettingsList, y0: f32, y1: f32, ny: f32) {
 }
 
 /// One frame of the Settings controls. Returns whether the Settings list is up.
-fn settings_controls(base: usize, entries: &[(usize, usize)], now: u64, nx: f32, ny: f32) -> bool {
-    let Some(list) = settings_list(base, entries) else { return false };
+fn settings_controls(base: usize, list: Option<SettingsList>, now: u64, nx: f32, ny: f32) -> bool {
+    let Some(list) = list else { return false };
     let button = BUTTON.load(Ordering::Relaxed);
     let pressed = button && !PREV_BUTTON.load(Ordering::Relaxed);
     if !button {

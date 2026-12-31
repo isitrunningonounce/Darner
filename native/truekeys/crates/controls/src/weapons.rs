@@ -42,6 +42,119 @@ pub const UNARMED: u32 = 0xA271_9263;
 const BINOCULARS: u32 = 0x316C_3F7E;
 const FLASHLIGHT: u32 = 0x44E7_75A3;
 const FISHING_ROD: u32 = 0x6260_CDB7;
+// The research notes and the user's inventory dump identify this as the knife.
+// Its projectile fire type is genuine; it can also perform the native melee actions.
+const DUAL_USE_KNIFE: u32 = 0x7155_CD2C;
+// These hand-held items can report no firearm or ammo. Match the weapon
+// identifiers observed in hand, not the separate inventory entry IDs.
+const MOLOTOV: u32 = 0x5D20_01C8;
+const FLASH_GRENADE: u32 = 0x4D00_BD75;
+const STICKY_BOMB: u32 = 0x29D7_F359;
+const FRAG_GRENADE: u32 = 0x34C0_6751;
+
+fn native_throwable(weapon: u32) -> bool {
+    matches!(weapon, MOLOTOV | FLASH_GRENADE | STICKY_BOMB | FRAG_GRENADE)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseRange {
+    Other,
+    Melee,
+    ThrowableMelee,
+    NativeThrow,
+    AwaitingInventory,
+}
+
+impl CloseRange {
+    // Ordinary melee retains the original layer behavior even when aiming.
+    // The dual-use knife gets the melee layer only outside aim so ATTACK throws it while aimed.
+    pub fn melee_layer(self, gun: bool, aim: bool) -> bool {
+        match self {
+            Self::NativeThrow | Self::AwaitingInventory => false,
+            Self::ThrowableMelee => !aim,
+            Self::Melee => true,
+            Self::Other => !gun,
+        }
+    }
+
+    // A generic slot also holds tools. Only the confirmed dual-use knife
+    // needs its native throw suppressed outside aim.
+    pub fn exclusive(self, aim: bool) -> bool {
+        self == Self::ThrowableMelee && !aim
+    }
+}
+
+/// A dual-use knife must not switch from a swing to a throw (or vice versa)
+/// between one attack press and its release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PressOwner {
+    Native,
+    Swing,
+    Spent,
+}
+
+#[derive(Default)]
+pub struct AttackPress(Option<(u16, PressOwner)>);
+
+impl AttackPress {
+    /// The two optional results suppress the native attack and the melee alias,
+    /// respectively. Only claim a plain, dedicated alias on the attack button.
+    pub fn step(&mut self, cfg: &crate::config::Config, held: &[u16], range: CloseRange,
+                aim: bool, active: bool) -> (Option<u16>, Option<u16>) {
+        use crate::config::{is_mouse_button, What};
+        let previous = self.0.take();
+        if !active || (previous.is_none() && matches!(range, CloseRange::Other | CloseRange::Melee))
+            || !held.iter().any(|&c| is_mouse_button(c))
+        {
+            return (None, None);
+        }
+        let Some(code) = cfg.keybind.iter().find_map(|(name, c)| {
+            (name == "ATTACK" && is_mouse_button(*c) && held.contains(c)).then_some(*c)
+        }) else { return (None, None) };
+        let Some((_, targets)) = cfg.sections.iter().find(|s| s.name == "melee")
+            .and_then(|s| s.binds.iter().find(|(c, _)| *c == code)) else { return (None, None) };
+        // (Darner: the button also carries the grapple's blows on a key of their own, so more than one
+        // key may stand here, each of them a punch's and nothing else.)
+        let mut is_swing = false;
+        for t in targets {
+            let What::Key(alias) = t.what else { return (None, None) };
+            if t.toggle || t.tap || t.short || t.hold {
+                return (None, None);
+            }
+            let mut any = false;
+            for (name, key) in &cfg.keybind {
+                if *key == alias {
+                    if !name.starts_with("MELEE_") && name != "PARACHUTE_SMOKE" {
+                        return (None, None);
+                    }
+                    any = true;
+                    is_swing |= name == "MELEE_ATTACK" || name == "MELEE_ATTACK_LIGHT";
+                }
+            }
+            if !any {
+                return (None, None);
+            }
+        }
+        if !is_swing {
+            return (None, None);
+        }
+        let swing = range.exclusive(aim);
+        let owner = match previous.filter(|(c, _)| *c == code).map(|p| p.1) {
+            Some(PressOwner::Swing) if !swing => PressOwner::Spent,
+            Some(owner) => owner,
+            None if swing => PressOwner::Swing,
+            None if matches!(range, CloseRange::ThrowableMelee | CloseRange::NativeThrow
+                | CloseRange::AwaitingInventory) => PressOwner::Native,
+            _ => return (None, None),
+        };
+        self.0 = Some((code, owner));
+        match owner {
+            PressOwner::Native => (None, Some(code)),
+            PressOwner::Swing => (Some(code), None),
+            PressOwner::Spent => (Some(code), Some(code)),
+        }
+    }
+}
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -164,11 +277,12 @@ pub struct Slots {
     pub active: u8,
     pub cursor: [usize; 8],
     pub synced_ms: u64,
+    last_right: Option<Guid>,
 }
 
 impl Slots {
     pub const fn new() -> Self {
-        Slots { buckets: [const { Vec::new() }; 8], active: 1, cursor: [0; 8], synced_ms: 0 }
+        Slots { buckets: [const { Vec::new() }; 8], active: 1, cursor: [0; 8], synced_ms: 0, last_right: None }
     }
 }
 
@@ -285,7 +399,11 @@ fn item_info(at: usize) -> Option<(usize, Item)> {
 /// The key an item goes on.
 pub fn classify(i: &Item) -> u8 {
     let slots = &i.slots[..i.nslots];
-    if matches!(i.weapon, BINOCULARS | FLASHLIGHT | FISHING_ROD) {
+    if native_throwable(i.weapon) {
+        6
+    } else if i.weapon == DUAL_USE_KNIFE {
+        2
+    } else if matches!(i.weapon, BINOCULARS | FLASHLIGHT | FISHING_ROD) {
         4
     } else if slots.iter().any(|&s| s >= 4) {
         5
@@ -391,6 +509,34 @@ impl Slots {
     /// the carried weapons (what a scene hands the player, like a ball).
     pub fn thrown(&self, guid: (u64, u64)) -> bool {
         self.buckets.iter().flatten().find(|i| i.guid == guid).is_none_or(|i| i.ammo != 0 && !i.firearm)
+    }
+
+    /// Keep the last readable hand through a failed component read. An explicit
+    /// empty hand clears it immediately, even when the inventory has not updated.
+    pub fn observe_right(&mut self, raw: Option<Option<Guid>>) -> CloseRange {
+        if let Some(hand) = raw {
+            self.last_right = hand;
+        }
+        self.last_right.map_or(CloseRange::Other, |g| self.close_range(g))
+    }
+
+    /// Decide whether the melee layer owns the attack. Slot selection alone cannot
+    /// distinguish a throwable from an unarmed or melee attack.
+    pub fn close_range(&self, guid: (u64, u64)) -> CloseRange {
+        if guid == (0, 0) {
+            return CloseRange::Other;
+        }
+        self.buckets.iter().flatten().find(|i| i.guid == guid).map_or(CloseRange::AwaitingInventory, |i| {
+            if native_throwable(i.weapon) {
+                CloseRange::NativeThrow
+            } else if i.weapon == DUAL_USE_KNIFE {
+                CloseRange::ThrowableMelee
+            } else if i.key == 2 && !i.firearm {
+                CloseRange::Melee
+            } else {
+                CloseRange::Other
+            }
+        })
     }
 
     /// The item `guid` for the log: weapon hash, whether it shoots, ammo type and key.
@@ -612,6 +758,235 @@ mod tests {
         loadout.0[5] = Some(rifle.guid);
         s.replace(selectable(&loadout));
         assert_eq!(s.pick(5), Some(Some(rifle)));
+    }
+
+    #[test]
+    fn close_range_knife_and_standard_melee_preserve_aimed_throw_and_gun_input() {
+        let mut knife = item(0, DUAL_USE_KNIFE);
+        knife.firearm = true;
+        knife.slots = [0, 1, 0, 0, 0, 0];
+        knife.nslots = 2;
+        knife.key = classify(&knife);
+        assert_eq!(knife.key, 2);
+        let mut bat = item(0, 0x5a1f4c6e);
+        bat.slots = [0, 1, 0, 0, 0, 0];
+        bat.nslots = 2;
+        bat.key = classify(&bat);
+        assert_eq!(bat.key, 2);
+        let mut firearm = item(0, 0x32e2eb0a);
+        firearm.firearm = true;
+        firearm.slots = [0, 1, 2, 3, 0, 0];
+        firearm.nslots = 4;
+        firearm.key = classify(&firearm);
+        let gadget = item(4, FLASHLIGHT);
+
+        let mut s = Slots::new();
+        s.replace(alloc::vec![knife, bat, firearm, gadget]);
+        let k = s.close_range(knife.guid);
+        assert_eq!(k, CloseRange::ThrowableMelee);
+        assert!(k.melee_layer(true, false) && k.exclusive(false));
+        assert!(!k.melee_layer(true, true) && !k.exclusive(true));
+        // Keep the intended behavior even if a future game build reports a different fire type.
+        assert!(!k.melee_layer(false, true));
+        let b = s.close_range(bat.guid);
+        assert_eq!(b, CloseRange::Melee);
+        assert!(b.melee_layer(false, false) && !b.exclusive(false));
+        assert!(b.melee_layer(false, true) && !b.exclusive(true));
+        let f = s.close_range(firearm.guid);
+        assert_eq!(f, CloseRange::Other);
+        assert!(!f.melee_layer(true, false) && !f.melee_layer(true, true));
+        assert!(!f.exclusive(false));
+        let g = s.close_range(gadget.guid);
+        assert_eq!(g, CloseRange::Other);
+        assert!(g.melee_layer(false, false) && !g.exclusive(false));
+        assert_eq!(s.close_range((999, 999)), CloseRange::AwaitingInventory);
+    }
+
+    #[test]
+    fn molotov_goes_to_throwables_even_without_a_projectile_flag() {
+        // Regression: the bottle had no firearm flag or ammo and ended up on 2.
+        let mut bottle = item(0, 0x5D20_01C8);
+        bottle.slots = [0, 1, 0, 0, 0, 0];
+        bottle.nslots = 2;
+        bottle.key = classify(&bottle);
+        assert_eq!(bottle.key, 6);
+        let mut knife = item(0, DUAL_USE_KNIFE);
+        knife.key = classify(&knife);
+        let mut slots = Slots::new();
+        slots.replace(alloc::vec![knife, bottle]);
+        assert_eq!(slots.pick(2), Some(Some(knife)));
+        assert_eq!(slots.pick(6), Some(Some(bottle)));
+        assert_eq!(slots.firearm(bottle.guid), Some(false));
+    }
+
+    #[test]
+    fn molotov_never_injects_melee_or_suppresses_native_attack() {
+        // Moving to slot 6 alone still lets a non-firearm fall through to [melee].
+        let bottle = item(6, 0x5D20_01C8);
+        let mut slots = Slots::new();
+        slots.replace(alloc::vec![bottle]);
+        let mode = slots.close_range(bottle.guid);
+        for aim in [false, true] {
+            assert!(!mode.melee_layer(false, aim));
+            assert!(!mode.exclusive(aim));
+        }
+        assert!(slots.close_range((0, 0)).melee_layer(false, false));
+    }
+
+    #[test]
+    fn grenade_and_sticky_bomb_ids_use_the_native_throw_action() {
+        // Recorded weapon IDs, not the inventory labels. Both tap and aim must
+        // stay with ATTACK even if the game reports no firearm or ammo flag.
+        for id in [0x4D00_BD75, 0x29D7_F359, 0x34C0_6751] {
+            let mut i = item(0, id);
+            i.slots = [0, 1, 0, 0, 0, 0];
+            i.nslots = 2;
+            i.key = classify(&i);
+            let mut s = Slots::new();
+            s.replace(alloc::vec![i]);
+            let mode = s.close_range(i.guid);
+            for aim in [false, true] {
+                assert!(!mode.melee_layer(false, aim), "melee for {id:x}");
+                assert!(!mode.exclusive(aim), "native attack suppressed for {id:x}");
+            }
+            assert_eq!(i.key, 6);
+            assert_eq!(s.pick(6), Some(Some(i)));
+            assert_eq!(s.firearm(i.guid), Some(false));
+        }
+    }
+
+    #[test]
+    fn throwables_do_not_claim_other_hand_items() {
+        // Regular knives and the gas can have similar hand and ammo metadata.
+        for id in [0x8852_F2F6, 0x3680_764E, 0x00AB_CDEF] {
+            let mut i = item(0, id);
+            i.slots = [0, 1, 0, 0, 0, 0];
+            i.nslots = 2;
+            i.key = classify(&i);
+            assert_eq!(i.key, 2);
+            let mut s = Slots::new();
+            s.replace(alloc::vec![i]);
+            assert_eq!(s.close_range(i.guid), CloseRange::Melee);
+        }
+    }
+
+    #[test]
+    fn an_equipped_item_waiting_for_the_inventory_is_not_an_empty_hand() {
+        let mut s = Slots::new();
+        let grenade = item(6, FRAG_GRENADE);
+        let old = item(2, DUAL_USE_KNIFE);
+        s.replace(alloc::vec![old]);
+        assert!(s.close_range(old.guid).melee_layer(true, false));
+        // The new hand can be visible several frames before the inventory scan.
+        for aim in [false, true] {
+            let pending = s.close_range(grenade.guid);
+            assert!(!pending.melee_layer(false, aim), "unindexed item generated a melee action");
+            assert!(!pending.exclusive(aim));
+        }
+        s.replace(alloc::vec![grenade]);
+        assert_eq!(s.close_range(grenade.guid), CloseRange::NativeThrow);
+    }
+
+    #[test]
+    fn one_failed_read_cannot_resurrect_the_previous_knife() {
+        let mut s = Slots::new();
+        let knife = item(2, DUAL_USE_KNIFE);
+        let bottle = item(6, MOLOTOV);
+        s.replace(alloc::vec![knife]);
+        assert_eq!(s.observe_right(Some(Some(knife.guid))), CloseRange::ThrowableMelee);
+        assert_eq!(s.observe_right(Some(Some(bottle.guid))), CloseRange::AwaitingInventory);
+        assert_eq!(s.observe_right(None), CloseRange::AwaitingInventory);
+        s.replace(alloc::vec![bottle]);
+        assert_eq!(s.observe_right(None), CloseRange::NativeThrow);
+        assert!(s.observe_right(Some(None)).melee_layer(false, false));
+        assert_eq!(s.observe_right(None), CloseRange::Other);
+        s.replace(alloc::vec![knife]);
+        assert!(s.observe_right(Some(Some(knife.guid))).exclusive(false));
+    }
+
+
+    fn stock() -> crate::config::Config {
+        let (cfg, notes) = crate::config::Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        cfg
+    }
+
+    #[test]
+    fn attack_guard_aim_release_does_not_add_a_swing() {
+        let cfg = stock();
+        let key = crate::config::key_code("Mouse1").unwrap();
+        for first in [CloseRange::ThrowableMelee, CloseRange::NativeThrow, CloseRange::AwaitingInventory] {
+            let mut press = AttackPress::default();
+            let release = first == CloseRange::ThrowableMelee;
+            assert_eq!(press.step(&cfg, &[key], first, release, true), (None, Some(key)));
+            for next in [CloseRange::ThrowableMelee, CloseRange::Other, CloseRange::Melee] {
+                assert_eq!(press.step(&cfg, &[key], next, false, true), (None, Some(key)));
+            }
+            assert_eq!(press.step(&cfg, &[], CloseRange::Other, false, true), (None, None));
+            assert_eq!(press.step(&cfg, &[key], CloseRange::ThrowableMelee, false, true), (Some(key), None));
+        }
+    }
+
+    #[test]
+    fn attack_guard_pressing_aim_while_swinging_does_not_throw() {
+        let cfg = stock();
+        let key = crate::config::key_code("Mouse1").unwrap();
+        let mut press = AttackPress::default();
+        assert_eq!(press.step(&cfg, &[key], CloseRange::ThrowableMelee, false, true), (Some(key), None));
+        assert_eq!(press.step(&cfg, &[key], CloseRange::ThrowableMelee, true, true), (Some(key), Some(key)));
+        // Once the swing ended, neither holding nor tapping aim restarts it.
+        assert_eq!(press.step(&cfg, &[key], CloseRange::ThrowableMelee, false, true), (Some(key), Some(key)));
+        assert_eq!(press.step(&cfg, &[key], CloseRange::NativeThrow, false, true), (Some(key), Some(key)));
+        assert_eq!(press.step(&cfg, &[key], CloseRange::Other, false, false), (None, None));
+        assert_eq!(press.step(&cfg, &[key], CloseRange::NativeThrow, false, true), (None, Some(key)));
+    }
+
+    #[test]
+    fn attack_guard_only_claims_the_matching_native_attack_and_a_dedicated_alias() {
+        let from = |t:&str| crate::config::Config::parse(t).0;
+        let cfg = from("[native]
+Mouse4 = ATTACK
+Mouse1 = RELOAD
+F18 = MELEE_ATTACK
+[melee : -]
+Mouse4 = key:F18
+Mouse1 = key:F18
+");
+        let act = crate::config::key_code("Mouse4").unwrap();
+        let reload = crate::config::key_code("Mouse1").unwrap();
+        let mut press = AttackPress::default();
+        assert_eq!(press.step(&cfg, &[reload], CloseRange::ThrowableMelee, false, true), (None, None));
+        assert_eq!(press.step(&cfg, &[act,reload], CloseRange::ThrowableMelee, false, true), (Some(act), None));
+        let mixed = from("[native]
+Mouse4 = ATTACK
+F18 = MELEE_ATTACK
+[melee : -]
+Mouse4 = key:F18 key:J
+");
+        assert_eq!(press.step(&mixed, &[act], CloseRange::ThrowableMelee, false, true), (None, None));
+        assert_eq!(press.step(&cfg, &[act], CloseRange::Other, false, true), (None, None));
+        assert_eq!(press.step(&cfg, &[act], CloseRange::Melee, false, true), (None, None));
+    }
+    #[test]
+    fn attack_guard_releases_on_context_change_and_respects_composite_bindings() {
+        let cfg = stock();
+        let key = crate::config::key_code("Mouse1").unwrap();
+        let mut press = AttackPress::default();
+        for _ in 0..8 {
+            assert_eq!(press.step(&cfg, &[key], CloseRange::ThrowableMelee, false, true), (Some(key), None));
+            assert_eq!(press.step(&cfg, &[key], CloseRange::ThrowableMelee, true, false), (None, None));
+            assert_eq!(press.step(&cfg, &[key], CloseRange::ThrowableMelee, true, true), (None, Some(key)));
+            assert_eq!(press.step(&cfg, &[], CloseRange::Other, false, true), (None, None));
+        }
+        for (actions, targets) in [
+            ("MELEE_ATTACK RELOAD", "key:F18"), ("RELOAD", "key:F18"),
+            ("MELEE_ATTACK", "tap:key:F18"), ("MELEE_ATTACK", "hold:key:F18"),
+        ] {
+            let ini = alloc::format!("[native]\nMouse1 = ATTACK\nF18 = {actions}\n[melee : -]\nMouse1 = {targets}\n");
+            let (cfg, notes) = crate::config::Config::parse(&ini);
+            assert!(notes.is_empty(), "{notes:?}");
+            assert_eq!(press.step(&cfg, &[key], CloseRange::ThrowableMelee, false, true), (None, None));
+        }
     }
 
     #[test]
