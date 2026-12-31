@@ -51,6 +51,7 @@ mod dlssg;
 mod many;
 pub(crate) mod mfg;
 mod nvidia_files;
+mod still;
 pub(crate) mod stood;
 mod device;
 pub mod formats;

@@ -3,6 +3,7 @@
 //! [`dump_stacks_on_schedule`], to find what a title waits on.
 
 use std::ffi::c_void;
+use std::sync::OnceLock;
 
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationThread, ThreadBasicInformation, ThreadQuerySetWin32StartAddress,
@@ -12,7 +13,8 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
     CONTEXT, CONTEXT_FULL_AMD64, GetThreadContext, RtlLookupFunctionEntry,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
+    TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, GetCurrentThreadId, GetThreadDescription, OpenThread, ResumeThread,
@@ -188,6 +190,45 @@ fn ids_of_others() -> Vec<u32> {
     ids
 }
 
+/// The modules there were when somebody last had the time to ask: where each begins and ends, and its name.
+static MODULES: OnceLock<Vec<(usize, usize, String)>> = OnceLock::new();
+
+/// Learns where the modules are, so that later stacks can be told without the loader's lock: one of the threads that stand still may have it, and
+/// whoever asks Windows for a name then waits with them. What is loaded later is asked of Windows as ever.
+pub fn know_modules() {
+    let _ = MODULES.set(modules());
+}
+
+fn modules() -> Vec<(usize, usize, String)> {
+    let mut all = Vec::new();
+    // SAFETY: a snapshot of this process's modules.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return all;
+    }
+    // SAFETY: zeroed is a valid MODULEENTRY32W; its size is set before use.
+    let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
+    // SAFETY: `snapshot` is open; `entry` is sized.
+    let mut more = unsafe { Module32FirstW(snapshot, &mut entry) } != 0;
+    while more {
+        let base = entry.modBaseAddr as usize;
+        let len = entry.szModule.iter().position(|&c| c == 0).unwrap_or(entry.szModule.len());
+        all.push((base, base + entry.modBaseSize as usize, String::from_utf16_lossy(&entry.szModule[..len])));
+        // SAFETY: as above.
+        more = unsafe { Module32NextW(snapshot, &mut entry) } != 0;
+    }
+    // SAFETY: we opened it.
+    unsafe { CloseHandle(snapshot) };
+    all
+}
+
+/// As [`locate`], from [`know_modules`] if that has it.
+fn place(address: usize) -> String {
+    let known = MODULES.get().and_then(|all| all.iter().find(|m| (m.0..m.1).contains(&address)));
+    known.map_or_else(|| locate(address), |(base, _, name)| format!("{name}+{:#x}", address - base))
+}
+
 /// Logs where every other thread is. (To the log and not to stderr: whoever
 /// starts the program may give that to nobody.)
 pub fn dump_stacks() {
@@ -215,9 +256,9 @@ fn where_all_are(mut says: impl FnMut(String)) {
     }
     says(format!("stacks: {} threads in {} places", threads.len(), all.len()));
     for (stack, those) in all {
-        let who = |(id, name, start): &(u32, String, usize)| if name.is_empty() { format!("{id} from {}", locate(*start)) } else { format!("{id} {name:?}") };
+        let who = |(id, name, start): &(u32, String, usize)| if name.is_empty() { format!("{id} from {}", place(*start)) } else { format!("{id} {name:?}") };
         let who: Vec<String> = those.iter().map(who).collect();
-        let places: Vec<String> = stack.iter().map(|&pc| locate(pc as usize)).collect();
+        let places: Vec<String> = stack.iter().map(|&pc| place(pc as usize)).collect();
         says(format!("  {}: {}", who.join(", "), places.join(" < ")));
     }
 }
@@ -300,6 +341,17 @@ mod tests {
         let (who, places) = both.split_once("\": ").expect("who, then the places");
         assert!(who.contains("a second that waits") || who.contains("a first that waits"), "{both}");
         assert!(both.contains("\"a second that waits\"") && places.contains(" < ") && places.starts_with("ntdll.dll+0x"), "{both}");
+    }
+
+    #[test]
+    fn a_place_has_the_same_name_without_the_loader() {
+        let all = modules();
+        let here = a_place_has_the_same_name_without_the_loader as *const () as usize;
+        let (base, _, name) = all.iter().find(|m| (m.0..m.1).contains(&here)).expect("this program is one of them");
+        assert_eq!(format!("{name}+{:#x}", here - base).to_lowercase(), locate(here).to_lowercase());
+        know_modules();
+        assert_eq!(place(here).to_lowercase(), locate(here).to_lowercase());
+        assert_eq!(place(0x10), locate(0x10));
     }
 
     #[test]
