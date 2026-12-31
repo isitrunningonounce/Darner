@@ -186,6 +186,10 @@ pub(in super::super) fn view_with(at: [f32; 3], near: f32, far: f32, degrees: f3
     View::of(&Camera { near, far, degrees, aspect, ..camera_at(at, 0.0) }, [far, near], degrees.to_radians(), true).unwrap()
 }
 
+pub(in super::super) fn view_turned(at: [f32; 3], yaw: f32, near: f32, far: f32, degrees: f32, aspect: f32) -> View {
+    View::of(&Camera { near, far, degrees, aspect, ..camera_at(at, yaw) }, [far, near], degrees.to_radians(), true).unwrap()
+}
+
 pub(in super::super) fn view_at(x: f32) -> View {
     View::of(&camera_at([x, 0.0, 0.0], 0.0), [900.0, 0.2], 60f32.to_radians(), true).unwrap()
 }

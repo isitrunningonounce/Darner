@@ -406,3 +406,277 @@ fn the_library_leaves_a_cars_shadow_under_it() {
     let complaints = gpu.complaints();
     assert!(complaints.is_empty(), "{}", complaints.join(" | "));
 }
+
+/// A street with posts and houses on both sides, stains on its road and a car's shadow, as a camera behind the car sees it: with the blur of what
+/// moves and a rim that is darker, as in the game. What lies between two pictures is known.
+#[derive(Clone, Copy)]
+struct Street {
+    /// Metres and degrees a frame.
+    step: f32,
+    turn: f32,
+    /// How much darker the corners are, and half how wide the shadow is, in metres.
+    rim: f32,
+    wide: f32,
+    light: Light,
+}
+
+/// What lights the street.
+#[derive(Clone, Copy, PartialEq)]
+enum Light {
+    Day,
+    /// Night, with street lamps: round places on the road with an edge, and dark between them.
+    Lamps,
+    /// Night, with the car's own lights alone: they go along, before it.
+    Own,
+}
+
+/// Where the camera is: to the side, onwards, and how it is turned.
+type Eye = [f32; 3];
+
+fn noise(a: f32, b: f32) -> f32 {
+    let (i, j) = (a.floor(), b.floor());
+    let at = |x: i32, y: i32| {
+        let mut h = ((i as i32 + x) as u32).wrapping_mul(0x9E37_79B1) ^ ((j as i32 + y) as u32).wrapping_mul(0x85EB_CA6B);
+        h = (h ^ h >> 15).wrapping_mul(0x2C1B_3C6D);
+        h = (h ^ h >> 12).wrapping_mul(0x297A_2D39);
+        ((h ^ h >> 15) & 0xFFFF) as f32 / 65535.0
+    };
+    let [u, v] = [a - i, b - j].map(|t| t * t * (3.0 - 2.0 * t));
+    (at(0, 0) * (1.0 - u) + at(1, 0) * u) * (1.0 - v) + (at(0, 1) * (1.0 - u) + at(1, 1) * u) * v
+}
+
+/// To the right and up of a place of the picture, for each metre onwards.
+fn way(x: f32, y: f32) -> (f32, f32) {
+    let tan = (DEGREES.to_radians() / 2.0).tan();
+    ((x * 2.0 - 1.0) * tan * ASPECT, (1.0 - y * 2.0) * tan)
+}
+
+fn places([wide, high]: [u32; 2]) -> impl Iterator<Item = (f32, f32)> {
+    (0..wide * high).map(move |i| (((i % wide) as f32 + 0.5) / wide as f32, ((i / wide) as f32 + 0.5) / high as f32))
+}
+
+impl Street {
+    fn eye(&self, n: f32) -> Eye {
+        let yaw = ((n - 5.0) * self.turn).to_radians();
+        [(5.0 - n) * self.step * (yaw / 2.0).sin(), 3.0 + n * self.step, yaw]
+    }
+
+    fn view(&self, n: f32) -> View {
+        let e = self.eye(n);
+        generate::tests::view_turned([e[0], HIGH, -e[1]], e[2], PLANES[1], PLANES[0], DEGREES, ASPECT)
+    }
+
+    /// The light, how far it is, and whether it stands still.
+    fn sees(&self, eye: Eye, x: f32, y: f32) -> (f32, f32, bool) {
+        let (right, up) = way(x, y);
+        let (r, h) = (right * 5.0, HIGH + up * 5.0);
+        if r.abs() < 1.0 && (0.4..1.5).contains(&h) {
+            return (if r.abs() > 0.7 && (0.8..1.0).contains(&h) { 0.8 } else { 0.45 + 0.1 * noise(r * 8.0, h * 8.0) }, 5.0, false);
+        }
+        let (s, c) = eye[2].sin_cos();
+        let (side, on) = (right * c - s, right * s + c);
+        let ground = if up < -0.01 { -HIGH / up } else { f32::MAX };
+        let wall = if side.abs() > 0.001 { (7.0 * side.signum() - eye[0]) / side } else { f32::MAX };
+        let mut post = (eye[1] / 10.0).ceil() * 10.0;
+        while post - eye[1] < 60.0 {
+            let far = (post - eye[1]) / on;
+            if far > 0.3 && far < ground && ((eye[0] + side * far).abs() - 4.0).abs() < 0.12 && HIGH + up * far < 5.0 {
+                return (0.75, far, true);
+            }
+            post += 10.0;
+        }
+        if wall < ground && wall < 300.0 && HIGH + up * wall < 9.0 {
+            let (w, h) = (wall * on + eye[1], HIGH + up * wall);
+            let pane = (w * 0.5 + 100.0).fract() > 0.35 && (h * 0.4).fract() > 0.4;
+            let fade = (1.0 - wall / 80.0).max(0.0);
+            if self.light != Light::Day {
+                return (0.1 + 0.03 * fade * noise(w * 5.0, h * 5.0), wall, true);
+            }
+            return (0.4 + fade * (if pane { -0.25 } else { 0.1 } + 0.12 * (noise(w * 5.0, h * 5.0) - 0.5)), wall, true);
+        }
+        if ground > 2000.0 {
+            return (if self.light == Light::Day { 0.7 } else { 0.05 }, PLANES[0], true);
+        }
+        let (w, r) = (ground * on + eye[1], eye[0] + side * ground);
+        let fade = (1.0 - ground / 40.0).max(0.0);
+        let stains = 0.10 * (noise(w * 9.0, r * 9.0) - 0.5) + 0.22 * (noise(w * 0.35, r * 0.9 + 40.0) - 0.5) + 0.12 * (noise(w * 0.4, r * 5.0) - 0.5);
+        let mut light = 0.55 + fade * stains;
+        if (w / 9.0 + 100.0).fract() < 0.02 {
+            light *= 0.8;
+        }
+        if (r.abs() - 1.6).abs() < 0.07 && (w / 6.0 + 100.0).fract() < 0.5 {
+            light = 0.8;
+        }
+        let soft = |from: f32, to: f32, at: f32| {
+            let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        light *= match self.light {
+            Light::Day => 1.0,
+            Light::Lamps => {
+                let along = (w / 14.0).round() * 14.0 - w;
+                0.2 + 0.8 * soft(4.2, 3.6, along.hypot(r.abs() - 3.0))
+            }
+            Light::Own => 0.12 + 0.88 * soft(3.5, 1.0, (right * ground).abs()) * soft(30.0, 10.0, ground),
+        };
+        if (4.9..6.7).contains(&ground) && (right * ground).abs() < self.wide {
+            light *= 0.25;
+        }
+        (light, ground, true)
+    }
+
+    /// Where on the picture before a place of this one was.
+    fn was(&self, n: f32, x: f32, y: f32) -> [f32; 2] {
+        let (eye, was) = (self.eye(n), self.eye(n - 1.0));
+        let (_, far, still) = self.sees(eye, x, y);
+        if !still {
+            return [x, y];
+        }
+        let (right, up) = way(x, y);
+        let (s, c) = eye[2].sin_cos();
+        let (a, b) = (eye[0] + (right * c - s) * far - was[0], eye[1] + (right * s + c) * far - was[1]);
+        let (s, c) = was[2].sin_cos();
+        let (r, f) = (a * c + b * s, b * c - a * s);
+        let tan = (DEGREES.to_radians() / 2.0).tan();
+        [(r / f / tan / ASPECT + 1.0) / 2.0, (1.0 - up * far / f / tan) / 2.0]
+    }
+
+    /// The picture, with a blur along half of each place's way.
+    fn paint(&self, n: f32, size: [u32; 2]) -> Vec<u32> {
+        const LOOKS: usize = 12;
+        let (eye, dx, dy) = (self.eye(n), 0.25 / size[0] as f32, 0.25 / size[1] as f32);
+        let one = |&(x, y): &(f32, f32)| {
+            let [px, py] = self.was(n, x, y);
+            let look = |k: usize| {
+                let (a, b, t) = ([-dx, dx, -dx, dx][k % 4], [-dy, -dy, dy, dy][k % 4], 0.5 * ((k as f32 + 0.5) / LOOKS as f32 - 0.5));
+                self.sees(eye, x + a + (px - x) * t, y + b + (py - y) * t).0
+            };
+            let far = ((x - 0.5).powi(2) + (y - 0.5).powi(2)) * 2.0;
+            ((0..LOOKS).map(look).sum::<f32>() / LOOKS as f32 * (1.0 - self.rim * far) * 1023.0) as u32 * 0x10_0401 | 3 << 30
+        };
+        let all: Vec<_> = places(size).collect();
+        std::thread::scope(|t| {
+            let parts: Vec<_> = all.chunks(all.len().div_ceil(8)).map(|part| t.spawn(move || part.iter().map(one).collect::<Vec<_>>())).collect();
+            parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+        })
+    }
+
+    /// Puts a frame's depth, movements and picture where they are looked for, and says the movements.
+    fn give(&self, gpu: &Gpu, n: f32, size: [u32; 2], copies: &Copies, picture: &ID3D12Resource) -> Vec<u32> {
+        let (mut depth, mut moved) = (Vec::new(), Vec::new());
+        for (x, y) in places(size) {
+            let (far, [px, py]) = (self.sees(self.eye(n), x, y).1, self.was(n, x, y));
+            depth.push(((PLANES[1] * PLANES[0] / far - PLANES[1]) / (PLANES[0] - PLANES[1])).to_bits());
+            moved.push(half((px - x) * size[0] as f32) | half((py - y) * size[1] as f32) << 16);
+        }
+        fill(gpu, &copies.depth, DXGI_FORMAT_R32_FLOAT, size, &depth);
+        fill(gpu, &copies.vectors, DXGI_FORMAT_R16G16_FLOAT, size, &moved);
+        fill(gpu, picture, DXGI_FORMAT_R10G10B10A2_UNORM, size, &self.paint(n, size));
+        moved
+    }
+}
+
+/// Where a car's shadow is wider than the car, no car is above it: it goes with the car all the same. Stains on the road go with the road.
+#[test]
+fn a_shadow_wider_than_its_car_goes_with_it_and_a_stain_does_not() {
+    let Some(gpu) = Gpu::get() else { return };
+    let mut wrong = Vec::new();
+    for light in [Light::Day, Light::Lamps] {
+        for step in [0.5, 1.0, 2.0] {
+            let [shadow, road] = go_with_the_car(&gpu, step, light);
+            println!("{step} m a frame{}: go with the car: {:.1} % of the shadow beside it, {:.1} % of the road", if light == Light::Day { "" } else { ", lamps" }, shadow * 100.0, road * 100.0);
+            // (Under lamps parts of the shadow have no light around that they could be seen by.)
+            if shadow < if light != Light::Day { 0.0 } else if step < 1.0 { 0.5 } else { 0.9 } || road > 0.03 {
+                wrong.push((step, shadow, road));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let complaints = gpu.complaints();
+    assert!(complaints.is_empty(), "{}", complaints.join(" | "));
+}
+
+/// How much of a wide shadow beside the car, and of the road further out, gets another movement than the road's, over some frames.
+fn go_with_the_car(gpu: &Gpu, step: f32, light: Light) -> [f32; 2] {
+    const SIZE: [u32; 2] = [640, 360];
+    let street = Street { step, turn: 0.0, rim: 0.0, wide: 1.5, light };
+    let copies = copies(gpu, SIZE);
+    let picture = generate::texture(&gpu.device, &plain(SIZE, DXGI_FORMAT_R10G10B10A2_UNORM, D3D12_RESOURCE_FLAG_NONE)).unwrap();
+    let said = Said { render: SIZE, vectors_size: SIZE, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
+    let mut distances = Distances::default();
+    let mut all = [[0f32; 2]; 2];
+    for n in 1..9 {
+        let moved = street.give(gpu, n as f32, SIZE, &copies, &picture);
+        let to = distance_words(&said, &street.view(n as f32), &street.view(n as f32 - 1.0)).unwrap();
+        let mut made = Err(String::new());
+        gpu.run(|list| {
+            made = distances.record(list, &copies, &picture, &to, SIZE);
+            distances.keep(list, &picture).unwrap();
+        });
+        // (The first has none before it.)
+        if n == 1 {
+            continue;
+        }
+        let got = words(gpu, &made.unwrap()[1], DXGI_FORMAT_R16G16_FLOAT, SIZE);
+        for (i, (x, y)) in places(SIZE).enumerate() {
+            let (right, up) = way(x, y);
+            let far = if up < -0.01 { -HIGH / up } else { continue };
+            let aside = (right * far).abs();
+            for (sum, _) in all.iter_mut().zip([(5.0..6.6).contains(&far) && (1.15..1.4).contains(&aside), (4.5..12.0).contains(&far) && (1.9..3.5).contains(&aside)]).filter(|(_, of)| *of) {
+                sum[0] += f32::from(u8::from(got[i] != moved[i]));
+                sum[1] += 1.0;
+            }
+        }
+    }
+    all.map(|[others, of]| others / of)
+}
+
+/// Driving fast, the picture between two is near the true one behind the car, where its shadow was left on the road. Only where `DARNER_FSR_PATH` names AMD's folder.
+#[test]
+fn the_library_leaves_no_trail() {
+    let Some(folder) = std::env::var_os("DARNER_FSR_PATH").map(PathBuf::from).filter(|f| f.join(PART).is_file()) else { return };
+    let Some(gpu) = Gpu::get() else { return };
+    let library: &'static Library = Box::leak(Box::new(load(&folder).unwrap().0));
+    const SIZE: [u32; 2] = [1280, 720];
+    let texture = |flags| generate::texture(&gpu.device, &plain(SIZE, DXGI_FORMAT_R10G10B10A2_UNORM, flags)).unwrap();
+    let (copies, picture, into) = (copies(&gpu, SIZE), texture(D3D12_RESOURCE_FLAG_NONE), [texture(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)]);
+    let said = Said { render: SIZE, vectors_size: SIZE, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
+    let mut wrong = Vec::new();
+    for (step, turn, light) in [(1.0, 0.0, Light::Day), (2.5, 0.0, Light::Day), (1.5, 1.5, Light::Day), (1.0, 0.0, Light::Lamps)] {
+        let street = Street { step, turn, rim: 0.0, wide: 1.1, light };
+        let made = Generation::of(library, &gpu.device, For { size: SIZE, format: DXGI_FORMAT_R10G10B10A2_UNORM, render: SIZE }, marks(&said, DXGI_FORMAT_R10G10B10A2_UNORM, false)).unwrap();
+        // Behind the car, at the sides, and on the road beside the car: what is off, of 255; how many places are by more than 20; how many there are.
+        let mut sums = [[0f64; 3]; 3];
+        // (A while of driving comes first.)
+        for n in -22..7 {
+            street.give(&gpu, n as f32, SIZE, &copies, &picture);
+            let (view, last) = (street.view(n as f32), street.view(n as f32 - 1.0));
+            let inputs = Inputs { copies: copies.clone(), said, view: Some(view), consumed: Default::default() };
+            let work = Work { swap_chain: std::ptr::null_mut(), picture: &picture, into: &into, inputs: &inputs, view: &view, earlier: Some(&last), milliseconds: 33.0, reset: n == -22, bright: false };
+            let mut done = Ok(());
+            // SAFETY: an open list; everything lives until it has run.
+            gpu.run(|list| done = unsafe { made.record(list, &work) });
+            done.unwrap();
+            if n < 3 {
+                continue;
+            }
+            let (got, truth) = (words(&gpu, &into[0], DXGI_FORMAT_R10G10B10A2_UNORM, SIZE), street.paint(n as f32 - 0.5, SIZE));
+            for (i, (g, t)) in got.iter().zip(&truth).enumerate() {
+                let (x, y) = (i as u32 % SIZE[0], i as u32 / SIZE[0]);
+                let off = f64::from((g & 1023).abs_diff(t & 1023)) / 4.0;
+                for (sum, _) in sums.iter_mut().zip([(440..840).contains(&x) && y >= 560, !(80..1200).contains(&x), y >= 400 && !(440..840).contains(&x)]).filter(|(_, inside)| *inside) {
+                    sum.iter_mut().zip([off, f64::from(u8::from(off > 20.0)), 1.0]).for_each(|(s, v)| *s += v);
+                }
+            }
+        }
+        let [(behind, trail), (sides, _), (road, spots)] = sums.map(|[off, many, of]| (off / of, 100.0 * many / of));
+        println!("{step} m, {turn} degrees a frame{}: behind the car {behind:.1} of 255 off, {trail:.1} % by more than 20; at the sides {sides:.1}; on the road {road:.1}, {spots:.1} %", if light == Light::Day { "" } else { ", lamps" });
+        // (Under a lamp the car's shadow is as dark as the road between lamps in places.)
+        if trail > if light == Light::Day { 1.0 } else { 3.0 } {
+            wrong.push((step, turn, trail, sides));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let complaints = gpu.complaints();
+    assert!(complaints.is_empty(), "{}", complaints.join(" | "));
+}
