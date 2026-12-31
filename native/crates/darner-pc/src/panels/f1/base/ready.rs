@@ -36,7 +36,7 @@ pub(in crate::panels::f1) fn left_out(item: Item) -> bool {
 
 /// Rows of the menu's own file that do what they say here: the menu's own, the figures of F9, and the mouse's.
 const WORKS: &[&str] =
-    &["perf_overlay", "panel_shown", "menu_layout", "menu_scale", "menu_graphs", "picture_preset", "sensitivity", "invert_y", "vehicle_auto_center", "gas_rise", "cutscene_gate", "cutscene_bars", "view_notice", "view_key", "mod_keys", "f10_key", "quiet_behind", "car_sound_center", "fps_behind", "skip_flight", "building_notice", "lt_strength", "rt_strength",
+    &["perf_overlay", "panel_shown", "menu_layout", "menu_scale", "menu_graphs", "picture_preset", "sensitivity", "invert_y", "vehicle_auto_center", "gas_rise", "cutscene_gate", "cutscene_bars", "view_notice", "view_key", "mod_keys", "f10_key", "quiet_behind", "car_sound_center", "fps_behind", "steam_game_tv", "skip_flight", "building_notice", "lt_strength", "rt_strength",
       "strength_step", "trigger_vibration_strength", "preload_workers", "ultrawide", "ultrawide_scale", "antilag2"];
 
 /// Rows whose question this program does not have: what it always does.
@@ -86,7 +86,7 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
         Item::Bind(control) => darner_input::truekeys::on() || super::mouse::there_is(super::mouse::CONTROLS[control].key),
         Item::KeybindPresets | Item::Folder(_) | Item::Mnk | Item::PadMap | Item::PadFind | Item::PadBind(_) => true,
         Item::Export | Item::Import | Item::ExportControls | Item::ImportControls => true,
-        Item::Restart(_) | Item::ExportSave | Item::ImportSave | Item::AddPlayer | Item::SwitchPlayer | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::ShotName | Item::Benchmark => true,
+        Item::Restart(_) | Item::ExportSave | Item::ImportSave | Item::AddPlayer | Item::SwitchPlayer | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::ShotName | Item::Benchmark | Item::TvGame => true,
         Item::See | Item::Text | Item::Console | Item::KeyboardDriving | Item::Profile | Item::ResetControls | Item::ResetAll => true,
         Item::Heap if extra::heap().is_none() => return Some("Only the driver of NVIDIA's cards has this."),
         Item::Heap | Item::AutoDetect => true,

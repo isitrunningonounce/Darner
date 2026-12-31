@@ -193,6 +193,8 @@ pub(super) enum Item {
     ShotName,
     /// Opens the settings advisor (`super::studio`), where the benchmark is.
     Benchmark,
+    /// Chooses the Steam game for the televisions (`crate::television`).
+    TvGame,
     /// Player profiles (`crate::panels::f1::base::profiles`): add one, and restart to choose who plays.
     AddPlayer,
     SwitchPlayer,
@@ -338,6 +340,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.power", &["+keep_awake", "+fps_behind", "+pause_idle", "+record_side", "+cores", "+fast_sim"]),
             ("look.section.achievements", &["+achievements", "+pause_entries"]),
             ("look.section.sound", &["+quiet_behind", "+car_sound_center", "+dsp_gain"]),
+            ("look.section.television", &["*tv_game", "+steam_game_tv"]),
         ],
     ),
     (
@@ -1668,6 +1671,7 @@ fn tools_item(key: &str) -> Option<Item> {
         "*shot_name" => Item::ShotName,
         // (Else only behind T, Tools, where nobody looks for it and the search does not go.)
         "*benchmark" => Item::Benchmark,
+        "*tv_game" => Item::TvGame,
         _ => return None,
     })
 }
@@ -1686,6 +1690,7 @@ fn tools_action(item: Item) -> Option<&'static str> {
         Item::BugBundle => "look.bug_bundle",
         Item::PhonePhotos => "look.phone_photos",
         Item::Benchmark => "look.benchmark",
+        Item::TvGame => "look.tv_game",
         Item::AddPlayer => "look.add_player",
         Item::SwitchPlayer => "look.switch_player",
         Item::Close => "look.close",
@@ -2030,6 +2035,7 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
         Item::ZipLogs => super::tools::zip_logs(s),
         Item::BugBundle => super::tools::bug_bundle(s),
         Item::PhonePhotos => super::tools::phone_photos(s),
+        Item::TvGame => s.menu.note = Some(super::share::start_tv_game(s)),
         Item::Benchmark => {
             // (The page takes the keys: an open search box would have its letters.)
             if s.menu.look.search.take().is_some() {
@@ -2295,6 +2301,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::PhonePhotos
         | Item::ShotName
         | Item::Benchmark
+        | Item::TvGame
         | Item::AddPlayer
         | Item::SwitchPlayer
         | Item::Close
@@ -2955,9 +2962,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             }
             // The menu's actions are on the bar, not in a tab's rows; one put there would act
             // as on the bar.
-            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::TvGame | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
                 if act & CONFIRM != 0 {
                     run_action(s, item, armed);
+                } else if act & RESET != 0 && item == Item::TvGame {
+                    super::share::tv_game(s, None);
                 }
             }
             Some(Item::ShotName) => {
@@ -3413,12 +3422,16 @@ fn view(s: &State) -> View {
                         pending,
                     }
                 }
-                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
+                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::TvGame | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
                     let key = action_key(item).unwrap_or_default();
+                    let says = match crate::television::copy::chosen() {
+                        Some(game) if item == Item::TvGame => super::share::shorten_end(&game.name, 30),
+                        _ => t(&format!("{key}.value")).to_owned(),
+                    };
                     Line::Row {
                         label: t(&format!("{key}.label")).to_owned(),
-                        value: t(&format!("{key}.value")).to_owned(),
-                        values: vec![t(&format!("{key}.value")).to_owned()],
+                        value: says.clone(),
+                        values: vec![says],
                         control: Control::Choice,
                         dim: false,
                         pending: false,
@@ -3724,7 +3737,7 @@ fn view(s: &State) -> View {
                 notes,
             )
         }
-        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::TvGame | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
             let key = tools_action(item).unwrap_or_default();
             (t(&format!("{key}.label")).to_owned(), t(&format!("{key}.about")).to_owned(), Vec::new(), Vec::new())
         }

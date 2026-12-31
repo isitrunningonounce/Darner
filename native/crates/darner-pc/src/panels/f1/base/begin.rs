@@ -124,6 +124,8 @@ pub(crate) fn rows(settings: &Path) {
     if let Some(mode) = kept.get("antilag2").and_then(|v| v.parse::<u32>().ok()) {
         crate::render::antilag::set_mode(mode);
     }
+    crate::television::copy::choose(kept.get("tv_game").map(std::path::Path::new));
+    crate::television::switch(kept.get("steam_game_tv").is_some_and(|v| v == "1"));
     crate::render::generate::rest_in_cutscenes(kept.get("cutscene_gate").is_some_and(|v| v == "1"));
 }
 

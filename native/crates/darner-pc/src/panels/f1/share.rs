@@ -795,9 +795,14 @@ fn pick_file(owner: isize, start: Option<&Path>) -> Result<Option<PathBuf>, Stri
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR)?;
-            dialog.SetTitle(w!("Import F10 settings (.ini)"))?;
+            let for_tv = FOR_TV.load(std::sync::atomic::Ordering::Relaxed);
+            dialog.SetTitle(if for_tv { w!("Select Steam game for TV") } else { w!("Import F10 settings (.ini)") })?;
             let types = [
-                COMDLG_FILTERSPEC { pszName: w!("Settings (*.ini)"), pszSpec: w!("*.ini") },
+                if for_tv {
+                    COMDLG_FILTERSPEC { pszName: w!("Games (*.exe)"), pszSpec: w!("*.exe") }
+                } else {
+                    COMDLG_FILTERSPEC { pszName: w!("Settings (*.ini)"), pszSpec: w!("*.ini") }
+                },
                 COMDLG_FILTERSPEC { pszName: w!("All files"), pszSpec: w!("*.*") },
             ];
             dialog.SetFileTypes(&types)?;
@@ -830,8 +835,55 @@ fn pick_file(_owner: isize, _start: Option<&Path>) -> Result<Option<PathBuf>, St
     Err("no file dialog on this host".to_owned())
 }
 
+/// The dialog that is open asks for a game for the televisions, not for settings.
+static FOR_TV: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Starts the dialog for the televisions' game; the note says what to do or why not.
+pub(super) fn start_tv_game(_s: &State) -> String {
+    FOR_TV.store(true, std::sync::atomic::Ordering::Relaxed);
+    let opens = start_picker(crate::television::copy::looks_in());
+    crate::panels::f1::base::core::i18n::text(if opens { "television.choose" } else { "share.dialog_busy" }).to_owned()
+}
+
+/// As if that dialog were open.
+#[cfg(test)]
+pub(super) fn start_tv_game_for_test() {
+    FOR_TV.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The game `path` belongs to is the televisions' from now on, and they show it; without one they show their own again. Whether there is one.
+pub(super) fn tv_game(s: &mut State, path: Option<&Path>) -> Option<String> {
+    let game = crate::television::copy::choose(path);
+    let kept = path.filter(|_| game.is_some()).map(|path| path.to_string_lossy().into_owned());
+    super::menu::set_value(s, "tv_game", kept.as_deref());
+    super::menu::set_value(s, "steam_game_tv", game.is_some().then_some("1"));
+    crate::television::switch(game.is_some());
+    game.map(|game| game.name)
+}
+
+/// `text` with no more than `most` characters.
+pub(super) fn shorten_end(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(most - 1).collect();
+    format!("{}\u{2026}", kept.trim_end())
+}
+
 /// What the file dialog gave: imported, or why not.
 pub(super) fn finish_pick(s: &mut State, result: Result<Option<PathBuf>, String>) -> String {
+    if FOR_TV.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        return match result {
+            // (Whoever cancels keeps what they had, and so does whoever takes a file of no game of Steam's.)
+            Ok(None) => String::new(),
+            Err(e) => crate::panels::f1::base::core::i18n::format("share.dialog_failed", &[&e]),
+            Ok(Some(path)) if !crate::television::copy::is_a_game(&path) => crate::panels::f1::base::core::i18n::text("television.not_steam").to_owned(),
+            Ok(Some(path)) => {
+                let name = tv_game(s, Some(&path)).unwrap_or_default();
+                crate::panels::f1::base::core::i18n::format("television.chosen", &[&name])
+            }
+        };
+    }
     match result {
         Ok(None) => crate::panels::f1::base::core::i18n::text("share.cancelled").to_owned(),
         Err(e) => crate::panels::f1::base::core::i18n::format("share.dialog_failed", &[&e]),
@@ -853,6 +905,7 @@ pub(super) fn start_import_controls(s: &State) -> String {
 }
 
 fn open_import_dialog(s: &State) -> String {
+    FOR_TV.store(false, std::sync::atomic::Ordering::Relaxed);
     // The dialog's start folder must be absolute (`SHCreateItemFromParsingName`);
     // a bare `settings.ini` has the working folder.
     let start = Some(absolute_clean(s.path.parent().unwrap_or(Path::new(""))));

@@ -740,6 +740,8 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "car_sound_center", store: Store::Menu, values: OFF_ON, first: None },
     // Fewer frames while another window is in front (`crate::render::behind`).
     Start { key: "fps_behind", store: Store::Menu, values: &[("0", "menu.choice.off"), ("60", "60 FPS"), ("30", "30 FPS"), ("20", "20 FPS"), ("15", "15 FPS"), ("10", "10 FPS")], first: None },
+    // A Steam game of the player's own on the televisions (`crate::television`).
+    Start { key: "steam_game_tv", store: Store::Menu, values: OFF_ON, first: None },
     // The small window while the picture waits for shaders (`crate::panels::building`).
     Start { key: "building_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
     Start { key: "cutscene_gate", store: Store::Menu, values: OFF_ON, first: Some("DARNER_CUTSCENE_GATE") },
@@ -1327,6 +1329,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "quiet_behind",
     "car_sound_center",
     "fps_behind",
+    "steam_game_tv",
     "building_notice",
     "antilag2",
     "pace",
@@ -1576,6 +1579,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     }
     if o.key == "skip_flight" {
         crate::engine::arrival::leave_out(value == "1");
+        return;
+    }
+    if o.key == "steam_game_tv" {
+        crate::television::switch(value == "1");
         return;
     }
     if o.key == "cutscene_gate" {

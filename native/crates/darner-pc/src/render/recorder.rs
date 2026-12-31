@@ -670,6 +670,8 @@ pub(crate) struct Recorder {
     /// The targets bound in the list are the context's (views and depth's sampled byte).
     targets_of: Option<([usize; 9], u32)>,
     bound: Vec<Bound>,
+    /// The menu of a console beside a television, drawn in this list ([`crate::television::console`]).
+    console: Option<Arc<Tex>>,
     /// The engine's pipeline record of the last draw, and the program of the API object in use.
     object: usize,
     program: Option<(usize, Arc<Program>)>,
@@ -760,6 +762,7 @@ impl Recorder {
             state: 0,
             targets_of: None,
             bound: Vec::new(),
+            console: None,
             object: 0,
             program: None,
             step: None,
@@ -832,6 +835,31 @@ impl Recorder {
     fn emit_barriers(&mut self) {
         let Some(open) = self.open.as_ref() else { return };
         self.tracker.emit_offload(&open.list, self.offload.as_mut());
+    }
+
+    /// A draw went into the menu of a console beside a television.
+    fn note_console(&mut self) {
+        if let [only] = &self.bound[..] {
+            let t = &only.tex.title;
+            let shape = [t.width as u32, t.height, t.depth, t.mips, t.format, t.samples];
+            if crate::television::console::is_its(shape, only.tex.flags == super::textures::TARGET) {
+                self.console = Some(only.tex.clone());
+            }
+        }
+    }
+
+    /// The list ends: the other game's picture goes over that menu, if it is shown.
+    fn cover_console(&mut self, list: &ID3D12GraphicsCommandList7) {
+        let Some(menu) = self.console.take() else { return };
+        let r = self.shared();
+        if let Some(picture) = crate::television::console::drawn(&r.device, r.space.frames()) {
+            // (The copy goes behind all another thread still records for this list.)
+            self.flush_offload();
+            self.tracker.visit(&menu, Range::whole(&menu));
+            self.tracker.emit(list);
+            // SAFETY: two textures of one size and one family of formats; ours is never let go, and lies in the layout for all.
+            unsafe { list.CopyResource(&menu.resource, &picture) };
+        }
     }
 
     /// Gives in what was counted here.
@@ -964,6 +992,7 @@ impl Recorder {
             self.flush_offload();
             self.end_queries(&open.list);
         }
+        self.cover_console(&open.list);
         let read = self.tracker.leave();
         r.views.settle();
         if self.worked {
@@ -1281,6 +1310,9 @@ impl Recorder {
             }
             self.worked = true;
             self.tally.draws += 1;
+            if crate::television::wanted() {
+                self.note_console();
+            }
             if rr::makes() {
                 self.tell_of_rays(Pipe::Graphics);
             }

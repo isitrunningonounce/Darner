@@ -40,11 +40,21 @@ const AGAIN: u32 = 0x80;
 type Call = extern "system" fn(*mut Film, usize, usize, usize) -> usize;
 
 /// The library's functions, ours in their place, and theirs.
-const NAMES: [&str; 9] =
-    ["BinkClose", "BinkWait", "BinkShouldSkip", "BinkDoFrame", "BinkDoFrameAsync", "BinkDoFrameAsyncMulti", "BinkDoFrameAsyncWait", "BinkNextFrame", "BinkGoto"];
+const NAMES: [&str; 10] = [
+    "BinkClose",
+    "BinkWait",
+    "BinkShouldSkip",
+    "BinkDoFrame",
+    "BinkDoFrameAsync",
+    "BinkDoFrameAsyncMulti",
+    "BinkDoFrameAsyncWait",
+    "BinkNextFrame",
+    "BinkGoto",
+    "BinkRegisterFrameBuffers",
+];
 // (There is no picture to wait for, to pass over or to go to; and what is begun is done.)
-const OURS: [Call; 9] = [close, of::<1, 0>, of::<2, 0>, of::<3, 0>, of::<4, 1>, of::<5, 1>, of::<6, 1>, of::<7, 0>, of::<8, 0>];
-static THEIRS: [AtomicUsize; 9] = [const { AtomicUsize::new(0) }; 9];
+const OURS: [Call; 10] = [close, of::<1, 0>, of::<2, 0>, unpacks::<3, 0>, of::<4, 1>, of::<5, 1>, unpacks::<6, 1>, of::<7, 0>, of::<8, 0>, registers];
+static THEIRS: [AtomicUsize; 10] = [const { AtomicUsize::new(0) }; 10];
 
 /// Whoever is to be called for the library's function `name`, which is at `at`.
 pub(super) fn instead(name: &str, at: usize) -> usize {
@@ -95,7 +105,31 @@ extern "system" fn of<const I: usize, const DONE: usize>(film: *mut Film, a: usi
     if is_left_out(film) { DONE } else { theirs(I)(film, a, b, c) }
 }
 
+/// The same for the two after which a picture is unpacked, one of them only if it says so: a television may show another one in its place.
+extern "system" fn unpacks<const I: usize, const DONE: usize>(film: *mut Film, a: usize, b: usize, c: usize) -> usize {
+    if is_left_out(film) {
+        return DONE;
+    }
+    let done = theirs(I)(film, a, b, c);
+    // (These answer in 32 bits; whether a picture was passed over is all the first one says.)
+    if !film.is_null() && (DONE == 0 || done as u32 != 0) {
+        // SAFETY: the film the library opened for the engine, which hears of the picture only after this.
+        unsafe {
+            let Film { width, height, flags, .. } = film.read_unaligned();
+            crate::television::decoded(film as usize, [width, height], flags);
+        }
+    }
+    done
+}
+
+/// The engine says which planes of its own a film is unpacked into.
+extern "system" fn registers(film: *mut Film, buffers: usize, b: usize, c: usize) -> usize {
+    crate::television::registered(film as usize, buffers);
+    theirs(9)(film, buffers, b, c)
+}
+
 extern "system" fn close(film: *mut Film, a: usize, b: usize, c: usize) -> usize {
+    crate::television::over(film as usize);
     // (Another film may lie in its place.)
     if let Some(open) = lock(&OPEN).as_mut() {
         open.remove(&(film as usize));

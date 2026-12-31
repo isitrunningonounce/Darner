@@ -428,6 +428,13 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | FRAME LIMIT IN THE BACKGROUND | menu `fps_behind` | works (at once): `render/behind.rs`, one more limit in `render/frames.rs`; not while the benchmark runs |
 | WORLD SPEAKER VOLUME | menu `dsp_gain` | works |
 
+### Televisions
+
+| Row | Kept as | State |
+| --- | --- | --- |
+| SELECT STEAM GAME FOR TV | menu `tv_game` | works (at once): a file of the game, chosen in Windows' dialog; `src/television`, see [PC_SYSTEM.md](PC_SYSTEM.md), "Televisions" |
+| STEAM GAME ON THE TV | menu `steam_game_tv` | works (at once): off until a game is chosen |
+
 ## Stats panel (F3)
 
 ### Performance panels

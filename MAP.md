@@ -22,6 +22,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 ## Code
 
 - `native/crates/darner-pc/src/engine/fast_sim/` holds opt-in Fast Simulation, including entity update rates, crowds, vehicles, the sound clock, simulation jobs and hook checks.
+- `native/crates/darner-pc/src/television/` shows a Steam game of the player's own on the game's televisions and consoles: its window's picture, who has the pad, and how it is started and closed.
 - `apps/darner/`: the `darner` command and app. Topics: commands, start, preload, F1 rows, profiles, mods, translate, zip-logs, play log, SDK downloads.
 - `crates/darner-archive/`: every shader of the title out of the player's own game files. Topics: shader archive, shader containers.
 - `crates/darner-core/`: shared plumbing. Topics: config, user folders, cache folders, source-tree guard, logging, switches, switch registry, locales loading, supersampling, run info.

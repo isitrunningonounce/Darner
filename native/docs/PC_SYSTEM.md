@@ -429,6 +429,28 @@ asks for from Windows, its memory from the engine's heap, and its threads from u
 `skip_intro` has the first film of a run, the one before the menu, end as it begins, and with `all` the menu's moving pictures too (`system/skip.rs`). No other: the
 televisions of a saved game open theirs before the world is drawn, and stayed green where those were left out. `skip_start` presses A until the world is there.
 
+### Televisions
+
+`src/television`. A game of the player's own on the televisions, chosen with "Select Steam game for TV" in F1; off until one is. Any file of its folder
+says which it is: Steam's note beside `steamapps/common` (`appmanifest_*.acf`) has the folder, the number and the name. Its window is that of a program
+out of that folder which is not one that only starts it (`copy.rs`, `starts_it`). Nothing of that game comes with Darner, and beyond that note nothing of
+it is read or changed: it runs as the program it is. Steam starts it, Windows
+gives us its window's picture as it would for a recording, the card's unit for films makes that as large as the television's film and into its kind of
+colours, and it is written into the film's planes after the library unpacked a picture and before the engine hears of it. A film counts as a
+television's by its shape and by nothing being seen through it, once the world is there.
+
+The menu of a console beside a television is no film: the engine draws it into a square texture of 2048 x 2048 of its own. At the end of the list that
+drew it the recorder copies the window's picture over it (`television/console.rs`), out of one of five textures the renderer shares with the device
+Windows' pictures come to. They are made once the other game's window is there and that menu is shown.
+
+Ctrl+T, or both sticks held, changes between the two games while a television is on. Sticks held on for three seconds on the way back
+close the other game, as its window's cross does. While it starts, Steam's and its launcher's windows are put behind ours for 45 seconds, and it gets the pad by itself
+when its own window is there. While the other one's window is in front, the pads are not this
+game's, and this game's window stays above it. The other game's sound goes where Windows sends it, not into the room.
+
+That game has to run in a window, 1280x720. It is a whole game beside this one, on the same card and processor: a light one is the choice, and a heavy one can
+cost much of the frame rate.
+
 ## Input
 
 `crates/darner-input`. Ten functions of the engine's, one level above the console's library, are ours: they give it one pad, which all pads, keys and

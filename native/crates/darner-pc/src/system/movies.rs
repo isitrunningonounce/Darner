@@ -66,7 +66,7 @@ mod tests {
         assert_eq!(places.len(), 23);
         let library = &libraries()[0].1;
         let theirs = |at: &usize| (library.base()..library.base() + library.info().size_of_image as usize).contains(at);
-        assert_eq!(places.iter().filter(|(_, at)| !theirs(at)).count(), 9, "those for an open film are ours");
+        assert_eq!(places.iter().filter(|(_, at)| !theirs(at)).count(), 10, "those for an open film are ours");
         // What it asks for is there, and ours where we have it.
         let slot = |dll: &str, name: &str| imports::of_library(library.info(), dll).find(|(_, symbol)| symbol.to_string() == name).unwrap().0;
         // SAFETY: slots of the image just mapped.
