@@ -2606,6 +2606,8 @@
     "setting.rr_raw.about": "Ray Reconstruction gets every reflection ray of a frame as it is, each with random numbers of its own. Costs frames.",
     "setting.screen_overlay.label": "Screen overlay",
     "setting.screen_overlay.about": "Off: no texture is laid over the whole picture.",
+    "setting.shade_behind_leaves.about": "Вкл.: при трассировке лучей стена в тени примерно в 40 м и дальше остаётся тёмной за листвой. Если выключено, она может белеть между листьями. Стоит немного. На картах AMD ещё не проверено; на них и на RTX 50 с драйверами 616–620 места с цветным стеклом остаются как есть. По умолчанию выключено. Действует сразу.",
+    "setting.shade_behind_leaves.label": "Тень за листвой",
     "setting.shadow_lift.label": "Gray shadow lift",
     "setting.shadow_lift.about": "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",
     "setting.upscaler_sharpener.label": "DLSS sharpener",

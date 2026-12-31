@@ -8,11 +8,15 @@
 // edge_light_tinted). So the two bodies meet at one more group barrier.
 //
 // From Tequila (recompdev/tequila, 0.7.2, GPL-3.0-or-later). Tequila's averages the edge over two or four angles a frame; here
-// it is the title's own one angle, and the picture is the translation's.
+// it is the title's own one angle, and the picture is the translation's. What DARNER_SAME_SURFACE adds (the native renderer's
+// `shade_behind_leaves`) is Darner's own change, not Tequila's; without it the program is as it was.
 //
 // This is the form with its views, constants and raw buffers at the registers the native renderer's packs bind on NVIDIA's cards.
 
 #include "view_heap_layout.hlsli"
+#ifdef DARNER_SAME_SURFACE
+#include "same_surface.hlsli"
+#endif
 
 cbuffer UserData : register(b0, space0) { uint4 ud[3]; };   // [1].x table 0, .y table 1, .w Other(260); [2].x the raw views' byte shifts
 
@@ -1517,7 +1521,16 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
                     float s3_v = fmul(0.00392156886f, float(hs3 & 0xffu)); s3_v = mul_legacy(s3_v, s3_v);
                     float sc_v = fmul(0.00392156886f, float(hsc & 0xffu)); sc_v = mul_legacy(sc_v, sc_v);
 
+#ifdef DARNER_SAME_SURFACE
+                    w0 *= settled(hs0);
+                    w1 *= settled(hs1);
+                    w2 *= settled(hs2);
+                    w3 *= settled(hs3);
+#endif
                     float w_sum = fadd(fadd(fadd(w0, w1), w2), w3);
+#ifdef DARNER_SAME_SURFACE
+                    if (w_sum == 0.0f) sc_v = light_beside(tex_0_6a0, tex_0_6e0, uint2(px, py), z_a, sc_v);
+#endif
                     float s_acc = fmad(s3_v, w3, fmad(s2_v, w2, fmad(s0_v, w0, mul_legacy(s1_v, w1))));
 
                     float flag_sum = fadd(

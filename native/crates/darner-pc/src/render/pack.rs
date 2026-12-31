@@ -34,6 +34,7 @@ use windows::Win32::System::Threading::GetCurrentProcess;
 
 use super::bindings::Bindings;
 use super::desc::Stage;
+use super::renewed::same_surface;
 
 const TAG: &[u8; 8] = b"HUSTLER2";
 const HEAD: usize = 16;
@@ -248,8 +249,12 @@ impl Pack {
         Self { others: folder, ..self }
     }
 
+    fn other_file(&self, hash: u64, stage: Stage) -> Option<PathBuf> {
+        Some(self.others.as_ref()?.join(format!("{hash:016x}.{}.dxil", name(stage).replace(' ', "-"))))
+    }
+
     fn other(&self, hash: u64, stage: Stage) -> Option<Code> {
-        let file = self.others.as_ref()?.join(format!("{hash:016x}.{}.dxil", name(stage).replace(' ', "-")));
+        let file = self.other_file(hash, stage)?;
         let map = Map::of(&file).ok()?;
         tracing::warn!(file = %file.display(), "PC renderer: a program of a folder runs in the place of the pack's");
         Some(Code { at: 0, len: map.len, map: Arc::new(map) })
@@ -271,6 +276,10 @@ impl Pack {
 
     /// [`Self::find`] with the reason.
     pub fn program(&self, hash: u64, stage: Stage) -> Result<Program, String> {
+        if let Some(ours) = self.same_surface(same_surface::name_of(hash), stage) {
+            let Program { bindings, .. } = self.program(same_surface::name_of(hash), stage)?;
+            return Ok(Program { code: Code { map: Arc::new(Map::ours(ours)), at: 0, len: ours.len() }, bindings });
+        }
         if let Some(raw) = self.raw.as_ref().filter(|raw| raw.has(raw_of(hash), stage)) {
             return raw.program(raw_of(hash), stage);
         }
@@ -296,6 +305,17 @@ impl Pack {
             }
         });
         Ok(Program { code, bindings })
+    }
+
+    /// The other form of program `hash` ([`same_surface`]), which [`Self::program`] has under [`same_surface::name_of`]. None where a folder has the
+    /// program: that is for tests, and what is in it runs.
+    fn same_surface(&self, hash: u64, stage: Stage) -> Option<&'static [u8]> {
+        let entry = self.entry((hash, stage, USUAL)).filter(|_| stage == Stage::Compute && !self.is_raw)?;
+        same_surface::of(hash, &self.code(entry)).filter(|_| !self.other_file(hash, stage).is_some_and(|file| file.is_file()))
+    }
+
+    pub(super) fn has_same_surface(&self, hash: u64) -> bool {
+        self.same_surface(hash, Stage::Compute).is_some()
     }
 
     /// The pack's own code of program `hash`, where `ours` is the newer one that runs in its place.
@@ -621,6 +641,36 @@ pub(crate) mod tests {
         assert!(code(HASH) == NEWER && code(raw_of(HASH)) == other(2));
         drop(both);
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// The form that looks which surface light is from stands beside the usual one, with its bindings, unless a folder has the program.
+    #[test]
+    fn the_form_of_the_same_surface_stands_beside_the_usual_one() {
+        const HASH: u64 = 0x191e_caed_66ee_a3b1;
+        const OURS: &[u8] = include_bytes!("../../shaders/programs/same-surface/191ecaed66eea3b1.dxil");
+        // (Another program that binds the same, as the pack's own does; and one that does not.)
+        let mut usual = OURS.to_vec();
+        usual[4..20].fill(1);
+        let one = |hash: u64, code: &[u8]| (hash, 3u8, USUAL, Data { words: vec![[1, 1, 0, 3]], ..Data::of(COMPUTE) }.written(), code.to_vec());
+        let there = pack("same-surface", &[one(HASH, &usual), one(HASH ^ 1, &usual)]);
+        let named = same_surface::name_of(HASH);
+        let of = |hash| there.program(hash, Stage::Compute);
+        assert!(there.has_same_surface(HASH) && !there.has_same_surface(HASH ^ 1) && !there.has_same_surface(named));
+        assert!(of(HASH).unwrap().code[..] == usual && of(named).unwrap().code[..] == *OURS);
+        assert_eq!(of(named).unwrap().bindings, of(HASH).unwrap().bindings);
+        assert!(of(same_surface::name_of(HASH ^ 1)).is_err() && there.program(named, Stage::Pixel).is_err());
+        let folder = std::env::temp_dir().join(format!("hustler-same-surface-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let there = there.with_others(Some(folder.clone()));
+        assert!(there.has_same_surface(HASH));
+        std::fs::write(folder.join(format!("{HASH:016x}.compute.dxil")), b"a program of a folder").unwrap();
+        assert!(!there.has_same_surface(HASH) && there.program(named, Stage::Compute).is_err());
+        assert_eq!(&there.program(HASH, Stage::Compute).unwrap().code[..], b"a program of a folder");
+        drop(there);
+        let _ = std::fs::remove_dir_all(&folder);
+        // A pack whose program binds anything else keeps its own.
+        let other = pack("same-surface-not", &[one(HASH, include_bytes!("../../shaders/programs/0e90505eff274aa4.dxil"))]);
+        assert!(!other.has_same_surface(HASH) && other.program(named, Stage::Compute).is_err());
     }
 
     #[test]

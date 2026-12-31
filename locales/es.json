@@ -2610,6 +2610,8 @@
         "setting.rr_raw.about": "Ray Reconstruction gets every reflection ray of a frame as it is, each with random numbers of its own. Costs frames.",
         "setting.screen_overlay.label": "Screen overlay",
         "setting.screen_overlay.about": "Off: no texture is laid over the whole picture.",
+        "setting.shade_behind_leaves.about": "Activado: con trazado de rayos, una pared en sombra a unos 40 m o más sigue oscura detrás de las hojas. Desactivado, puede verse blanca entre ellas. Cuesta poco. Aún sin ver en una tarjeta AMD; en ellas, y en las RTX 50 con controladores 616 a 620, las zonas con cristal de color siguen igual. Desactivado por defecto. Se aplica al momento.",
+        "setting.shade_behind_leaves.label": "Sombra detrás de las hojas",
         "setting.shadow_lift.label": "Gray shadow lift",
         "setting.shadow_lift.about": "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",
         "setting.upscaler_sharpener.label": "DLSS sharpener",

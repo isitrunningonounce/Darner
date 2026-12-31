@@ -2609,6 +2609,8 @@
         "setting.rr_raw.about": "Ray Reconstruction gets every reflection ray of a frame as it is, each with random numbers of its own. Costs frames.",
         "setting.screen_overlay.label": "Screen overlay",
         "setting.screen_overlay.about": "Off: no texture is laid over the whole picture.",
+        "setting.shade_behind_leaves.about": "Attivo: con il ray tracing, un muro in ombra a circa 40 m o più resta scuro dietro le foglie. Se disattivato, può apparire bianco tra di esse. Costa poco. Non ancora visto su una scheda AMD; su queste, e sulle RTX 50 con driver da 616 a 620, le zone con vetro colorato restano come sono. Disattivato per impostazione predefinita. Ha effetto subito.",
+        "setting.shade_behind_leaves.label": "Ombra dietro le foglie",
         "setting.shadow_lift.label": "Gray shadow lift",
         "setting.shadow_lift.about": "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",
         "setting.upscaler_sharpener.label": "DLSS sharpener",

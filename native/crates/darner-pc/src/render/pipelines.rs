@@ -1681,6 +1681,11 @@ pub(crate) mod tests {
 
     /// A program of the finished programs' registers, compiled here.
     pub(crate) fn compiled(profile: &str, source: &str) -> Option<Vec<u8>> {
+        compiled_with(profile, &[], source)
+    }
+
+    /// [`compiled`] with more of the compiler's options.
+    pub(crate) fn compiled_with(profile: &str, options: &[&str], source: &str) -> Option<Vec<u8>> {
         const DXC: &str = r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe";
         if !Path::new(DXC).exists() {
             eprintln!("skipped: no dxc at {DXC}");
@@ -1692,7 +1697,7 @@ pub(crate) mod tests {
         let name = format!("{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
         let (hlsl, dxil) = (dir.join(format!("{name}.hlsl")), dir.join(format!("{name}.dxil")));
         std::fs::write(&hlsl, source).unwrap();
-        let run = std::process::Command::new(DXC).args(["-T", profile, "-E", "main", "-Fo"]).arg(&dxil).arg(&hlsl).output().unwrap();
+        let run = std::process::Command::new(DXC).args(["-T", profile, "-E", "main"]).args(options).arg("-Fo").arg(&dxil).arg(&hlsl).output().unwrap();
         assert!(run.status.success(), "dxc: {}", String::from_utf8_lossy(&run.stderr));
         let code = std::fs::read(&dxil).unwrap();
         let _ = (std::fs::remove_file(hlsl), std::fs::remove_file(dxil));
@@ -2183,6 +2188,51 @@ pub(crate) mod tests {
         drop(pipelines);
         assert!(open().missing(&refused, false).unwrap().0 == Missing::Never, "nor by the next start");
         let _ = std::fs::remove_dir_all(&at);
+    }
+
+    /// Turned on in play a dispatch has its usual program until the other form is made, then that; turned off it has the usual one at once. One whose
+    /// form cannot be made goes on as it was, and one without never changes. Nothing is made for whoever has it off.
+    #[test]
+    fn a_dispatch_goes_to_its_other_form_and_back_while_the_game_runs() {
+        use super::super::ahead::tests::compute;
+        use super::super::bindings::tests::COMPUTE;
+        use super::super::programs::Programs;
+        use super::super::renewed::same_surface::name_of;
+        const HAS: u64 = 0x11;
+        const WITHOUT: u64 = 0x22;
+        const NOT_THERE: u64 = 0x33;
+        static ON: AtomicBool = AtomicBool::new(false);
+        let code = |n: u32| compiled("cs_6_0", &format!("[numthreads({n}, 1, 1)] void main() {{}}"));
+        let (Some(device), Some(usual), Some(other)) = (device(), code(1), code(2)) else { return };
+        let one = |hash, code: &[u8]| (hash, 3, 0, Data::of(COMPUTE).written(), code.to_vec());
+        let pack = Arc::new(pack("other-form", &[one(HAS, &usual), one(name_of(HAS), &other), one(WITHOUT, &usual), one(NOT_THERE, &usual)]));
+        let all: Vec<Arc<[u8]>> = [HAS, WITHOUT, NOT_THERE].map(|hash| Arc::<[u8]>::from(compute(hash))).to_vec();
+        let programs = Programs::new(Pipelines::new(&device, pack, 2).unwrap(), Box::new(move |object| Some(all[object - 1].clone())), Duration::from_secs(20))
+            .with_same_surface(|hash| hash != WITHOUT, || ON.load(Ordering::Relaxed));
+        let objects = [1, 2, 3].map(|object| programs.of(object).unwrap());
+        let now = || objects.each_ref().map(|p| Arc::as_ptr(programs.ready(p, false).expect("nothing is left out")));
+        let usual = now();
+        let began = Instant::now();
+        while programs.waiting() > 0 && began.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!((now(), programs.made()), (usual, 3), "off, no other form is made");
+        ON.store(true, Ordering::Relaxed);
+        while now()[0] == usual[0] && began.elapsed() < Duration::from_secs(40) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let own = now();
+        assert!(own[0] != usual[0] && own[1..] == usual[1..] && programs.made() == 4);
+        // The one that cannot be made is said once, and not among those that will not draw: its usual program does.
+        while !objects[2].is_refused() && began.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(2));
+            now();
+        }
+        assert!(objects.each_ref().map(|p| p.is_refused()) == [false, false, true] && programs.unsaid());
+        ON.store(false, Ordering::Relaxed);
+        assert_eq!(now(), usual);
+        ON.store(true, Ordering::Relaxed);
+        assert_eq!((now(), programs.made(), programs.counts.late.load(Ordering::Relaxed)), (own, 4, 0), "it is there still");
     }
 
     #[test]
@@ -2842,6 +2892,24 @@ pub(crate) mod tests {
         make(&device, &pack, &these, &mut went);
         went.print(began);
         assert!(!these.is_empty());
+    }
+
+    /// The forms of [`same_surface`](super::super::renewed::same_surface) on the card: each has to fit what the pack's own binds.
+    #[test]
+    #[ignore = "needs the pack of the game's programs, for an NVIDIA card (`HUSTLER_TEST_PACK`)"]
+    fn the_forms_of_the_same_surface_are_made() {
+        let device = chosen_device(false);
+        let pack = Arc::new(Pack::open(&real()).unwrap());
+        let pipelines = Pipelines::new(&device, pack, 0).unwrap();
+        let mut made = 0;
+        for (hash, code) in super::super::renewed::same_surface::all() {
+            let recipe = pipelines.shared.recipe(&Pipeline { compute: Some(hash), mesh: None, vertex: None, pixel: None, graphics: None }, false).unwrap().1;
+            if let Err(why) = recipe.make_of(&pipelines.shared.device, code, None, None) {
+                panic!("{hash:016x}, {} bytes: {why}", code.len());
+            }
+            made += 1;
+        }
+        assert_eq!(made, 6);
     }
 
     /// The programs the pack has in a plain form too, in both forms on the card: the second has to fit what the first one binds.

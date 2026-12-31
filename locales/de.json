@@ -2612,6 +2612,8 @@
         "setting.rr_raw.about": "Ray Reconstruction gets every reflection ray of a frame as it is, each with random numbers of its own. Costs frames.",
         "setting.screen_overlay.label": "Screen overlay",
         "setting.screen_overlay.about": "Off: no texture is laid over the whole picture.",
+        "setting.shade_behind_leaves.about": "An: Mit Raytracing bleibt eine Wand im Schatten ab etwa 40 m Entfernung hinter Blättern dunkel. Aus kann sie zwischen ihnen weiß leuchten. Kostet wenig. Auf AMD-Karten noch nicht geprüft; dort und auf RTX-50-Karten mit Treibern 616 bis 620 bleiben Stellen mit farbigem Glas, wie sie sind. Standard aus. Wirkt sofort.",
+        "setting.shade_behind_leaves.label": "Schatten hinter Blättern",
         "setting.shadow_lift.label": "Gray shadow lift",
         "setting.shadow_lift.about": "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",
         "setting.upscaler_sharpener.label": "DLSS sharpener",

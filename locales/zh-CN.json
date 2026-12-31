@@ -2612,6 +2612,8 @@
         "setting.rr_raw.about": "光线重建按原样获取每帧的全部反射光线，每条光线使用独立的随机数。会降低帧率。",
         "setting.screen_overlay.label": "屏幕叠加层",
         "setting.screen_overlay.about": "关：不在整个画面上叠加纹理。",
+        "setting.shade_behind_leaves.about": "开启：使用光线追踪时，约 40 米及更远处位于阴影中的墙面在树叶后保持暗色。关闭时，墙面可能在树叶之间发白。性能开销很小。尚未在 AMD 显卡上验证；在 AMD 显卡以及使用 616 至 620 版驱动的 RTX 50 显卡上，带彩色玻璃的区域保持原样。默认关闭。立即生效。",
+        "setting.shade_behind_leaves.label": "树叶后的阴影",
         "setting.shadow_lift.label": "灰色阴影提亮",
         "setting.shadow_lift.about": "提亮最终画面中较暗的部分，亮部与界面保持不变。HDR 模式下不可用。",
         "setting.upscaler_sharpener.label": "DLSS 锐化",

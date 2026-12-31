@@ -219,6 +219,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 
 | Row | Setting key | Native program |
 | --- | --- | --- |
+| Shade behind leaves | `shade_behind_leaves` | works, at once (`PC_RENDER.md`, "Shade behind leaves"); off by default until it has been seen on AMD's cards. The first time its programs are compiled while the usual ones go on |
 | Distant RT shadows | menu `distant_rt_shadows` | works |
 
 ### The game's own options of unknown effect (tag UNTESTED)

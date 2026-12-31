@@ -155,6 +155,10 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     // starts, and draws into atlases when something appears.
     let wait = if std::env::var("DARNER_PC_RENDER_WAIT").is_ok_and(|v| v.trim() == "0") { Duration::ZERO } else { WAIT };
     let programs = Programs::new(pipelines, Box::new(device::described), wait).noted_in(drawn).with_raw_of(pack.clone());
+    let programs = {
+        let pack = pack.clone();
+        programs.with_same_surface(move |hash| pack.has_same_surface(hash), super::renewed::same_surface::on)
+    };
     super::clock::start(&device);
     crate::panels::card_in_the_log();
     {

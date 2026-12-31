@@ -160,6 +160,8 @@ pub enum Ours {
     Supersampling,
     /// The indirect light's temporal resolve with the steady and hold rules: 0 off, 1 on.
     SteadyLight,
+    /// The sun's far shadows take no light from what stands before their surface: 0 off, 1 on.
+    ShadeBehindLeaves,
     /// The picture fills the window whatever its shape is.
     Stretch,
     /// Black beside the menus that stop the game, on a picture wider than they are.
@@ -278,7 +280,7 @@ impl Ours {
             Ours::PreloadWorkers => "auto",
             Ours::ScreenshotFolder => "darner",
             Ours::SpeakerVolume => "100%",
-            Ours::Pace | Ours::PauseIdle | Ours::RecordSide | Ours::SkipIntro | Ours::SkipStart | Ours::Supersampling | Ours::SteadyLight | Ours::Stretch => "off",
+            Ours::Pace | Ours::PauseIdle | Ours::RecordSide | Ours::SkipIntro | Ours::ShadeBehindLeaves | Ours::SkipStart | Ours::Supersampling | Ours::SteadyLight | Ours::Stretch => "off",
         }
     }
 }
@@ -1747,6 +1749,15 @@ pub const SETTINGS: &[Setting] = &[
         None,
     ),
     ours(
+        "shade_behind_leaves",
+        "Shade behind leaves",
+        "With ray tracing a far wall in the shade no longer shines white between the leaves in front of it.",
+        Ours::ShadeBehindLeaves,
+        SWITCH,
+        When::Now,
+        None,
+    ),
+    ours(
         "stretch",
         "Stretch",
         "Fills a window of another shape with the picture, in place of black beside it.",
@@ -1916,6 +1927,14 @@ mod tests {
             let s = SETTINGS.iter().find(|s| s.key == key).expect(key);
             assert!(matches!(s.when, When::Start(_)), "{key}");
         }
+    }
+
+    #[test]
+    fn the_shade_behind_leaves_is_the_titles_unless_the_player_chooses() {
+        let def = SETTINGS.iter().find(|s| s.key == "shade_behind_leaves").unwrap();
+        assert_eq!((def.target, def.when, def.env), (Target::Ours(Ours::ShadeBehindLeaves), When::Now, None));
+        assert_eq!((def.target.layer_default(), def.choices), (Some("off"), SWITCH));
+        assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
     }
 
     #[test]

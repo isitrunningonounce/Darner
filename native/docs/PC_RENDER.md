@@ -340,6 +340,26 @@ The sun's ray traced shadows (`RTShadowTrace32*`, twenty programs of `shaders/re
 leaf's texture at a hit, as the lamps' pass does. They come with the pack, not from here: the lists of lighting tiles they read have another word since
 then, and a copy with the old one would undo that. `renewed/leaves.rs` runs the test itself on this PC's card.
 
+### Shade behind leaves
+
+`shade_behind_leaves` (F1 > Shadows, off by default, at once): a wall in the shade, farther than the sun's maps reach with ray tracing (some 40 metres), shone white
+between the leaves before it. The sun's shadows are traced there for one pixel of each quad and filled in from earlier frames, and an earlier point's light was taken
+whatever its distance along the sun's direction, so the wall took that of the leaves. Six programs have another form (`renewed/same_surface.rs`,
+`shaders/replace/same_surface.hlsli`, `-DDARNER_SAME_SURFACE`), with three rules:
+
+1. an earlier point has to lie in the plane of the surface, within 2 % of its distance; for leaves, which lie in every plane, within 8 % of it in any direction
+   (`a1b20bc47e3c9597`, `e8c962358d862e3f`, `17829ac71aab4e8d`, `afeea48bbb9913ad`);
+2. beside leaves the light of a neighbour's ray counts as an earlier point for leaves alone (`17829ac71aab4e8d`, `afeea48bbb9913ad`);
+3. where the shadow is blended into the picture (`191ecaed66eea3b1`, `ab5455fc6abb804f`), a texel that is the mean of no frame counts a 64th, and where none of the four
+   around a pixel lies at its distance those within two texels are looked through, not the leaf's at its place taken.
+
+One rule alone does not do it. Each form stands beside the usual program as a raw form does (`pack.rs`, `programs.rs`), and every dispatch takes one or the other: turned
+off, the usual programs run, byte for byte, and nothing of these is compiled. `ab5455fc6abb804f` (tiles with casters that let light through in a
+colour, such as coloured glass) has its form only where the program itself runs (`SUN_ON_NVIDIA`). On AMD's cards, and on RTX 50 cards with drivers 616 to 620, such tiles
+keep the old blend, and the patches in them. Two limits more: past 256 metres a neighbour's ray counts as an earlier frame, as the title has it, so rules 2 and 3 do less there;
+and rule 3 looks two texels away, which at the right and lower edge of a picture whose size changes may be old ones. Nobody has seen any of it on an AMD card. `DARNER_SUN_SHADOWS_FAR=1` removes the same patches as far as it
+reaches, since the maps are used there; it costs more.
+
 ### Leaves at night
 
 The program that gathers the indirect light over the frames (`34fb51b8a0312e82`) takes a point's light from the four texels of the frame before that it
