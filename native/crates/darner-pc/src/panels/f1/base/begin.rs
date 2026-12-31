@@ -121,6 +121,9 @@ pub(crate) fn rows(settings: &Path) {
     darner_sound::car_center(kept.get("car_sound_center").is_some_and(|v| v == "1"));
     crate::render::behind::limit(kept.get("fps_behind").and_then(|v| v.parse().ok()));
     crate::engine::arrival::leave_out(kept.get("skip_flight").is_some_and(|v| v == "1"));
+    if let Some(mode) = kept.get("antilag2").and_then(|v| v.parse::<u32>().ok()) {
+        crate::render::antilag::set_mode(mode);
+    }
     crate::render::generate::rest_in_cutscenes(kept.get("cutscene_gate").is_some_and(|v| v == "1"));
 }
 

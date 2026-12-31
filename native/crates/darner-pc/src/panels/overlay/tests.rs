@@ -14,7 +14,7 @@ fn facts() -> Facts {
         size: [2560, 1440],
         model: "Xbox Series X",
         build: "v2026.12.23.01",
-        made: Made { output: [2560, 1440], upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true, reconstruction: State::Off, fsr_version: None, fg_version: None },
+        made: Made { output: [2560, 1440], upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true, reconstruction: State::Off, fsr_version: None, fg_version: None, antilag2: None },
         each: Some(Each { draws: 5312.0, late: 0.0, held }),
         reflex: Some(37.4),
         pipelines: 8421,

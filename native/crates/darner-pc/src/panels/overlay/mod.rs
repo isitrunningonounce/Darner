@@ -309,8 +309,14 @@ impl Facts {
             let (upscaler, missing) = reconstruction(&self.made.reconstruction, &name);
             rows.push(metric(t("perf.upscaler"), upscaler, if missing { theme::AMBER } else { plain }));
             rows.extend(self.generation());
-            let reflex = [t("perf.off"), t("perf.on"), t("perf.reflex.boost"), t("panel.reflex_rests")][usize::from(self.made.reflex.min(render::reflex::RESTING))];
-            rows.push(metric(t("perf.reflex"), reflex.into(), on(self.made.reflex > 0)));
+            // (On a Radeon there is no Reflex but where XeSS's takes its place.)
+            rows.push(match self.made.antilag2.filter(|_| self.made.reflex == 0) {
+                Some(state) => metric("Anti-Lag 2", t(state).into(), on(state == "perf.on")),
+                None => {
+                    let reflex = [t("perf.off"), t("perf.on"), t("perf.reflex.boost"), t("panel.reflex_rests")][usize::from(self.made.reflex.min(render::reflex::RESTING))];
+                    metric(t("perf.reflex"), reflex.into(), on(self.made.reflex > 0))
+                }
+            });
             rows.push(if self.made.rays {
                 strong(t("perf.ray_tracing"), t("perf.ray_tracing.hardware").into(), theme::PINK)
             } else {

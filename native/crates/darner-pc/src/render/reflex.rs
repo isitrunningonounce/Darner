@@ -159,9 +159,15 @@ pub(super) fn now() -> u8 {
     if ACTIVE.load(Relaxed) { GIVEN.load(Relaxed) & !OURS } else { OFF }
 }
 
+/// Whether XeLL is currently resting Reflex.
+pub(super) fn resting() -> bool {
+    RESTS.load(Relaxed)
+}
+
 /// Whether we make pictures between the engine's from here on.
 pub(super) fn generates(ours: bool) {
     GENERATES.store(ours, Relaxed);
+    super::antilag::generates(ours);
 }
 
 /// Beside the title's async compute ticks wait by our own reckoning whoever makes pictures between the engine's, or nobody. With the driver's or
@@ -451,6 +457,7 @@ fn mark(way: &Way, frame: u64, kind: Kind) {
 }
 
 fn tick_begins() {
+    super::antilag::tick_start();
     let Some(way) = api() else { return };
     let began = Instant::now();
     let (answer, frame) = match &way {
@@ -537,6 +544,7 @@ pub(super) fn next_present() -> u64 {
 
 /// Right before the window's present: the frame's number for [`present_end`] (0: the mode is off).
 pub(super) fn present_begin() -> u64 {
+    super::antilag::end_of_frame();
     let Some(api) = api() else { return 0 };
     let (frame, ticked) = submitting().present();
     FRAME.store(frame, Relaxed);
