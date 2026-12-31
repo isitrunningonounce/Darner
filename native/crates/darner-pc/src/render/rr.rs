@@ -34,6 +34,7 @@ mod light;
 mod motion;
 mod objects;
 mod own;
+mod polished;
 mod skin;
 mod water;
 
@@ -514,12 +515,14 @@ pub(super) struct Found {
     hits: u64,
     /// The engine's rays are one for each pixel, and their words say what became of each ([`filters::raw`]).
     raw: bool,
+    /// The surfaces as the engine's rays had them, wet where they are.
+    polished: Option<polished::Polished>,
 }
 
 impl Found {
     /// All that is read of the engine's.
     pub(super) fn textures(&self) -> impl Iterator<Item = &Arc<Tex>> {
-        self.surfaces.iter().chain(self.mirrored.iter().flatten()).chain(self.glass.iter().flat_map(glass::Pane::textures)).chain(self.water.iter().flat_map(water::Sea::textures))
+        self.surfaces.iter().chain(self.mirrored.iter().flatten()).chain(self.glass.iter().flat_map(glass::Pane::textures)).chain(self.water.iter().flat_map(water::Sea::textures)).chain(self.polished.iter().map(|p| &p.texture))
     }
 }
 
@@ -567,7 +570,7 @@ fn look(told: &Told, w: &Wanted, now: u64, used: bool) -> Result<Found, String> 
     let glass = if mirrored.is_some() && glass::wanted() { glass::look(told, w.render, now).unwrap_or_else(|why| lacks("glass", &why)) } else { None };
     let water = if mirrored.is_some() { water::look(told, w.render, now).unwrap_or_else(|why| lacks("water", &why)) } else { None };
     let exact = view.moved(w.jitter, w.render);
-    Ok(Found { view, surfaces: textures, mirrored, glass, water, depth: w.depth.clone(), vectors: w.vectors.clone(), exact, hits: 0, raw: false })
+    Ok(Found { view, surfaces: textures, mirrored, glass, water, depth: w.depth.clone(), vectors: w.vectors.clone(), exact, hits: 0, raw: false, polished: None })
 }
 
 /// One of the guides beyond the surfaces is not to be had: said once for each.
@@ -602,6 +605,7 @@ pub(super) fn find(r: &Renderer, wanted: &Wanted) -> Option<Found> {
     }
     if let Ok(found) = &mut found {
         found.raw = filters::raw();
+        found.polished = polished::look(wanted.render, r.space.frames());
     }
     found.inspect_err(|why| without(why)).ok()
 }
@@ -720,6 +724,13 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     clock::part("guides");
     guides.iter().for_each(|g| turn(list, g, Is::Home, Is::Written));
     pass.run(device, list, &words(render, &found.view, far.is_some(), found.raw), &reads, &writes, render.map(|s| s.div_ceil(8)));
+    if let (Some(p), Some([_, whose]), true) = (&found.polished, &found.mirrored, found.raw) {
+        guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Written));
+        match polished::record(device, list, p, whose, guides, render) {
+            Ok(()) => has("wet surfaces"),
+            Err(why) => _ = lacks::<()>("wet surfaces", &why),
+        }
+    }
     if let Some(sea) = &found.water {
         guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Written));
         match water::record(device, list, sea, &found.view, (&found.depth.resource, DXGI_FORMAT(depth as i32)), guides, render) {

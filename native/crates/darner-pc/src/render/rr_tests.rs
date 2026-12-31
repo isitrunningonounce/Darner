@@ -304,6 +304,35 @@ fn mirrored_light_is_as_bright_as_the_engine_makes_it() {
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
+/// (Told by `DARNER_RR_WET_GUIDE=1` alone; what the pass does is looked at here.)
+#[test]
+fn a_puddle_is_as_smooth_as_the_engines_rays_had_it() {
+    let Some(gpu) = Gpu::get() else { return };
+    let all = Textures::new(&gpu.device).unwrap();
+    let (material, rays) = (made(&all, 0x100, SIZE, 28, 5), made(&all, 0x200, SIZE, 42, 5));
+    // (Faces up, as in the test of the mirrored light; a quarter as rough as can be.)
+    fill(&gpu, &material, DXGI_FORMAT_R8G8B8A8_UNORM, 4, |_, _| 0x4000_0000 | 0x800 << 12 | 0x800);
+    // No ray in the first column, one of another picture in the second, one the engine left out in the third.
+    fill(&gpu, &rays, DXGI_FORMAT_R32_UINT, 4, |x, _| [u32::MAX, 1, 0xa000_0001].get(x as usize).copied().unwrap_or(0x8000_0001));
+    let guides = plain_guides(&gpu);
+    let before = numbers(&gpu, &guides[2], FORMATS[2], 8);
+    let p = polished::Polished { texture: material.clone(), format: 28, mapping: 0x1688 };
+    gpu.run(|list| {
+        turn(list, &guides[2], Is::Home, Is::Written);
+        polished::record(&gpu.device, list, &p, &rays, &guides, SIZE).unwrap();
+        turn(list, &guides[2], Is::Written, Is::Home);
+    });
+    let after = numbers(&gpu, &guides[2], FORMATS[2], 8);
+    for y in 0..SIZE[1] {
+        assert!((0..2).all(|x| after(x, y) == before(x, y)));
+        for x in 2..SIZE[0] {
+            let v = after(x, y);
+            assert!(v[0].abs() < 0.01 && v[1].abs() < 0.01 && v[2] > 0.99 && (v[3] - 64.0 / 255.0).abs() < 0.01, "{x}, {y}: {v:?}");
+        }
+    }
+    assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+}
+
 #[test]
 fn glass_and_water_mirror_by_each_points_own_ray() {
     let Some(gpu) = Gpu::get() else { return };

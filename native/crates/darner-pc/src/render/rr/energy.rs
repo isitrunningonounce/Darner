@@ -112,6 +112,7 @@ impl Recorder {
             let missing = |what: &str| format!("{what} not found");
             let (samples, _) = seen(1, SAMPLES, false).ok_or_else(|| missing("its samples are"))?;
             let (material, shown) = seen(1, MATERIAL, false).ok_or_else(|| missing("how surfaces are is"))?;
+            polished::told(r.space.frames(), &material, shown.map_or(0, |d| d[0]), shown.map_or(PLAIN, |d| d[2]));
             let [lit, again] = LIT.map(|entry| seen(1, entry, true).map(|t| t.0));
             let lit = lit.zip(again).filter(|(a, b)| a.id == b.id && a.id != samples.id).ok_or_else(|| missing("what the engine writes is"))?.0;
             let (exposure, _) = seen(0, EXPOSURE, false).ok_or_else(|| missing("how bright the picture is taken is"))?;
