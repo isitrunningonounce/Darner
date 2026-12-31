@@ -46,29 +46,36 @@ void seedFor(uint2 ray, uint stage)
 }
 struct Start { uint kind; float3 from, way, face; float begin, spread; }; // "face": of its pixel
 // Where a ray starts, from its pixel: as "place" has it.
-Start startOfRay(uint2 ray)
+Start startOfRay(uint2 ray, bool origin = true)
 {
-    Start o;
+    Start o = (Start)0;
     uint index = ray.x & 0x7fffffu;
+    o.way = unpackNormal(ray.y);
     if (ray.x & OF_CELL)
     {
-        uint4 at = world.Load4(OFF_FROM + index * 16u);
-        o.kind = 0u; o.way = unpackNormal(ray.y); o.begin = 0.003; o.spread = 0.15; o.face = 0.0;
-        o.from = asfloat(at.xyz) - gCam.position + unpackNormal(at.w) * 0.012;
+        o.begin = 0.003; o.spread = 0.15;
+        if (origin)
+        {
+            uint4 at = world.Load4(OFF_FROM + index * 16u);
+            o.from = asfloat(at.xyz) - gCam.position + unpackNormal(at.w) * 0.012;
+        }
         return o;
     }
+    o.kind = (ray.x >> 23) & 3u;
+    o.spread = 0.12;
+    if (!origin && !(o.kind & 1u)) return o;
     uint2 id = uint2(index % gFull.x, index / gFull.x);
     uint4 g = world.Load4(OFF_FG + index * 16u);
-    float z = asfloat(g.x);
-    float3 p = viewRay(id) * z, n = plane(int2(id), p, z, unpackNormal(g.y));
     Outer outer;
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
-    o.kind = (ray.x >> 23) & 3u;
-    o.face = n;
-    o.way = unpackNormal(ray.y);
     o.begin = o.kind == 2u ? 0.01 : outer.person ? 0.03 : 0.0;
-    o.from = o.kind == 2u ? p - n * (0.02 + 0.0014 * z) : startOf(outer, p, n, -normalize(p), z);
-    o.spread = 0.12;
+    if (origin)
+    {
+        float z = asfloat(g.x);
+        float3 p = viewRay(id) * z, n = plane(int2(id), p, z, unpackNormal(g.y));
+        o.face = n;
+        o.from = o.kind == 2u ? p - n * (0.02 + 0.0014 * z) : startOf(outer, p, n, -normalize(p), z);
+    }
     if (o.kind & 1u)
     {
         bool coat = (g.w >> 31) != 0u && (mode & 4u) && !outer.person;
@@ -526,19 +533,20 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     world.Store4(pathAt(i, side), uint4(h.kind ? (asuint(max(h.t, 1e-6)) & ~15u) | lift : 0u, h.kind ? packNormal(h.normal) : 0u, ((h.record / 116u) & 0xffffffu) | (area << 24), (h.prim & 0xffffffu) | ((area >> 8) << 24)));
     world.Store2(heldAt(i, side), uint2(uint(h.bary.x * 65535.0 + 0.5) | uint(h.bary.y * 65535.0 + 0.5) << 16, (h.instance & 0xffffffu) | (h.shaped ? 1u << 24 : 0u) | (h.mirrored ? 1u << 25 : 0u)));
 }
-Hit loadHit(uint i, Start s, bool whole_)
+Hit loadHit(uint i, Start s, bool whole_, uint4 a)
 {
     Hit h = (Hit)0;
     uint side = gTick & 1u;
-    uint4 a = world.Load4(pathAt(i, side));
     h.t = asfloat(a.x & ~15u);
     h.kind = a.x ? 1u : 0u;
     h.normal = unpackNormal(a.y);
     h.position = s.from + s.way * h.t;
     h.position.z += float(a.x & 15u) * 0.01; // ("fromFloor")
     if (!whole_) return h;
+    h.prim = a.w & 0xffffffu;
+    if (!a.x) return h;
     uint2 b = world.Load2(heldAt(i, side));
-    h.record = (a.z & 0xffffffu) * 116u; h.prim = a.w & 0xffffffu; h.instance = b.y & 0xffffffu;
+    h.record = (a.z & 0xffffffu) * 116u; h.instance = b.y & 0xffffffu;
     h.worldArea = f16tof32((a.z >> 24) | ((a.w >> 24) << 8));
     h.shaped = ((b.y >> 24) & 1u) != 0u;
     h.mirrored = ((b.y >> 25) & 1u) != 0u;
@@ -630,8 +638,15 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (here)
     {
         uint2 ray = world.Load2(rayAt(PART + i));
+        uint4 a = world.Load4(pathAt(i, side));
+#ifdef HEAVY
+        // A mirror ray that missed can still reach the sea from its origin.
         Start s = startOfRay(ray);
-        Hit h = loadHit(i, s, true);
+#else
+        // Sky and blocked misses need neither the plane nor a triangle.
+        Start s = startOfRay(ray, a.x != 0u);
+#endif
+        Hit h = loadHit(i, s, true, a);
         seedFor(ray, 0x5ade0000u);
         float3 light = 0.0, through = 1.0, behind = 0.0, face = -s.way;
         float far = 10000.0;
@@ -675,7 +690,7 @@ void leafSun(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint k = rowOf(group, lane);
     if (k >= world.Load(OFF_RAYS + 16u)) return;
     uint i = world.Load(OFF_LEAVES + k * 4u);
-    Hit h = loadHit(i, startOfRay(world.Load2(rayAt(PART + i))), false);
+    Hit h = loadHit(i, startOfRay(world.Load2(rayAt(PART + i))), false, world.Load4(pathAt(i, gTick & 1u)));
     if (clear(h.position - h.normal * 0.012, asfloat(world.Load3(48)), sunReach)) addTo(i, unpack9(world.Load(heldAt(i, gTick & 1u))));
 }
 [RootSignature(RS)]
@@ -691,7 +706,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         uint i = world.Load(OFF_GOING + k * 4u);
         uint2 ray = world.Load2(rayAt(PART + i));
         Start s = startOfRay(ray);
-        Hit h = loadHit(i, s, false);
+        Hit h = loadHit(i, s, false, world.Load4(pathAt(i, gTick & 1u)));
         axes(gCam);
         gSoft = SOFT_MIRROR;
         seedFor(ray, 0x60e50000u);
