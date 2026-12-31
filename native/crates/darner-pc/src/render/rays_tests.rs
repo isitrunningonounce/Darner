@@ -316,6 +316,18 @@ fn structures_of_files_get_small_on_the_cards_it_was_tried_with() {
     assert_eq!((all(true), all(false)), ([true, true, false, true], [false, true, false, false]));
 }
 
+/// A compute recorder's own one begins small and grows with its batches, but only one build may take it past the shared one's size.
+#[test]
+fn a_compute_recorders_own_buffer_grows_with_its_batches() {
+    let mib = |n: u64| n << 20;
+    assert_eq!(own_bench(None, 0, 1), Some(mib(16)));
+    assert_eq!(own_bench(None, 0, mib(20)), Some(mib(20)));
+    assert_eq!(own_bench(Some(mib(16)), mib(15), mib(2)), Some(mib(17)));
+    assert_eq!(own_bench(Some(mib(32)), mib(31), mib(40)), Some(mib(64)));
+    assert_eq!(own_bench(Some(mib(64)), mib(63), mib(2)), None);
+    assert_eq!(own_bench(Some(mib(64)), mib(1), mib(65)), Some(mib(65)));
+}
+
 /// All recorders for the graphics queue get the same buffer, until one needs more: then the next ones get that.
 #[test]
 fn builds_work_in_one_buffer_that_grows() {
@@ -331,7 +343,7 @@ fn builds_work_in_one_buffer_that_grows() {
     // One of a compute queue is its own.
     let own = r.larger_bench(None, 1, vec![]).unwrap();
     assert!(own.va != more.va && r.bench(1, late).unwrap().va == more.va);
-    assert_eq!((r.counts.benches.load(Relaxed), r.counts.bench_bytes.load(Relaxed)), (2, 3 * BENCH));
+    assert_eq!((r.counts.benches.load(Relaxed), r.counts.bench_bytes.load(Relaxed)), (2, 2 * BENCH + 1));
 
     // The smaller one stays until every list that was given it was sent or thrown away, however long that takes, and some frames more.
     let old = || r.old.lock().unwrap().len();

@@ -517,16 +517,20 @@ impl Recorder {
     /// Sees to it that the bench has room for a build. (`to`: what is built there twice is built one after the other.)
     unsafe fn make_room(&mut self, batch: &mut Batch, bytes: u64, to: u64) -> Result<(), String> {
         let full = self.bench.as_ref().is_none_or(|b| b.used + bytes > b.of.bytes);
+        // (Before `finish`, which begins the bench anew.)
+        let has = self.bench.as_ref().map(|b| b.of.bytes);
+        let own = if full && self.compute_queue { rays::own_bench(has, self.bench.as_ref().map_or(0, |b| b.used), bytes) } else { None };
         if full || batch.builds.iter().any(|b| b.to == to) {
             // SAFETY: the caller's.
             unsafe { self.finish(batch) };
         }
-        if self.bench.as_ref().is_none_or(|b| bytes > b.of.bytes) {
-            let r = self.shared();
-            let own = self.bench.as_ref().map(|b| b.of.clone());
-            let of = if self.compute_queue { r.rays.larger_bench(own, bytes, vec![handed::of(self.number)]) } else { r.rays.bench(bytes, self.number) }?;
-            self.bench = Some(Bench { of, used: 0 });
-        }
+        let r = self.shared();
+        let of = match own {
+            Some(wanted) => r.rays.larger_bench(self.bench.as_ref().map(|b| b.of.clone()), wanted, vec![handed::of(self.number)])?,
+            None if !self.compute_queue && has.is_none_or(|has| bytes > has) => r.rays.bench(bytes, self.number)?,
+            None => return Ok(()),
+        };
+        self.bench = Some(Bench { of, used: 0 });
         Ok(())
     }
 

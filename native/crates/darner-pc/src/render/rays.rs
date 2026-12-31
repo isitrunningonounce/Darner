@@ -541,7 +541,20 @@ impl Taken {
 /// Room for builds to work in, at first. A build that needs more gets it.
 const BENCH: u64 = 64 << 20;
 
-/// A buffer builds work in, of at least [`BENCH`] bytes.
+/// The same for a recorder of a compute queue, which has a buffer of its own: with several of them [`BENCH`] each is much memory
+/// (amarq26 counted 512 MiB for eight).
+const OWN_BENCH: u64 = 16 << 20;
+
+/// How large a compute recorder's own buffer is to be, if the one of `has` bytes has no room for `bytes` more behind the `used` ones. `None`: it
+/// stays, and is used from its start again. One that is too small for a batch grows until it is as large as the shared one, so a batch is
+/// not cut into more pieces than there.
+pub(super) fn own_bench(has: Option<u64>, used: u64, bytes: u64) -> Option<u64> {
+    let Some(has) = has else { return Some(bytes.max(OWN_BENCH)) };
+    let wanted = (used + bytes).min(BENCH).max(bytes);
+    (wanted > has).then_some(wanted)
+}
+
+/// A buffer builds work in.
 #[derive(Clone)]
 pub(super) struct Bench {
     pub(super) buffer: ID3D12Resource,
@@ -1376,7 +1389,7 @@ impl Rays {
         let given = match shared.as_ref().filter(|b| bytes <= b.bytes) {
             Some(there) => there.clone(),
             None => {
-                let made = self.larger_bench(shared.clone(), bytes, lists.iter().map(|(_, l)| l.clone()).collect())?;
+                let made = self.larger_bench(shared.clone(), bytes.max(BENCH), lists.iter().map(|(_, l)| l.clone()).collect())?;
                 lists.clear();
                 *shared = Some(made.clone());
                 made
@@ -1389,9 +1402,9 @@ impl Rays {
         Ok(given)
     }
 
-    /// One in the place of `old`, which goes when no list uses it any more. (`lists`: those that were given it and may still be open.)
+    /// One of at least `bytes` bytes in the place of `old`, which goes when no list uses it any more. (`lists`: those that were given it and may still be open.)
     pub(super) fn larger_bench(&self, old: Option<Bench>, bytes: u64, lists: Vec<Handed>) -> Result<Bench, String> {
-        let bytes = bytes.next_power_of_two().max(BENCH);
+        let bytes = bytes.next_power_of_two();
         // SAFETY: a plain query.
         let made = own_buffer(&self.device, bytes).map(|buffer| Bench { va: unsafe { buffer.GetGPUVirtualAddress() }, buffer, bytes })?;
         self.counts.bench_bytes.fetch_add(bytes, Relaxed);
