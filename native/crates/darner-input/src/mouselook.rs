@@ -1666,7 +1666,90 @@ unsafe fn top_root_widget(mut w: u64) -> u64 {
     w
 }
 
+/// An object the title's own functions may be called on: its vtable lies in the title's image.
+unsafe fn is_object(base: usize, at: u64) -> bool {
+    // SAFETY: a checked pointer.
+    ptr_ok(at) && (base as u64..base as u64 + 0x0c00_0000).contains(&unsafe { (at as *const u64).read_unaligned() })
+}
+
+/// The title's bounds of a widget call each parent's own function: every one must be an object. (From TrueKeys' `menu.rs`.)
+unsafe fn bounds_safe(base: usize, w: u64) -> bool {
+    // SAFETY: each widget is checked before its parent at `+0x70` is read.
+    unsafe {
+        let mut at = w;
+        for _ in 0..32 {
+            if !is_object(base, at) {
+                return false;
+            }
+            let parent = ((at + 0x70) as *const u64).read_unaligned();
+            if parent == 0 || parent == at {
+                return true;
+            }
+            at = parent;
+        }
+    }
+    false
+}
+
+/// Whether the title may be asked if `node` takes the focus: that calls every entry of the list at `+0x78`, and the pause menu's list has other things
+/// there. (From TrueKeys' `menu.rs`.)
+unsafe fn focusable_safe(base: usize, node: u64) -> bool {
+    // SAFETY: a live node; pointers checked before they are read.
+    unsafe {
+        let list = ((node + 0x78) as *const u64).read_unaligned();
+        if list == 0 {
+            return true;
+        }
+        if !ptr_ok(list) {
+            return false;
+        }
+        let entries = (list as *const u64).read_unaligned();
+        let count = ((list + 8) as *const u16).read_unaligned() as u64;
+        count == 0
+            || count <= 64
+                && ptr_ok(entries)
+                && (0..count).all(|i| {
+                    let entry = ((entries + i * 8) as *const u64).read_unaligned();
+                    entry == 0 || is_object(base, entry)
+                })
+    }
+}
+
+/// The row of a list under the cursor by its place in it, for a list that gives its rows no ids. (From TrueKeys' `menu.rs`.)
+unsafe fn row_under(base: usize, w: u64, px: f32, py: f32) -> Option<(i32, f32)> {
+    // SAFETY: live widgets, checked as they are reached.
+    unsafe {
+        if !widget_visible(w) {
+            return None;
+        }
+        let clip = widget_bounds(base, w);
+        let count = ((w + 0x16c) as *const i32).read_unaligned();
+        let children = ((w + 0x170) as *const u64).read_unaligned();
+        if !(1..=512).contains(&count) || !ptr_ok(children) {
+            return None;
+        }
+        let mut best: Option<(i32, f32)> = None;
+        for i in 0..count {
+            let child = ((children + i as u64 * 8) as *const u64).read_unaligned();
+            if widget_visible(child)
+                && row_has_highlight(base, child)
+                && let Some(bounds) = widget_bounds(base, child)
+                && rect_inside(bounds, clip)
+                && let Some(area) = rect_area_at(bounds, px, py)
+                && best.is_none_or(|(_, a)| area < a)
+            {
+                best = Some((i, area));
+            }
+        }
+        best
+    }
+}
+
 unsafe fn widget_bounds(base: usize, w: u64) -> Option<[f32; 4]> {
+    // SAFETY: as this function.
+    if !unsafe { bounds_safe(base, w) } {
+        return None;
+    }
     let mut rect = Vec4::default();
     // SAFETY: a live widget; the prologue checked.
     unsafe {
@@ -1831,7 +1914,7 @@ unsafe fn walk_focus(
                 if sub > 0 {
                     walk_focus(base, mgr, root, child, px, py, depth + 1, best);
                 }
-                if focusable(child) == 0 {
+                if !focusable_safe(base, child) || focusable(child) == 0 {
                     continue;
                 }
                 if ((child + list_at) as *const u32).read_unaligned() != 0 {
@@ -1847,11 +1930,13 @@ unsafe fn walk_focus(
                 }
             }
         } else if ((node + list_at) as *const u32).read_unaligned() != 0
-            && focusable(node) != 0
             && let Some(w) = widget_from_holder(((node + 0x30) as *const u64).read_unaligned())
-            && let Some((id0, area)) = hovered_list_item(base, w, px, py, 0, widget_bounds(base, w))
         {
-            consider(best, area, Hover::ListItem { mgr, root, list: node, list_widget: w, id0 });
+            let asked = focusable_safe(base, node);
+            let item = if asked && focusable(node) == 0 { None } else { hovered_list_item(base, w, px, py, 0, widget_bounds(base, w)) };
+            if let Some((id0, area)) = item.or_else(|| if asked { None } else { row_under(base, w, px, py) }) {
+                consider(best, area, Hover::ListItem { mgr, root, list: node, list_widget: w, id0 });
+            }
         }
     }
 }
@@ -1907,7 +1992,6 @@ unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
     if ui_mode() != UiMode::Menu {
         return;
     }
-    let Some([nx, ny]) = mm::take_hover_if_moved() else { return };
     let base = BASE.load(Ordering::Acquire);
     // SAFETY: `callhook`'s saved registers.
     let regs = unsafe { &*regs };
@@ -1916,6 +2000,7 @@ unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
     if base == 0 || !(1..=64).contains(&count) || !ptr_ok(screens) {
         return;
     }
+    let Some([nx, ny]) = mm::take_hover_if_moved(screens) else { return };
     let _ = std::panic::catch_unwind(|| {
         // SAFETY: the screens' live focus objects, checked as read; every
         // function called had its prologue checked at install.
@@ -2066,6 +2151,37 @@ unsafe fn install_menus(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::{AtomicPair, MouseOwner, mouse_owner, rect_inside, registered_raw_devices, share_latched, window_class};
+
+    #[test]
+    fn a_list_that_may_not_be_asked_is_told_from_one_that_may() {
+        // A made-up image: objects whose first word lies in it are the title's.
+        let base = 0x1_4000_0000usize;
+        let (ours, other) = ([base as u64 + 0x10, 0], [0x7_0000_0000u64, 0]);
+        let at = |v: &[u64]| v.as_ptr() as u64;
+        let node = |list: u64| {
+            let mut n = [0u64; 20];
+            n[0x78 / 8] = list;
+            n
+        };
+        let safe = |entries: &[u64], count: u64| {
+            let list = [at(entries), count];
+            unsafe { super::focusable_safe(base, at(&node(at(&list)))) }
+        };
+        assert!(unsafe { super::focusable_safe(base, at(&node(0))) }, "none");
+        assert!(!unsafe { super::focusable_safe(base, at(&node(3))) }, "no pointer at all");
+        assert!(safe(&[at(&ours), 0], 2) && safe(&[], 0));
+        assert!(!safe(&[at(&ours), at(&other)], 2) && !safe(&[5], 1) && !safe(&[at(&ours)], 65));
+
+        // Up the parents of a widget.
+        let widget = |parent: u64| {
+            let mut w = [0u64; 20];
+            (w[0], w[0x70 / 8]) = (base as u64 + 0x10, parent);
+            w
+        };
+        let top = widget(0);
+        let (good, bad) = (widget(at(&top)), widget(at(&other)));
+        assert!(unsafe { super::bounds_safe(base, at(&good)) && !super::bounds_safe(base, at(&bad)) });
+    }
 
     #[test]
     fn a_pointer_that_selects_nothing_is_told_once_a_kind() {

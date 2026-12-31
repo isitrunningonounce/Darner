@@ -60,7 +60,37 @@ pub struct DragStep {
 static CURSOR_X: AtomicU32 = AtomicU32::new(0x3f00_0000);
 static CURSOR_Y: AtomicU32 = AtomicU32::new(0x3f00_0000);
 static HOVER_SEQ: AtomicU64 = AtomicU64::new(0);
-static HOVER_TAKEN: AtomicU64 = AtomicU64::new(0);
+/// When the cursor last moved, by [`moved_ms`].
+static HOVER_AT: AtomicU64 = AtomicU64::new(0);
+static HOVER_TAKEN: Mutex<HoverTaken> = Mutex::new(HoverTaken { seen: Vec::new() });
+
+/// Screens not seen before take a move only this fresh: a menu that opens under a cursor at rest keeps its own selection.
+const HOVER_FRESH_MS: u64 = 100;
+
+fn moved_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// The last move each set of screens had. The title asks for each of its interfaces in turn, and one that is not the menu (the HUD's) may ask first:
+/// a move that only the first one got never reached the menu.
+struct HoverTaken {
+    /// Screens and the move, the latest to ask at the end.
+    seen: Vec<(u64, u64)>,
+}
+
+impl HoverTaken {
+    const MOST: usize = 16;
+
+    fn take(&mut self, screens: u64, seq: u64, fresh: bool) -> bool {
+        let last = self.seen.iter().position(|&(s, _)| s == screens).map(|at| self.seen.remove(at).1);
+        if last.is_none() && self.seen.len() >= Self::MOST {
+            self.seen.remove(0);
+        }
+        self.seen.push((screens, seq));
+        last.map_or(fresh && seq != 0, |last| last != seq)
+    }
+}
 static MAP_CURSOR_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ZOOM_WHEEL: AtomicI32 = AtomicI32::new(0);
 static DRAG: Mutex<Option<DragStep>> = Mutex::new(None);
@@ -74,10 +104,11 @@ pub fn cursor_norm() -> [f32; 2] {
     [f32::from_bits(CURSOR_X.load(Ordering::Relaxed)), f32::from_bits(CURSOR_Y.load(Ordering::Relaxed))]
 }
 
-/// The cursor, if it moved since a menu last took it.
-pub fn take_hover_if_moved() -> Option<[f32; 2]> {
+/// The cursor, if it moved since these screens last took it.
+pub fn take_hover_if_moved(screens: u64) -> Option<[f32; 2]> {
     let seq = HOVER_SEQ.load(Ordering::Acquire);
-    (HOVER_TAKEN.swap(seq, Ordering::AcqRel) != seq).then(cursor_norm)
+    let fresh = moved_ms().saturating_sub(HOVER_AT.load(Ordering::Relaxed)) <= HOVER_FRESH_MS;
+    lock(&HOVER_TAKEN).take(screens, seq, fresh).then(cursor_norm)
 }
 
 /// The map's cursor follows the mouse (it moved, clicked or scrolled on the map).
@@ -391,6 +422,7 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
         CURSOR_X.store(norm[0].to_bits(), Ordering::Relaxed);
         CURSOR_Y.store(norm[1].to_bits(), Ordering::Relaxed);
         if moved {
+            HOVER_AT.store(moved_ms(), Ordering::Relaxed);
             HOVER_SEQ.fetch_add(1, Ordering::AcqRel);
         }
     };
@@ -540,6 +572,27 @@ pub(super) fn pad(mode: UiMode, buttons_held: u32) -> PadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_set_of_screens_has_each_move_of_the_cursor_once() {
+        const HUD: u64 = 0x1000;
+        const MENU: u64 = 0x2000;
+        let mut taken = HoverTaken { seen: Vec::new() };
+        // The HUD asks first, and the menu has the move all the same.
+        assert_eq!([taken.take(HUD, 1, true), taken.take(MENU, 1, true)], [true; 2]);
+        assert_eq!([taken.take(HUD, 1, true), taken.take(MENU, 1, true)], [false; 2], "at rest");
+        assert!(taken.take(MENU, 2, false) && taken.take(HUD, 2, false));
+        // A menu that opens under a cursor at rest keeps its own selection until that moves.
+        assert_eq!([taken.take(0x3000, 2, false), taken.take(0x3000, 3, true)], [false, true]);
+        // Nothing moved since the start.
+        assert!(!HoverTaken { seen: Vec::new() }.take(MENU, 0, true));
+        // Menus come and go: the oldest is forgotten, the one that keeps asking is not.
+        for other in 0..100 {
+            taken.take(0x10_0000 + other, 3, false);
+            taken.take(MENU, 3, false);
+        }
+        assert_eq!((taken.seen.len(), taken.take(MENU, 3, true)), (HoverTaken::MOST, false));
+    }
 
     #[test]
     fn a_poll_before_the_map_receives_button_up_must_not_lose_the_click() {
