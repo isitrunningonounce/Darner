@@ -112,11 +112,13 @@ fn repeats(recent: &mut VecDeque<(usize, usize)>, at: usize, bytes: usize) -> us
     count
 }
 
-/// Gives it back, and what was in it is gone.
-pub(super) fn empty(at: usize, bytes: usize) {
+/// Gives it back, and what was in it is gone. Whether it went: pages under a shown heap refuse the decommit, and the caller keeps them for its own
+/// reuse instead.
+pub(super) fn empty(at: usize, bytes: usize) -> bool {
     let began = Instant::now();
     // SAFETY: pages of a range of ours that nobody uses any more (the caller's).
-    if let Err(e) = unsafe { VirtualFree(at as *mut c_void, bytes, MEM_DECOMMIT) } {
+    let result = unsafe { VirtualFree(at as *mut c_void, bytes, MEM_DECOMMIT) };
+    if let Err(e) = &result {
         static RECENT: Mutex<VecDeque<(usize, usize)>> = Mutex::new(VecDeque::new());
         let prior = {
             let mut recent = RECENT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -129,6 +131,7 @@ pub(super) fn empty(at: usize, bytes: usize) {
         );
     }
     slow::spent(On::Memory, began.elapsed());
+    result.is_ok()
 }
 
 /// In place of the console's function for ranges of addresses. The game also says there which processor uses the range and how, which makes no
@@ -535,6 +538,23 @@ mod tests {
             // SAFETY: ranges of this test's.
             unsafe { VirtualFree(at as *mut c_void, 0, MEM_RELEASE) }.unwrap();
         }
+    }
+
+    /// What nobody uses any more goes back, and [`empty`] says so: real pages decommit for real, and are the title's to commit again. (The review of
+    /// PR 1435 asked to see the decommit itself, and not only the marking around it.)
+    #[test]
+    fn pages_that_go_back_say_so_and_come_back() {
+        // SAFETY: a plain allocation, as the pool makes its pages.
+        let at = unsafe { VirtualAlloc(None, 2 * PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+        assert_ne!(at, 0);
+        assert!(is_there(at), "the pages are committed to begin with");
+        assert!(empty(at, 2 * PAGE), "the pages went back to Windows");
+        assert!(!is_there(at), "they are the title's memory no more committed");
+        // SAFETY: the same range, committed again — the pages are the title's to use again.
+        assert_eq!(unsafe { VirtualAlloc(Some(at as *const c_void), PAGE, MEM_COMMIT, PAGE_READWRITE) } as usize, at);
+        assert!(is_there(at));
+        // SAFETY: the whole reservation.
+        unsafe { VirtualFree(at as *mut c_void, 0, MEM_RELEASE) }.unwrap();
     }
 
     #[test]
