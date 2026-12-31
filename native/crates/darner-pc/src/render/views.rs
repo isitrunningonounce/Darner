@@ -1700,7 +1700,10 @@ impl Views {
         if !came {
             let w = waits.fetch_and(!WORTH, Release);
             if n < 12 {
-                tracing::info!("PC renderer: slot {slot} ({w:#x}) was waited for in vain: {}", self.files.said_of(slot));
+                // (Not by this thread: it is in the middle of a list.)
+                let files = self.files.clone();
+                let says = move || tracing::info!("PC renderer: slot {slot} ({w:#x}) was waited for in vain {took} us; a moment later: {}", files.said_of(slot));
+                let _ = std::thread::Builder::new().name("pc-in-vain".into()).spawn(says);
             }
         }
     }

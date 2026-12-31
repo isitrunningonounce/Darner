@@ -66,6 +66,8 @@ const ASIDE_TIDY: Duration = Duration::from_millis(250);
 const ASIDE_MANY: usize = 64;
 /// The books are held for so many entries of the RAM cache at a time while it gets smaller.
 const CLEARED_AT_ONCE: usize = 64;
+/// And for so many textures at a time while they are all gone through for a line of the log.
+const SAID_AT_ONCE: usize = 256;
 /// How many bytes of textures leaving VRAM may wait in VRAM for their snapshot copy at the same time.
 const CAPTURE_PENDING_MAX: u64 = 256 << 20;
 
@@ -2174,18 +2176,21 @@ impl Files {
         Seen::Here { what: shown(&tex, words), coming }
     }
 
-    /// What the books say of the textures a slot shows, for the log.
+    /// What the books say of the textures a slot shows, for the log. All of them are gone through, some ten thousands, and when Windows has put that memory
+    /// away it takes seconds. So the books are held for a few at a time, and whoever draws has another thread ask.
     pub(crate) fn said_of(&self, slot: u32) -> String {
-        let books = self.books();
-        let of = books.all.iter().filter_map(|(_, r)| r.as_deref()).filter_map(|r| r.slots.get(&slot).map(|s| (r, s.0)));
-        let all: Vec<String> = of
-            .map(|(r, turn)| {
+        let mut all: Vec<String> = Vec::new();
+        for first in (0..).step_by(SAID_AT_ONCE) {
+            let books = self.books();
+            let Some(some) = books.all.get(first..).filter(|left| !left.is_empty()) else { break };
+            let of = some.iter().take(SAID_AT_ONCE).filter_map(|(_, r)| r.as_deref()).filter_map(|r| r.slots.get(&slot).map(|s| (r, s.0)));
+            all.extend(of.map(|(r, turn)| {
                 let own = r.own.as_ref().map(|p| format!(", the title's own at {:#x} (again: {}, left: {})", p.address, p.again, p.left));
                 let shown = r.shown.as_ref().map(|t| t.held);
                 let (what, open) = (&r.key[2..10], r.changes.iter().map(|c| (c.first, c.open, c.issued)).collect::<Vec<_>>());
                 format!("turn {turn}, {what:?} shown from {shown:?}, {} on their way, {} came, changes {open:?}{}", r.flying, r.came, own.unwrap_or_default())
-            })
-            .collect();
+            }));
+        }
         if all.is_empty() { "of nobody's".into() } else { all.join("; ") }
     }
 
