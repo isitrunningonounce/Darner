@@ -159,6 +159,8 @@ struct Pair {
 #[derive(Default)]
 struct Going {
     group: Vec<Option<ID3D12CommandList>>,
+    /// The numbers of those lists.
+    names: Vec<u64>,
     ran: Vec<(usize, Vec<u64>)>,
     notes: Vec<(u64, u32)>,
     signalled: u64,
@@ -312,11 +314,10 @@ impl Submission {
                         Ok(list) if kind == card.kind => {
                             super::listing::ran(open.name, which);
                             super::handed::over(open.name);
-                            super::neural::ran(open.name);
-                            super::generate::ran(open.name);
                             super::bundle::HERE.ran(open.name);
                             labels::went("run", which, open.name, 0);
                             g.group.push(Some(list));
+                            g.names.push(open.name);
                             g.ran.push((open.number, open.marks));
                             self.counts.ran[which].fetch_add(1, Relaxed);
                         }
@@ -372,6 +373,12 @@ impl Submission {
         }
         // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
         unsafe { queue.ExecuteCommandLists(&g.group) };
+        // (Not before: the thread that shows a picture takes what these lists wrote as soon as it is told, and a list of its own would reach the
+        // card first. Found by StayPRO.)
+        for name in g.names.drain(..) {
+            super::neural::ran(name);
+            super::generate::ran(name);
+        }
         labels::went("called", which, began.elapsed().as_micros() as u64, g.group.len() as u64);
         g.group.clear();
         self.counts.calls[which].fetch_add(1, Relaxed);
