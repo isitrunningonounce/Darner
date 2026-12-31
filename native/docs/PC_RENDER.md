@@ -1211,7 +1211,13 @@ If next to nothing is there, the engine itself was slow. `DARNER_PC_RENDER_LOOKS
 and when that is late it looks at the stacks of all threads, every eight milliseconds until the picture is there. Each is stopped for some microseconds
 then; in usual frames nobody is, but for one look every three seconds to compare with. The log has the stacks by numbers.
 
-With the same switch the calls into the driver are timed (`slow::begins`): one that takes a millisecond or more has a line of its own, with the programs,
+A stall needs no switch (`render/still.rs`): when the window has shown no new picture for 0.4 s, and again after 4 s, the log gets the stacks of all threads
+at once, how many pipelines are asked for, the card's memory and the PC's, how far the card's queues are, and when the picture goes on, how long it stood. At most six short
+ones a run, a minute apart, and three long ones. `DARNER_STILL=0` leaves it out.
+While the game ends only the second one comes: it shows no more pictures then.
+No more threads are stopped once that has taken 0.25 s, or 2 s for the second report: with no memory left on the PC all of them took up to 11 s.
+
+With the same switch as above the calls into the driver are timed (`slow::begins`): one that takes a millisecond or more has a line of its own, with the programs,
 how long ago their state was made and how often a list had it set. (The first dispatch or draw with a program costs no more than the others, a microsecond,
 measured with 300 of the game's programs that came from disk. What takes long now and then is the driver putting another version of a program in place, one it
 compiled behind our back while the game ran.)
@@ -1329,6 +1335,7 @@ was lost, so the log can still name them then.
 | `DARNER_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
 | `DARNER_PC_RENDER_LATE_FRAMES=<ms>` | the data of every frame is copied so much later (to find work that does not wait for it) |
 | `DARNER_PC_RENDER_LOOKS=1` | while a long frame goes on, the log gets the stacks of all threads ("Long frames") |
+| `DARNER_STILL=0` | the log does not get the stacks of all threads when the picture stands still ("Long frames") |
 | `DARNER_PC_RENDER_KEEP_HEAPS=0` (or `1`) | heaps of the files' textures are emptied and given back under Wine too, as in Windows (`1`: they stay in Windows as well). For a full card on Linux; a card was lost there after it once, so it is for tests |
 | `DARNER_PC_RENDER_BUFFER_HEAP=4` (or `1`) | the buffers' memory comes in heaps of that many MiB, not 1 (4 under Wine and on cards that are not NVIDIA's). For a card that is slow with many small ones |
 | `DARNER_PC_RENDER_WINE_LIMIT=1` | under Wine, vkd3d-proton keeps its limit for the card's memory the processor writes to (a sixteenth of all); without it Darner adds `no_upload_hvv` to `VKD3D_CONFIG` before the first device (`wine.rs`) |
