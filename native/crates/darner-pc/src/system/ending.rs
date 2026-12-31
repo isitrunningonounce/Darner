@@ -196,6 +196,13 @@ extern "system" fn no_longer(number: u64) {
 
 // ---- The end -----------------------------------------------------------------------------------------------------------------------------
 
+static ENDS: AtomicBool = AtomicBool::new(false);
+
+/// Somebody wants the game to end: no more pictures are to be expected.
+pub(crate) fn under_way() -> bool {
+    ENDS.load(Acquire)
+}
+
 /// Ends the game: it is told, its saves go to disk, and the process ends. Returns at once; a second wish changes nothing.
 pub fn end(why: &str) {
     end_then(why, || {});
@@ -203,7 +210,6 @@ pub fn end(why: &str) {
 
 /// The same, and `then` right before the process is gone.
 fn end_then(why: &str, then: impl FnOnce() + Send + 'static) {
-    static ENDS: AtomicBool = AtomicBool::new(false);
     if ENDS.swap(true, AcqRel) {
         return;
     }
