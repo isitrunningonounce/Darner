@@ -28,15 +28,18 @@ struct Pixel
 };
 float depthAt(int2 q)
 {
-    return any(q < 0) || any(q >= int2(gFull)) ? 0.0 : asfloat(world.Load(OFF_FG + (uint(q.y) * gFull.x + uint(q.x)) * 16u));
+    // Negative coordinates become larger than any supported picture.
+    return any(uint2(q) >= gFull) ? 0.0 : asfloat(world.Load(OFF_FG + (uint(q.y) * gFull.x + uint(q.x)) * 16u));
 }
 // The normal of the surface as drawn, from the nearer neighbours' places.
 float3 plane(int2 id, float3 p, float z, float3 n)
 {
     float l = depthAt(id - int2(1, 0)), r = depthAt(id + int2(1, 0)), u = depthAt(id - int2(0, 1)), d = depthAt(id + int2(0, 1));
     bool right = r > 0.0 && (l <= 0.0 || abs(r - z) < abs(l - z)), down = d > 0.0 && (u <= 0.0 || abs(d - z) < abs(u - z));
-    float3 x = right ? viewRay(uint2(id + int2(1, 0))) * r - p : p - viewRay(uint2(id - int2(1, 0))) * l;
-    float3 y = down ? viewRay(uint2(id + int2(0, 1))) * d - p : p - viewRay(uint2(id - int2(0, 1))) * u;
+    float3 across = viewRay(uint2(id + int2(right ? 1 : -1, 0)));
+    float3 vertical = viewRay(uint2(id + int2(0, down ? 1 : -1)));
+    float3 x = right ? across * r - p : p - across * l;
+    float3 y = down ? vertical * d - p : p - vertical * u;
     float3 g = cross(x, y);
     float size = length(g);
     if (!(size > 1e-14) || !isfinite(size)) return n;
