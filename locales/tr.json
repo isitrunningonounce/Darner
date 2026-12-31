@@ -1133,6 +1133,7 @@
         "look.basic.cost_high": "Yüksek maliyet",
         "look.basic.cost_medium": "Orta maliyet",
         "look.basic.cost_low": "Düşük maliyet",
+        "look.fsr_version": "Çalışan FSR sürümü: {0}",
         "look.basic.dlss5_note": "İsteğe bağlı nöral işleme için DLSS'i seçip DLSS 5 sekmesini kullanın.",
         "look.basic.more": "Diğer işlemler",
         "look.basic.more.about": "Ayar danışmanını, profilleri, geçmişi ve diğer araçları açar.",

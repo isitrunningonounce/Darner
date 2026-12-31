@@ -243,9 +243,10 @@ impl Facts {
         parts.push(meters);
         if look.has(Part::Picture) {
             let [w, h] = self.made.output;
-            let name = self.made.upscaler.map_or(t("perf.upscaler.own"), |(name, _)| name);
-            let (upscaler, missing) = reconstruction(&self.made.reconstruction, name);
+            let name = self.upscaler();
+            let (upscaler, missing) = reconstruction(&self.made.reconstruction, &name);
             let mut rows = vec![metric(t("perf.upscaler"), upscaler, if missing { theme::AMBER } else { theme::CYAN }), metric(t("perf.output"), format!("{w} \u{d7} {h}"), theme::TEXT)];
+            rows.extend(self.generation());
             // (While some are being made, stutter and missing things come from that.)
             rows.extend((n.waiting > 0).then(|| metric(t("perf.shaders"), tf("panel.queued", &[&n.waiting]), theme::AMBER)));
             parts.push(rows);
@@ -255,6 +256,20 @@ impl Facts {
         }
         parts.retain(|rows| !rows.is_empty());
         Stats { rows: parts.join(&Row::Divider), ..Stats::default() }
+    }
+
+    /// What enlarges the picture; FSR with the version its library says it runs.
+    fn upscaler(&self) -> String {
+        match (self.made.upscaler, &self.made.fsr_version) {
+            (Some(("FSR", _)), Some(version)) => format!("FSR {version}"),
+            (Some((name, _)), _) => name.to_owned(),
+            (None, _) => t("perf.upscaler.own").to_owned(),
+        }
+    }
+
+    /// FSR's frame generation with its version, while it is there.
+    fn generation(&self) -> Option<Row> {
+        self.made.fg_version.as_ref().map(|version| metric(t("perf.frame_gen"), format!("FSR {version}"), theme::CYAN))
     }
 
     fn stats(&self, look: &Look) -> Stats {
@@ -290,9 +305,10 @@ impl Facts {
             if self.made.output != self.size {
                 rows.push(metric(t("perf.window"), size(self.size), theme::MUTED));
             }
-            let (name, plain) = self.made.upscaler.map_or((t("perf.upscaler.own"), theme::MUTED), |(name, _)| (name, theme::CYAN));
-            let (upscaler, missing) = reconstruction(&self.made.reconstruction, name);
+            let (name, plain) = (self.upscaler(), if self.made.upscaler.is_some() { theme::CYAN } else { theme::MUTED });
+            let (upscaler, missing) = reconstruction(&self.made.reconstruction, &name);
             rows.push(metric(t("perf.upscaler"), upscaler, if missing { theme::AMBER } else { plain }));
+            rows.extend(self.generation());
             let reflex = [t("perf.off"), t("perf.on"), t("perf.reflex.boost"), t("panel.reflex_rests")][usize::from(self.made.reflex.min(render::reflex::RESTING))];
             rows.push(metric(t("perf.reflex"), reflex.into(), on(self.made.reflex > 0)));
             rows.push(if self.made.rays {

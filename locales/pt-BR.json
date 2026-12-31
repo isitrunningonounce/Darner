@@ -1132,6 +1132,7 @@
         "look.basic.cost_high": "Custo alto",
         "look.basic.cost_medium": "Custo médio",
         "look.basic.cost_low": "Custo baixo",
+        "look.fsr_version": "Versão do FSR em uso: {0}",
         "look.basic.dlss5_note": "Selecione DLSS e use a aba DLSS 5 para a renderização neural opcional.",
         "look.basic.more": "Mais ações",
         "look.basic.more.about": "Abre o assistente de configurações, os perfis, o histórico e outras ferramentas.",

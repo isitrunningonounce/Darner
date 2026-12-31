@@ -14,7 +14,7 @@ fn facts() -> Facts {
         size: [2560, 1440],
         model: "Xbox Series X",
         build: "v2026.12.23.01",
-        made: Made { output: [2560, 1440], upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true, reconstruction: State::Off },
+        made: Made { output: [2560, 1440], upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true, reconstruction: State::Off, fsr_version: None, fg_version: None },
         each: Some(Each { draws: 5312.0, late: 0.0, held }),
         reflex: Some(37.4),
         pipelines: 8421,
@@ -31,6 +31,17 @@ fn facts() -> Facts {
 
 fn values(rows: &[Row]) -> Vec<(&str, &str)> {
     rows.iter().filter_map(|r| if let Row::Metric { label, value, .. } = r { Some((*label, value.as_str())) } else { None }).collect()
+}
+
+#[test]
+fn fsr_says_its_versions_and_the_others_none() {
+    let mut facts = facts();
+    assert_eq!((facts.upscaler(), facts.generation().is_none()), ("DLSS".to_owned(), true));
+    facts.made.fsr_version = Some("4.1.2".to_owned());
+    assert_eq!(facts.upscaler(), "DLSS", "FSR was there before it");
+    facts.made.upscaler = Some(("FSR", [1704, 960]));
+    facts.made.fg_version = Some("3.1.6".to_owned());
+    assert_eq!((facts.upscaler(), facts.generation().is_some()), ("FSR 4.1.2".to_owned(), true));
 }
 
 #[test]

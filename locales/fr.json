@@ -1136,6 +1136,7 @@
         "look.basic.cost_high": "Coût élevé",
         "look.basic.cost_medium": "Coût moyen",
         "look.basic.cost_low": "Coût faible",
+        "look.fsr_version": "Version de FSR active : {0}",
         "look.basic.dlss5_note": "Choisissez DLSS et utilisez l’onglet DLSS 5 pour le rendu neuronal facultatif.",
         "look.basic.more": "Autres actions",
         "look.basic.more.about": "Ouvre le conseiller de réglages, les profils, l’historique et d’autres outils.",

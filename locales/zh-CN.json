@@ -1136,6 +1136,7 @@
         "look.basic.cost_high": "开销高",
         "look.basic.cost_medium": "开销中等",
         "look.basic.cost_low": "开销低",
+        "look.fsr_version": "正在运行的 FSR 版本：{0}",
         "look.basic.dlss5_note": "选择 DLSS，然后在“DLSS 5”标签页中使用可选的神经渲染。",
         "look.basic.more": "更多操作",
         "look.basic.more.about": "打开设置顾问、配置档案、历史记录和其他工具。",

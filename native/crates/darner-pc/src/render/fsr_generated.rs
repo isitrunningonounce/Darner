@@ -281,6 +281,7 @@ impl Drop for Generation {
         if said != 0 {
             tracing::warn!("frame generation: FSR's does not go ({said})");
         }
+        VERSION_THERE.gone();
     }
 }
 
@@ -326,6 +327,13 @@ fn rows(between: Option<[Edge; 2]>, [wide, high]: [u32; 2]) -> [i32; 4] {
     [0, top as i32, wide as i32, (bottom - top) as i32]
 }
 
+static VERSION_THERE: super::Versions = super::Versions::none();
+
+/// The version that runs, as the library calls it; none while nothing is made.
+pub(super) fn active_version() -> Option<String> {
+    VERSION_THERE.now()
+}
+
 /// What one frame's picture is made of.
 pub(in super::super) struct Work<'a> {
     pub(in super::super) swap_chain: *mut c_void,
@@ -367,6 +375,7 @@ impl Generation {
             (library.query)(&mut context, &mut provider.header) == 0
         };
         let name = text(if named { provider.name } else { std::ptr::null() });
+        VERSION_THERE.made((named && name != "?").then(|| name.clone()));
         tracing::info!("frame generation: FSR's is made for {of:?}, marks {marks:#x}: {name}, {} MB of the card's memory", bytes[0] >> 20);
         Ok(made)
     }

@@ -1135,6 +1135,7 @@
         "look.basic.cost_high": "負擔高",
         "look.basic.cost_medium": "負擔中等",
         "look.basic.cost_low": "負擔低",
+        "look.fsr_version": "執行中的 FSR 版本：{0}",
         "look.basic.dlss5_note": "選擇 DLSS，然後在「DLSS 5」分頁中使用選用的神經算繪。",
         "look.basic.more": "更多操作",
         "look.basic.more.about": "開啟設定顧問、設定檔、歷史記錄和其他工具。",

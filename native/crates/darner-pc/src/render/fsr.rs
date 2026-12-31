@@ -204,10 +204,49 @@ struct Library {
 }
 
 static FSR: OnceLock<Library> = OnceLock::new();
+static VERSION_THERE: Versions = Versions::none();
+
+/// What a library calls the version that runs, while anything made with it is there.
+struct Versions(std::sync::Mutex<(u32, Option<String>)>);
+
+impl Versions {
+    const fn none() -> Versions {
+        Versions(std::sync::Mutex::new((0, None)))
+    }
+
+    /// One more is there. The name is the newest one's.
+    fn made(&self, name: Option<String>) {
+        let mut there = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *there = (there.0 + 1, name);
+    }
+
+    /// One is gone. (The new one is often made before the old one goes.)
+    fn gone(&self) {
+        let mut there = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        there.0 = there.0.saturating_sub(1);
+        if there.0 == 0 {
+            there.1 = None;
+        }
+    }
+
+    fn now(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).1.clone()
+    }
+}
 
 /// Whether FSR is to be had.
 pub(super) fn there() -> bool {
     FSR.get().is_some()
+}
+
+/// The version of FSR's upscaler that runs, as its library calls it.
+pub(crate) fn active_version() -> Option<String> {
+    VERSION_THERE.now()
+}
+
+/// The version of FSR's frame generation that runs, as its library calls it.
+pub(crate) fn active_fg_version() -> Option<String> {
+    generated::active_version()
 }
 
 /// Loads the library of `folder`: what it can be called by, and its file.
@@ -359,6 +398,7 @@ impl Drop for Context {
     fn drop(&mut self) {
         // SAFETY: made by the library, and nobody uses it any more.
         unsafe { (self.library.destroy)(&mut self.made, std::ptr::null()) };
+        VERSION_THERE.gone();
     }
 }
 
@@ -413,7 +453,9 @@ impl Context {
         let mut provider = Provider { header: alone(PROVIDER), id: 0, name: std::ptr::null() };
         // SAFETY: the context just made, and a place for the answer.
         let named = unsafe { (library.query)(&mut context.made, &mut provider.header) } == 0;
-        tracing::info!("FSR: made for at most {:?} to {:?}, marks {:#x}: {}", engine.most, engine.output, engine.flags, text(if named { provider.name } else { std::ptr::null() }));
+        let provider_name = text(if named { provider.name } else { std::ptr::null() });
+        VERSION_THERE.made((named && provider_name != "?").then(|| provider_name.clone()));
+        tracing::info!("FSR: made for at most {:?} to {:?}, marks {:#x}: {}", engine.most, engine.output, engine.flags, provider_name);
         Ok(context)
     }
 

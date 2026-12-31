@@ -1132,6 +1132,7 @@
         "look.basic.cost_high": "Vysoká náročnost",
         "look.basic.cost_medium": "Střední náročnost",
         "look.basic.cost_low": "Nízká náročnost",
+        "look.fsr_version": "Běžící verze FSR: {0}",
         "look.basic.dlss5_note": "Vyberte DLSS a na kartě DLSS 5 zapněte volitelné neuronové vykreslování.",
         "look.basic.more": "Další akce",
         "look.basic.more.about": "Otevře poradce nastavení, profily, historii a další nástroje.",

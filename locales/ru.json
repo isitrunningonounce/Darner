@@ -1130,6 +1130,7 @@
     "look.basic.cost_high": "Высокая нагрузка",
     "look.basic.cost_medium": "Средняя нагрузка",
     "look.basic.cost_low": "Низкая нагрузка",
+    "look.fsr_version": "Работающая версия FSR: {0}",
     "look.basic.dlss5_note": "Выберите DLSS и откройте вкладку DLSS 5 для необязательного нейронного рендеринга.",
     "look.basic.more": "Другие действия",
     "look.basic.more.about": "Открывает помощник по настройкам, профили, историю и другие инструменты.",
