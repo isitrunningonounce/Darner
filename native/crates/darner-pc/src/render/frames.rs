@@ -195,17 +195,31 @@ fn too_fast(before: u32, now: u32, gone: Duration) -> Option<f64> {
     (MORE..MOST).contains(&times).then_some(times)
 }
 
-/// What the log says of it since the last time it was asked, `gone` ago.
-fn speed(gone: Duration) -> String {
+/// How fast the game's time went if it was too slow for want of frames: `frames` of the engine's own in that time. One frame puts its clock on by a
+/// fifteenth of a second at most (the title's own rule), so with fewer than fifteen a second all goes in slow motion, whatever is made in between
+/// them. `None` as well where it stood or went slower than that alone makes it: a menu, a film, the slow motion the player asked for.
+fn too_slow(before: u32, now: u32, frames: u32, gone: Duration) -> Option<f64> {
+    const MOST_A_FRAME: f64 = 1.0 / 15.0;
+    if gone.is_zero() {
+        return None;
+    }
+    let allowed = f64::from(frames) * MOST_A_FRAME / gone.as_secs_f64();
+    let times = f64::from(now.wrapping_sub(before)) / 1000.0 / gone.as_secs_f64();
+    (allowed < 0.97 && (allowed * 0.9..allowed * 1.1).contains(&times)).then_some(times)
+}
+
+/// What the log says of it since the last time it was asked, `gone` ago and `frames` of the engine's own.
+fn speed(frames: u32, gone: Duration) -> String {
     /// The clock then, and one above it once it was read.
     static BEFORE: AtomicU64 = AtomicU64::new(0);
     let Some(now) = game_time() else { return String::new() };
     let before = BEFORE.swap(u64::from(now) + 1, Relaxed);
-    let fast = before.checked_sub(1).and_then(|before| too_fast(before as u32, now, gone)).filter(|_| world_drawn());
-    fast.map_or(String::new(), |times| {
+    let Some(before) = before.checked_sub(1).map(|before| before as u32).filter(|_| world_drawn()) else { return String::new() };
+    if let Some(times) = too_fast(before, now, gone) {
         let limit = most().map_or("no limit".to_owned(), |n| format!("a limit of {n} fps"));
-        format!("; THE GAME'S TIME RAN {times:.2} TIMES AS FAST AS IT SHOULD, with {limit}")
-    })
+        return format!("; THE GAME'S TIME RAN {times:.2} TIMES AS FAST AS IT SHOULD, with {limit}");
+    }
+    too_slow(before, now, frames, gone).map_or(String::new(), |times| format!("; SLOW MOTION: the game's time ran at {times:.2} of its speed, as it does below 15 fps of its own"))
 }
 
 /// How long one takes lately (nought: nobody knows yet).
@@ -253,7 +267,7 @@ pub(super) fn shown() {
         let memory = super::card::memory();
         super::sum_up::card(memory);
         let all = with_generated().map_or(String::new(), |n| format!("; {n} fps with generated ones"));
-        let speed = speed(past.gone);
+        let speed = speed(past.frames, past.gone);
         tracing::info!("{past}{all}{speed}{}", memory.map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory))));
         slow.iter().for_each(|long| tracing::info!("{long}"));
         let mut times: Vec<_> = SHOWN.back().take(past.frames as usize).map(ms).collect();
@@ -390,6 +404,20 @@ mod tests {
         assert_eq!([too_fast(9000, 1000, five), too_fast(1000, 900_000, five), too_fast(0, 10, Duration::ZERO)], [None; 3]);
         // It begins again at nought.
         assert_eq!(too_fast(u32::MAX - 999, 6500, five).map(|t| (t * 100.0).round() as u32), Some(150));
+    }
+
+    #[test]
+    fn a_game_with_too_few_frames_goes_in_slow_motion() {
+        let five = Duration::from_secs(5);
+        let times = |frames: u32, ms: u32| too_slow(1000, 1000 + ms, frames, five).map(|t| (t * 100.0).round() as u32);
+        // Ten and twelve frames a second, each a fifteenth of a second for the game.
+        assert_eq!([times(50, 3333), times(60, 4000)], [Some(67), Some(80)]);
+        // Fifteen are enough, and thirty.
+        assert_eq!([times(75, 5000), times(150, 5000)], [None; 2]);
+        // Ten a second in a menu, in the player's slow motion, and with a clock that was put back.
+        assert_eq!([times(50, 0), times(50, 1000)], [None; 2]);
+        assert_eq!(too_slow(9000, 1000, 50, five), None);
+        assert_eq!(too_slow(0, 10, 1, Duration::ZERO), None);
     }
 
     #[test]
