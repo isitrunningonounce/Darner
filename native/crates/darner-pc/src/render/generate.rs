@@ -401,7 +401,7 @@ pub(super) struct Said {
 pub(super) struct Copies {
     pub(super) depth: ID3D12Resource,
     pub(super) vectors: ID3D12Resource,
-    pub(super) of: [(u64, u32, i32); 2],
+    pub(super) of: [(u64, u32, i32, u16, u16); 2],
 }
 
 #[cfg(test)]
@@ -530,7 +530,7 @@ pub(super) fn plain([width, height]: [u32; 2], format: DXGI_FORMAT, flags: D3D12
 fn copies(device: &ID3D12Device, depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Result<Arc<Copies>, String> {
     // SAFETY: plain questions about live textures.
     let descs = [depth, vectors].map(|t| unsafe { t.GetDesc() });
-    let of = descs.map(|d| (d.Width, d.Height, d.Format.0));
+    let of = descs.map(|d| (d.Width, d.Height, d.Format.0, d.MipLevels, d.DepthOrArraySize));
     let mut now = held(&COPIES);
     if let Some(copies) = now.as_ref().filter(|c| c.of == of) {
         return Ok(copies.clone());

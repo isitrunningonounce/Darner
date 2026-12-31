@@ -224,7 +224,7 @@ fn a_full_card_is_a_warning_and_no_failure() {
 
 #[test]
 fn pictures_the_engine_makes_anew_are_seen_once() {
-    let [balanced, quality] = [[(1992, 832, 40), (1992, 832, 34)], [(2296, 960, 40), (2296, 960, 34)]];
+    let [balanced, quality] = [[(1992, 832, 40, 1, 1), (1992, 832, 34, 1, 1)], [(2296, 960, 40, 1, 1), (2296, 960, 34, 1, 1)]];
     let mut pictures = Pictures::default();
     // (The first are no change.)
     assert!(!pictures.change(1, None) && !pictures.change(1, Some(quality)) && !pictures.change(1, Some(quality)));

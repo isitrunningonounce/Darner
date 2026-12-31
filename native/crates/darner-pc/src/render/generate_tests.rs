@@ -195,7 +195,7 @@ const SAID: Said =
 fn inputs_reach_the_present_after_their_list_and_keep_a_reset() {
     let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
     let one = || texture(&gpu.device, &plain([64, 32], DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE)).unwrap();
-    let copies = Arc::new(Copies { depth: one(), vectors: one(), of: [(64, 32, 34); 2] });
+    let copies = Arc::new(Copies { depth: one(), vectors: one(), of: [(64, 32, 34, 1, 1); 2] });
     let inputs = |x: f32, reset| Inputs { copies: copies.clone(), said: Said { reset, jitter: [x, 0.0], ..SAID }, view: None, consumed: Default::default() };
     let mut way = Way { pending: Vec::new(), ran: None };
     let x = |i: &Option<Inputs>| i.as_ref().map(|i| (i.said.jitter[0], i.said.reset));

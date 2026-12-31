@@ -773,7 +773,7 @@ impl Calm {
 }
 
 /// The width, height and format of a frame's depth and movements ([`Copies::of`]).
-type Of = [(u64, u32, i32); 2];
+type Of = [(u64, u32, i32, u16, u16); 2];
 
 /// What the engine's pictures were at the last present: how often it had begun with its upscaler ([`super::dlss::begun`]), and the sizes of the
 /// textures pictures are made of. (Not of the part that is drawn: that may change with each frame.)
@@ -1159,9 +1159,10 @@ impl State {
             let mut said = abi::DlssgState::default();
             // SAFETY: a structure to fill.
             let code = unsafe { (f.get_state)(&abi::ViewportHandle::new(0), &mut said, std::ptr::null()) };
-            self.most.number = if code == abi::RESULT_OK { said.num_frames_to_generate_max.clamp(1, generate::MOST) } else { 1 };
+            // (A warning that the card's memory is short still fills the structure.)
+            self.most.number = if fine(code) { said.num_frames_to_generate_max.clamp(1, generate::MOST) } else { 1 };
             MOST.store(self.most.number, Relaxed);
-            self.can_wait = code == abi::RESULT_OK && said.is_vsync_support_available == abi::TRUE;
+            self.can_wait = fine(code) && said.is_vsync_support_available == abi::TRUE;
             tracing::info!("Streamline: it makes up to {} pictures for each of the engine's here, which {} wait for the screen's refresh ({})", self.most.number, if self.can_wait { "can" } else { "cannot" }, abi::result_name(code));
             if first {
                 tries(|t| t.pictures += 1);
