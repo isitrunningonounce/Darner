@@ -444,7 +444,7 @@ pub(super) fn ask_for_room(memory: u64) {
             }
             crate::advice::driver_keeps_little_room();
             tracing::warn!(
-            "PC renderer: the driver should keep more room for this program's programs, and only an administrator may say so ({why}): start it as administrator once, or put \
+            "PC renderer: the driver should keep more room for this program's programs, and only an administrator may say so ({why}): F1 > Memory > NVIDIA shader heap asks for that, or put \
              {ENOUGH:#010x} into setting {SETTING:#010x} of its profile"
             );
         }

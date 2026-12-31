@@ -17,8 +17,8 @@ pub(crate) fn driver_profile(name: String) {
 
 /// The notice names the profile the driver goes by: a player who set the value may have done so in another one. (How much there is stands in the log.)
 fn little_room(profile: Option<&str>) -> String {
-    let named = profile.map(|name| format!(" in its profile \"{}\"", name.chars().take(32).collect::<String>())).unwrap_or_default();
-    format!("Its room for shaders{named} is small. Start the game as administrator once.")
+    let named = profile.map(|name| format!(" in its profile \"{}\"", name.chars().take(24).collect::<String>())).unwrap_or_default();
+    format!("Its room for shaders{named} is small. Raise it: F1 > Memory > NVIDIA shader heap.")
 }
 
 pub(crate) fn driver_keeps_little_room() {
@@ -112,9 +112,9 @@ mod tests {
 
     #[test]
     fn little_room_names_the_profile_the_driver_goes_by() {
-        assert_eq!(little_room(Some("Some game")), "Its room for shaders in its profile \"Some game\" is small. Start the game as administrator once.");
+        assert_eq!(little_room(Some("Some game")), "Its room for shaders in its profile \"Some game\" is small. Raise it: F1 > Memory > NVIDIA shader heap.");
         assert!(little_room(Some(&"x".repeat(2000))).len() < 120);
-        assert_eq!(little_room(None), "Its room for shaders is small. Start the game as administrator once.");
+        assert_eq!(little_room(None), "Its room for shaders is small. Raise it: F1 > Memory > NVIDIA shader heap.");
     }
 
     #[test]
