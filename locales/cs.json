@@ -1416,7 +1416,7 @@
         "preload.start.quit": "Předkompilace se ukončila. Hotové výsledky zůstanou uložené. Hra se nespustí.",
         "setting.alpha_transmission.about": "Kvalita průchodu světla tenkými povrchy, například listím nebo látkou.",
         "setting.alpha_transmission.label": "Průchod světla tenkými povrchy",
-        "setting.async_compute_enabled.about": "Umožní hře pracovat v asynchronní výpočetní frontě. Funguje jen s „Vlákna pro záznam příkazů“ na 5 podle hry: s více, jak to nastavuje Darner, zůstává fronta vypnutá.",
+        "setting.async_compute_enabled.about": "Nechá kartu počítat souběžně s kreslením. Výchozí: zapnuto u karet NVIDIA s více než 8 GB a s ray tracingem. Zap.: i u karet NVIDIA s 8 GB, zabere o něco více jejich paměti. Ostatní karty: jen když jsou záznamová vlákna na 5 hry.",
         "setting.async_compute_enabled.label": "Asynchronní výpočty",
         "setting.bvh_quality.about": "Kvalita akceleračních struktur pro sledování paprsků.",
         "setting.bvh_quality.label": "Kvalita struktur pro sledování paprsků",

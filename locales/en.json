@@ -1465,7 +1465,7 @@
         "preload.start.quit": "The preload was stopped; what it made is kept. Not starting the game.",
         "setting.alpha_transmission.about": "Quality of light through thin surfaces (leaves, cloth).",
         "setting.alpha_transmission.label": "Light through thin surfaces",
-        "setting.async_compute_enabled.about": "Lets the game work on its asynchronous compute queue. Does something only with Recording threads at the game's 5: with more, as Darner sets it, the queue stays off.",
+        "setting.async_compute_enabled.about": "Lets the card compute beside the drawing. Default: on with NVIDIA cards of more than 8 GB and ray tracing. On: also with NVIDIA cards of 8 GB, which takes a little more of their memory. Other cards: only with Recording threads at the game's 5.",
         "setting.async_compute_enabled.label": "Asynchronous compute",
         "setting.bvh_quality.about": "Quality of the ray-tracing structures.",
         "setting.bvh_quality.label": "Ray-tracing structure quality",

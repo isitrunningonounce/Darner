@@ -1419,7 +1419,7 @@
         "preload.start.quit": "Ön yükleme durduruldu; oluşturdukları korunur. Oyun başlatılmıyor.",
         "setting.alpha_transmission.about": "İnce yüzeylerden (yaprak, kumaş) geçen ışık kalitesi.",
         "setting.alpha_transmission.label": "İnce yüzey ışığı",
-        "setting.async_compute_enabled.about": "Oyunun eşzamansız hesaplama kuyruğunu kullanmasına izin verir. Yalnızca \"Kayıt iş parçacıkları\" oyunun değeri olan 5'teyken işe yarar: Darner'ın ayarladığı gibi daha fazlasında kuyruk kapalı kalır.",
+        "setting.async_compute_enabled.about": "Kartın çizim yaparken aynı anda hesaplama yapmasını sağlar. Varsayılan: 8 GB’tan fazla belleği olan NVIDIA kartlarda ve ışın izlemeyle açık. Açık: 8 GB’lık NVIDIA kartlarda da çalışır, belleklerini biraz daha fazla kullanır. Diğer kartlar: yalnızca kayıt iş parçacıkları oyunun 5’indeyken.",
         "setting.async_compute_enabled.label": "Eşzamansız hesaplama",
         "setting.bvh_quality.about": "Işın izleme yapılarının kalitesi.",
         "setting.bvh_quality.label": "Işın izleme yapısı",

@@ -1,4 +1,5 @@
-//! The engine's own asynchronous compute beside eight recording threads: `DARNER_PARALLEL_COMPUTE=1`.
+//! The engine's own asynchronous compute beside eight recording threads: by default on NVIDIA's cards with more than 8 GB and with ray tracing.
+//! `DARNER_PARALLEL_COMPUTE=0`, or the row "Asynchronous compute" on Off, leaves it out; `1`, or On, takes it on smaller cards of NVIDIA's too.
 //!
 //! With it each recording thread has a second context, for the card's compute queues. The build counts on five such threads and the render
 //! thread, so with more ([`super::threads`]) it was turned off. What it has a fixed number of, and what is done about each:
@@ -187,28 +188,40 @@ larp_word_mark_r9:
     words = sym WORDS,
 );
 
-/// Whether it is on: asked for, the card that draws is NVIDIA's, and rays find something. It was measured on those cards alone; on others the engine's
-/// switch for its compute queue stays off, as it is without this, and whatever relies on that queue being idle there can go on doing so. Without rays
+/// Whether it is on: the card that draws is NVIDIA's, rays find something, and the card has more than 8 GB, unless the player says yes or no. It was
+/// measured on those cards alone (1.0 to 1.5 ms less for a frame at 2560x1440 on two PCs, for up to 170 MiB more of the card's memory); on others the
+/// engine's switch for its compute queue stays off, and whatever relies on that queue being idle there can go on doing so. Without rays
 /// the light estimate (`render/estimate.rs`) stands in for them, whose passes behind the engine's programs share their buffers: on one queue they
 /// come one after the other. The card and the settings have to be there ([`crate::render::rays`]).
 pub(super) fn asked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let said = std::env::var("DARNER_PARALLEL_COMPUTE").ok();
-        let on = is_for(said.as_deref(), || crate::render::card_is_nvidias() && crate::render::rays());
-        if !on && said.as_deref().is_some_and(is_yes) {
+        let said = said(std::env::var("DARNER_PARALLEL_COMPUTE").ok().as_deref(), crate::settings::async_compute());
+        let fits = crate::render::card_is_nvidias() && crate::render::rays();
+        let on = is_for(said, fits, crate::render::limit::of(crate::render::card_memory()));
+        if !on && said == Some(true) {
             tracing::info!("parallel compute: only on NVIDIA's cards and with ray tracing, so it stays off");
+        } else if !on && said == Some(false) && fits {
+            tracing::info!("parallel compute: off, as the settings say");
         }
         on
     })
 }
 
-fn is_yes(said: &str) -> bool {
-    said.trim() == "1"
+/// What the player says: the variable, or else the row.
+fn said(variable: Option<&str>, row: Option<bool>) -> Option<bool> {
+    match variable.map(str::trim) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => row,
+    }
 }
 
-fn is_for(said: Option<&str>, fits: impl FnOnce() -> bool) -> bool {
-    said.is_some_and(is_yes) && fits()
+/// `fits`: the card and the settings are those it was made for. `memory`: the card's, in bytes (0: nobody knows).
+fn is_for(said: Option<bool>, fits: bool, memory: u64) -> bool {
+    /// (Cards of 8 GB say a little less or more than that.)
+    const SMALL: u64 = (8 * 1024 + 512) << 20;
+    fits && said.unwrap_or(memory > SMALL)
 }
 
 /// The bytes of all rows of a state record for one part of its texture. Behind the rows of all parts lies the clear value.
@@ -337,11 +350,13 @@ mod tests {
     }
 
     #[test]
-    fn only_who_asks_for_it_where_it_fits_has_it() {
-        assert!(is_for(Some(" 1 "), || true));
-        assert!(!is_for(Some("1"), || false), "another maker's card, or no rays");
-        assert!(!is_for(Some("0"), || true) && !is_for(Some(""), || true));
-        assert!(!is_for(None, || unreachable!("nobody asked, so no card is looked at")));
+    fn large_cards_have_it_unless_the_player_says_no() {
+        const GB: u64 = 1 << 30;
+        assert!(is_for(None, true, 12 * GB) && is_for(None, true, 10 * GB));
+        assert!(!is_for(None, true, 8 * GB) && !is_for(None, true, 8188 << 20) && !is_for(None, true, 0), "small, or nobody knows");
+        assert!(!is_for(None, false, 24 * GB) && !is_for(Some(true), false, 24 * GB), "another maker's card, or no rays");
+        assert!(is_for(Some(true), true, 8 * GB) && !is_for(Some(false), true, 24 * GB));
+        assert_eq!([said(Some(" 1 "), Some(false)), said(Some("0"), Some(true)), said(Some(""), Some(false)), said(None, Some(true)), said(None, None)], [Some(true), Some(false), Some(false), Some(true), None]);
     }
 
     #[test]

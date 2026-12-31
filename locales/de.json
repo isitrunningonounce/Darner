@@ -1422,7 +1422,7 @@
         "preload.start.quit": "Das Vorladen wurde angehalten; was es erstellt hat, bleibt. Das Spiel startet nicht.",
         "setting.alpha_transmission.about": "Qualität des Lichts durch dünne Oberflächen (Blätter, Stoff).",
         "setting.alpha_transmission.label": "Lichtdurchlässigkeit",
-        "setting.async_compute_enabled.about": "Lässt das Spiel auf seiner asynchronen Compute-Queue arbeiten. Wirkt nur, wenn „Aufzeichnungs-Threads“ auf den 5 des Spiels steht: Mit mehr, wie Darner es vorgibt, bleibt die Queue aus.",
+        "setting.async_compute_enabled.about": "Lässt die Karte neben dem Zeichnen rechnen. Standard: an bei NVIDIA-Karten mit mehr als 8 GB und Raytracing. An: auch bei NVIDIA-Karten mit 8 GB, braucht etwas mehr von deren Speicher. Andere Karten: nur mit „Aufzeichnungs-Threads“ auf den 5 des Spiels.",
         "setting.async_compute_enabled.label": "Asynchrones Compute",
         "setting.bvh_quality.about": "Qualität der Raytracing-Strukturen.",
         "setting.bvh_quality.label": "Raytracing-Struktur",

@@ -518,7 +518,12 @@ pub(crate) fn wanted(target: Target) -> Option<f64> {
 
 /// The player wants nothing on the engine's async compute queues (`async_compute_enabled`; without a choice the engine keeps them).
 pub(crate) fn no_async_compute() -> bool {
-    state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == "async_compute_enabled")?.value()) == Some(0.0)
+    async_compute() == Some(false)
+}
+
+/// What the player chose for them, if anything.
+pub(crate) fn async_compute() -> Option<bool> {
+    state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == "async_compute_enabled")?.value()).map(|v| v != 0.0)
 }
 
 /// Whether one of the engine's effects of the screen stays.

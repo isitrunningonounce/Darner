@@ -1418,7 +1418,7 @@
         "preload.start.quit": "Pré-carregamento interrompido; o progresso foi salvo. O jogo não será iniciado.",
         "setting.alpha_transmission.about": "Qualidade da luz atravessando superfícies finas (folhas, tecidos).",
         "setting.alpha_transmission.label": "Luz em superfícies finas",
-        "setting.async_compute_enabled.about": "Permite que o jogo use computação assíncrona na GPU. Só funciona com Threads de gravação em “As 5 do jogo”; acima disso fica desligada.",
+        "setting.async_compute_enabled.about": "Permite que a placa calcule enquanto desenha. Padrão: ligado em placas NVIDIA com mais de 8 GB e ray tracing. Ligado: também em placas NVIDIA de 8 GB, usando um pouco mais da memória delas. Outras placas: só com as threads de gravação nas 5 do jogo.",
         "setting.async_compute_enabled.label": "Computação assíncrona",
         "setting.bvh_quality.about": "Qualidade das estruturas internas de Ray Tracing (BVH).",
         "setting.bvh_quality.label": "Qualidade das estruturas RT",

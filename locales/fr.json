@@ -1422,7 +1422,7 @@
         "preload.start.quit": "Le préchargement a été arrêté ; ce qu'il a créé est conservé. Le jeu ne démarre pas.",
         "setting.alpha_transmission.about": "Qualité de la lumière traversant les surfaces fines (feuilles, tissu).",
         "setting.alpha_transmission.label": "Lumière surfaces fines",
-        "setting.async_compute_enabled.about": "Laisse le jeu utiliser sa file de calcul asynchrone. N'a d'effet qu'avec « Threads d'enregistrement » sur les 5 du jeu : avec plus, comme Darner le règle, la file reste coupée.",
+        "setting.async_compute_enabled.about": "Laisse la carte calculer pendant qu'elle dessine. Par défaut : activé sur les cartes NVIDIA de plus de 8 Go avec ray tracing. Activé : aussi sur les cartes NVIDIA de 8 Go, avec un peu plus de leur mémoire. Autres cartes : seulement avec les threads d'enregistrement sur les 5 du jeu.",
         "setting.async_compute_enabled.label": "Calcul asynchrone",
         "setting.bvh_quality.about": "Qualité des structures de ray tracing.",
         "setting.bvh_quality.label": "Structure ray tracing",

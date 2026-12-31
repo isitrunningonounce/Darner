@@ -1419,7 +1419,7 @@
         "preload.start.quit": "Il precaricamento è stato fermato; ciò che ha creato resta. Il gioco non viene avviato.",
         "setting.alpha_transmission.about": "Qualità della luce attraverso superfici sottili (foglie, tessuto).",
         "setting.alpha_transmission.label": "Luce attraverso superfici sottili",
-        "setting.async_compute_enabled.about": "Permette al gioco di usare la sua coda di calcolo asincrona. Ha effetto solo con \"Thread di registrazione\" sui 5 del gioco: con di più, come imposta Darner, la coda resta spenta.",
+        "setting.async_compute_enabled.about": "Fa calcolare la scheda mentre disegna. Predefinito: attivo con schede NVIDIA da più di 8 GB e ray tracing. Acceso: anche con schede NVIDIA da 8 GB, usando un po’ più della loro memoria. Altre schede: solo con i thread di registrazione sui 5 del gioco.",
         "setting.async_compute_enabled.label": "Calcolo asincrono",
         "setting.bvh_quality.about": "Qualità delle strutture di ray tracing.",
         "setting.bvh_quality.label": "Qualità delle strutture di ray tracing",
