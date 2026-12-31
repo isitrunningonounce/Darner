@@ -36,6 +36,71 @@ cbuffer UserData : register(b0, space0)
     uint4 ud[2];
 };
 
+// With DARNER_PACK_TABLES (the native renderer's pack): the views, constants and raw buffers at the registers `940c2635dc1312f4.compute.tabled`
+// names, bound by the root signature; the words of how early a raw view begins are in a user-data dword, two bits each: a root view's from the
+// lowest up, a table's from the highest down.
+#ifdef DARNER_PACK_TABLES
+cbuffer cbMain_d_root : register(b128, space1) { uint4 cbMain_d_rows[32]; };
+uint4 cbMain_d(uint i) { return cbMain_d_rows[i]; }
+cbuffer cbTile_d_root : register(b129, space1) { uint4 cbTile_d_rows[181]; };
+uint4 cbTile_d(uint i) { return cbTile_d_rows[i]; }
+cbuffer cbCam_d_root : register(b130, space1) { uint4 cbCam_d_rows[13]; };
+uint4 cbCam_d(uint i) { return cbCam_d_rows[i]; }
+
+ByteAddressBuffer giBuf : register(t128, space1);
+ByteAddressBuffer envBuf : register(t129, space1);
+ByteAddressBuffer expBuf : register(t130, space1);
+ByteAddressBuffer camBuf : register(t131, space1);
+uint begins_early(uint k) { return ((ud[1].w >> (2u * k)) & 3u) << 2u; }
+#define giBuf_shift begins_early(0u)
+#define envBuf_shift begins_early(1u)
+#define expBuf_shift begins_early(2u)
+#define camBuf_shift begins_early(3u)
+#define probeBuf_shift begins_early(15u)
+#define shBuf_shift begins_early(14u)
+#define sssBuf_shift begins_early(13u)
+
+ByteAddressBuffer probeBuf : register(t0, space2);
+ByteAddressBuffer shBuf : register(t1, space2);
+ByteAddressBuffer sssBuf : register(t2, space2);
+Texture2D<float4> bentNormTex : register(t3, space2);
+Buffer<float4> transProbeBuf : register(t4, space2);
+Texture2D<float4> probeAtlasTex : register(t5, space2);
+Texture2D<float4> depthTex : register(t6, space2);
+Texture2D<float4> altDepthTex : register(t7, space2);
+Buffer<float4> probeAgeBuf : register(t9, space2);
+Buffer<float4> noiseBuf : register(t10, space2);
+Texture2D<float4> hfTexA : register(t11, space2);
+Texture2D<uint4> tileMaskTex : register(t12, space2);
+Texture2D<uint4> gbufMatTex : register(t13, space2);
+Texture2D<float4> gbufCTex : register(t14, space2);
+Texture2D<float4> gbufDTex : register(t15, space2);
+Texture2D<float4> skyMapTex : register(t16, space2);
+Texture2D<float4> gbufETex : register(t17, space2);
+Texture2D<float4> hfTexB : register(t18, space2);
+Texture2D<float4> gbufExtraTex : register(t19, space2);
+Buffer<float4> probeColorBuf : register(t20, space2);
+Buffer<float4> tileListBuf : register(t21, space2);
+Texture2D<float4> gbufNormRoughTex : register(t22, space2);
+Texture2D<uint4> giFlagsTex : register(t23, space2);
+RWTexture2D<float4> uavTab1_448 : register(u0, space2);
+RWTexture2D<float4> uavTab1_480 : register(u1, space2);
+RWTexture2D<float4> uavTab1_384 : register(u2, space2);
+RWTexture2D<float4> uavTab1_352 : register(u3, space2);
+RWTexture2D<float4> uavTab1_416 : register(u4, space2);
+RWTexture2D<float4> uavTab1_512 : register(u5, space2);
+
+// (More views than the root signature has room for: this one stays in the heap, by its table's list.)
+ByteAddressBuffer t_tables : register(t252, space1);
+Texture2D<float4> gbufSpecNormTex_listed()
+{
+    Texture2D<float4> r = ResourceDescriptorHeap[t_tables.Load(((ud[1].y + 320u) >> 5u) << 2u) & 0x0fffffffu];
+    return r;
+}
+#define gbufSpecNormTex gbufSpecNormTex_listed()
+void open_views() {}
+#else
+
 static ByteAddressBuffer cbMain_d_view; static uint cbMain_d_at;
 uint4 cbMain_d(uint i) { return cbMain_d_view.Load4(cbMain_d_at + (i << 4u)); }
 
@@ -136,6 +201,7 @@ void open_views()
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 480u), NULL_SLOT)]; uavTab1_480 = r; }
     { RWTexture2D<float4> r = ResourceDescriptorHeap[min(list_word(1u, 512u), NULL_SLOT)]; uavTab1_512 = r; }
 }
+#endif
 
 
 SamplerState s0 : register(s0, space0);
@@ -153,10 +219,12 @@ uint srv_bias(uint idx)
 uint tsrv_bias(uint idx)
 { if (idx == 0u) return probeBuf_shift; if (idx == 1u) return shBuf_shift; if (idx == 2u) return sssBuf_shift; return 0u; }
 
+#ifndef DARNER_PACK_TABLES
 uint table_word_at(uint table_dw_base, uint entry_byte_off)
 {
     return t_tables.Load(table_dw_base + (entry_byte_off >> 3u));
 }
+#endif
 
 uint raw_off(uint base_off, uint off)
 {

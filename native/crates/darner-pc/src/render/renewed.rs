@@ -25,6 +25,9 @@
 //!   (`shaders/replace/gi_steady.hlsli`, after Beer; GPL-3.0-or-later). Off, the pack's own program runs.
 //! For tests the same program evens out new light in its first frame alone, as in v2026.12.27.01 (`DARNER_LIGHT_EARLY=0`, [`FIRST`]).
 //!
+//! And two that are tried for speed (`DARNER_OWN_GATHER=1`, off otherwise, on NVIDIA's cards under Windows alone; [`GATHER`]): the gathering of the
+//! indirect light, of which packs for these cards have the translation.
+//!
 //! They are made with `dxc -T cs_6_6 -E main -HV 2021 -O3 -Qstrip_reflect -Qstrip_debug -DDARNER_VIEW_HEAP_SIZE=1000000u -I shaders/replace`
 //! from `shaders/replace/<hash>.compute.hlsl`, those with `.tabled` with `-DDARNER_PACK_TABLES` too, as `crates/darner-pack/build.rs` makes them.
 //! The resolve's two have `-DDARNER_STEADY` as well, and those of `.first` `-DDARNER_LIGHT_EARLY=1` in its place.
@@ -75,6 +78,31 @@ fn first_alone() -> bool {
         }
         asked
     })
+}
+
+/// The gathering of the indirect light, for solid ground and for what light goes through: written by hand, with the views at the registers the
+/// translation has them at. Shorter by 40 %; whether that is time on the card nobody has measured.
+static GATHER: [(u64, &[&[u8]]); 2] = [
+    (0x2dc3_64df_5d32_78b8, &[include_bytes!("../../shaders/programs/2dc364df5d3278b8.tabled.dxil")]),
+    (0x940c_2635_dc13_12f4, &[include_bytes!("../../shaders/programs/940c2635dc1312f4.tabled.dxil")]),
+];
+
+fn own_gather() -> bool {
+    static ASKED: OnceLock<bool> = OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let asked = std::env::var("DARNER_OWN_GATHER").is_ok_and(|v| v.trim() == "1") && HOLDS.load(Relaxed);
+        if asked {
+            tracing::info!("PC renderer: the indirect light is gathered by our own programs where they fit the pack's (DARNER_OWN_GATHER=1)");
+        }
+        asked
+    })
+}
+
+/// All it binds has to be bound for the pack's too; the pack's may bind more. (It does in the second: a list of which the materials 21, 22 and 29 ask, which
+/// ours takes for never there. Radeons have run ours all along.)
+fn gather(hash: u64, code: &[u8]) -> Option<&'static [u8]> {
+    let there = declared(code)?;
+    GATHER.iter().find(|r| r.0 == hash)?.1.iter().copied().find(|new| declared(new).is_some_and(|own| own.iter().all(|one| there.contains(one))))
 }
 
 /// For AMD cards under Wine alone. (Of the size of a wave it asks nothing: it goes by the group's own numbers, and has no operation on waves.)
@@ -155,6 +183,9 @@ pub(super) fn of(hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> 
     // (The steady rules have their own way with new light.)
     if hash == RESOLVE && stage == Stage::Compute && !steady && first_alone() {
         return first(code);
+    }
+    if stage == Stage::Compute && GATHER.iter().any(|r| r.0 == hash) {
+        return if own_gather() { gather(hash, code) } else { None };
     }
     with(hash, stage, code, steady)
 }
@@ -293,6 +324,16 @@ mod tests {
     }
 
     #[test]
+    fn the_gathering_is_the_packs_unless_ours_is_asked_for() {
+        for (hash, forms) in GATHER {
+            assert_eq!(gather(hash, forms[0]).unwrap().as_ptr(), forms[0].as_ptr(), "{hash:016x}");
+            assert!(gather(hash, RENEWED[0].1[0]).is_none() && gather(hash ^ 1, forms[0]).is_none());
+            // Nobody has asked for them.
+            assert!(of(hash, Stage::Compute, forms[0]).is_none());
+        }
+    }
+
+    #[test]
     fn one_that_binds_anything_else_stays() {
         let (hash, forms) = RENEWED[0];
         let mut other = forms[0].to_vec();
@@ -337,6 +378,15 @@ mod tests {
             // (The steady rules are in no pack: there only what it binds is the same.)
             let same = |f: &[u8]| if hash == RESOLVE { declared(f) == declared(&program.code) } else { *f == program.code[..] };
             assert!(forms.iter().any(|f| same(f)), "{hash:016x}");
+        }
+        // (Made for NVIDIA's cards alone, as this PC's pack.)
+        for (hash, forms) in GATHER {
+            let code = &pack.program(hash, Stage::Compute).unwrap().code;
+            assert_eq!(gather(hash, code).map(<[u8]>::as_ptr), Some(forms[0].as_ptr()), "{hash:016x}");
+            // What the pack's binds and ours does not: nothing, and the list of the three materials.
+            let own = declared(forms[0]).unwrap();
+            let more: Vec<_> = declared(code).unwrap().into_iter().filter(|one| !own.contains(one)).collect();
+            assert_eq!(more, if hash == GATHER[0].0 { vec![] } else { vec![[3, 2, 8, 8]] }, "{hash:016x}");
         }
     }
 }
