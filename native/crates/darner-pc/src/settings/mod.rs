@@ -377,11 +377,11 @@ pub(crate) fn world_came() {
         tracing::warn!("settings: the next start will write down what the card is at, too: {e}");
     }
     // (Not by the engine's thread: the menu may be open, and whoever draws it has what is asked for here.)
-    let says = || tracing::info!("settings: with the world there, those that are not the usual ones, and the menu's: {}", in_a_line(&crate::panels::picture_settings()));
+    let says = || tracing::info!("settings: with the world there, those that are not the usual ones: {}", in_a_line(&crate::panels::changed_settings()));
     let _ = std::thread::Builder::new().name("pc-settings".into()).spawn(says);
 }
 
-/// The lines of [`crate::panels::picture_settings`] in one, without those nobody has chosen, and without what the picture has nothing of: what the
+/// The lines of [`crate::panels::changed_settings`] in one, without those nobody has chosen, and without what the picture has nothing of: what the
 /// controllers do, and how our own panels look.
 fn in_a_line(all: &str) -> String {
     let other = |key: &str| ["ds_", "sc_", "panel_", "stats_"].iter().any(|of| key.starts_with(of));

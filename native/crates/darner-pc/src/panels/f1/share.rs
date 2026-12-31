@@ -166,6 +166,19 @@ pub(crate) fn picture_settings() -> String {
     shaping.map(|e| format!("{} = {}\n", e.key, e.value)).collect()
 }
 
+/// The same without the menu's rows that are as they come: what somebody changed. (Nor how large the menu's own text is.)
+pub(crate) fn changed_settings() -> String {
+    let state = super::state();
+    let Some(s) = state.as_ref() else { return String::new() };
+    let shaping = snapshot(s).into_iter().filter(|e| [SETTINGS_SECTION, MENU_SECTION].contains(&e.section) && !as_it_comes(e));
+    shaping.map(|e| format!("{} = {}\n", e.key, e.value)).collect()
+}
+
+fn as_it_comes(e: &Entry) -> bool {
+    let usual = |o: &extra::Start| o.key == e.key && o.values[extra::default_of(o)].0 == e.value;
+    e.section == MENU_SECTION && (["see", "text"].contains(&e.key.as_ref()) || STARTS.iter().any(usual))
+}
+
 /// The export's text.
 pub(super) fn render(entries: &[Entry]) -> String {
     let mut out = String::from(
@@ -847,5 +860,25 @@ fn open_import_dialog(s: &State) -> String {
         crate::panels::f1::base::core::i18n::text("share.choose").to_owned()
     } else {
         crate::panels::f1::base::core::i18n::text("share.dialog_busy").to_owned()
+    }
+}
+
+#[cfg(test)]
+mod changed_tests {
+    use super::*;
+
+    #[test]
+    fn a_row_of_the_menus_is_told_of_only_when_it_was_changed() {
+        let mut others = 0;
+        for o in STARTS.iter().filter(|o| o.store == Store::Menu) {
+            let usual = extra::default_of(o);
+            for (i, (value, _)) in o.values.iter().enumerate() {
+                assert_eq!(as_it_comes(&entry(MENU_SECTION, o.key, *value)), i == usual, "{} = {value}", o.key);
+                others += usize::from(i != usual);
+            }
+        }
+        assert!(others > 50, "{others}");
+        // (An option of the other section is left out by its own word, `default`.)
+        assert!(as_it_comes(&entry(MENU_SECTION, "see", "20")) && !as_it_comes(&entry(SETTINGS_SECTION, "text", "small")));
     }
 }
