@@ -318,7 +318,14 @@ The game's code reads a few textures the card draws (the exposure, what lies und
 (word 11 of the description is `0x100`), one level and one slice; 68 at the beach. At the end of a frame in which the card wrote one, its rows
 are copied to where the title expects them, over the bus into its own memory (`Tex::in_place`, `Recorder::rows_in_place`): 9 MB and 0.38 ms a frame. Items
 of the engine's that read a level of any other texture are copied into a block of the title's when the engine asks (`copy_item`). The title reads
-either a frame or more later, without a fence. The phone's photo is read by its item's pitch (`read_back.rs`, `photo_rows`): the engine took its rows to
+either a frame or more later, without a fence.
+
+A few of those in plain rows lie in streamed memory. That is not opened for the card (see "Streamed memory is not"): their rows go into a buffer the
+processor reads (`rows.rs`), and `Submission::land` carries them over when the card is through with the list, before the title's own word says so.
+Until v2026.12.30.01 such a block was opened by its address for good, and `did not go back: 0x80070057` was in the log for whatever part of it the engine
+gave back later (631 times in a player's session with 8 such blocks). The log: `lies in streamed memory, and gets its rows by way of a buffer`.
+
+The phone's photo is read by its item's pitch (`read_back.rs`, `photo_rows`): the engine took its rows to
 lie as close as their pixels, which slants a photo whose rows do not end on 256 bytes.
 
 ### Programs newer than the player's pack

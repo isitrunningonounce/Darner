@@ -969,7 +969,7 @@ impl Recorder {
                 if !read.is_empty() {
                     self.flush_offload();
                     // (The frame's end is on the other queue, which this one need not have come to by then.)
-                    read.iter().for_each(|t| self.put_in_place(&open.list, t));
+                    read.iter().for_each(|t| self.put_in_place(&open.list, open.number, t));
                 }
             } else {
                 r.textures.wrote(read);

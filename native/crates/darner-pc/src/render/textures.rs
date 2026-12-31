@@ -24,6 +24,7 @@ use super::resources::{self, What};
 use super::{sizes, stale};
 use super::space::{Space, Wants};
 use crate::d3d::err;
+use crate::system::pieces;
 
 pub(crate) const TARGET: u32 = 1;
 pub(crate) const DEPTH: u32 = 2;
@@ -100,6 +101,14 @@ pub(crate) struct InPlace {
     stage: AtomicU8,
     /// Frames' ends at which the card still had memory of its own there.
     waited: AtomicU8,
+    /// It lies in streamed memory, which is not shown to the card: the rows go there by way of a buffer of ours ([`super::rows`]).
+    pub(crate) streamed: bool,
+    /// How many bytes of a row are texels, and how many rows there are.
+    texels: [u64; 2],
+    /// Buffers of ours that no list has.
+    pub(super) spare: Mutex<Vec<ID3D12Resource>>,
+    /// Held while rows are written there by the processor, and by whoever gives it up.
+    carries: Mutex<()>,
 }
 
 /// Rows of a texture in the title's memory.
@@ -136,12 +145,25 @@ impl InPlace {
         Ok(shown)
     }
 
+    /// Rows the card wrote into a buffer of ours go to the title's memory. How many bytes (none: it was given up meanwhile).
+    pub(super) fn bring(&self, back: &ID3D12Resource) -> Result<u64, String> {
+        let _held = self.carries.lock().unwrap_or_else(|e| e.into_inner());
+        if self.given_up() {
+            return Ok(0);
+        }
+        let [row, count] = self.texels;
+        // SAFETY: the engine has the texture: whoever gives it up waits for the lock.
+        unsafe { super::rows::carry(back, self.rows.address, [row, u64::from(self.rows.footprint.RowPitch), count]) }
+    }
+
     pub(crate) fn given_up(&self) -> bool {
         self.stage.load(Acquire) == Self::GIVEN_UP
     }
 
     /// The engine gave the texture up. Whether the memory was shown for it.
     fn give_up(&self) -> bool {
+        // (The memory may be somebody else's right after: no rows are on their way there then.)
+        let _held = self.carries.lock().unwrap_or_else(|e| e.into_inner());
         self.stage.swap(Self::GIVEN_UP, AcqRel) == Self::SHOWN
     }
 }
@@ -490,6 +512,8 @@ pub(crate) struct Textures {
     next: AtomicU32,
     /// Those with a place in the title's memory ([`Tex::in_place`]) that the frame's lists wrote so far.
     wrote: Mutex<Vec<Arc<Tex>>>,
+    /// Rows on their way to streamed memory.
+    pub(super) by_way: super::rows::ByWay,
     pub(crate) counts: Counts,
     /// The last few creations that failed, for the report.
     failed: Mutex<Vec<String>>,
@@ -524,6 +548,8 @@ pub(crate) struct Counts {
     pub(crate) bytes: AtomicU64,
     /// Textures the title's processor reads in place; copies of rows for it, and their bytes.
     pub(crate) in_place: AtomicU64,
+    /// Those of them in streamed memory.
+    pub(crate) streamed: AtomicU64,
     pub(crate) rows: AtomicU64,
     pub(crate) row_bytes: AtomicU64,
     /// Copies put off to the next frame's end, because the card had memory of its own there.
@@ -553,6 +579,7 @@ impl Textures {
             copied: RwLock::default(),
             next: AtomicU32::new(1),
             wrote: Mutex::default(),
+            by_way: Default::default(),
             counts: Counts::default(),
             failed: Mutex::new(Vec::new()),
             gone: Mutex::new(VecDeque::new()),
@@ -784,10 +811,28 @@ impl Textures {
             return None;
         }
         let (mut at, mut rows) = (D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(), 0);
+        let mut row = 0;
         // SAFETY: plain questions about a live texture.
-        unsafe { self.cards.device.GetCopyableFootprints(&t.resource.GetDesc(), 0, 1, 0, Some(&mut at), Some(&mut rows), None, None) };
+        unsafe { self.cards.device.GetCopyableFootprints(&t.resource.GetDesc(), 0, 1, 0, Some(&mut at), Some(&mut rows), Some(&mut row), None) };
         let bytes = u64::from(at.Footprint.RowPitch) * u64::from(rows);
-        Some(InPlace { rows: Rows { address, bytes, footprint: at.Footprint }, stage: AtomicU8::new(InPlace::NOT_YET), waited: AtomicU8::new(0) })
+        // (As for buffers: `Buffers::may_be_shown`.)
+        let streamed = pieces::around(address as usize).is_none();
+        if streamed {
+            /// So many are told of.
+            const TOLD: u64 = 8;
+            if self.counts.streamed.fetch_add(1, Relaxed) < TOLD {
+                tracing::info!("PC renderer: a texture the title's processor reads lies in streamed memory, and gets its rows by way of a buffer: {:?}, {bytes} bytes at {address:#x}", t.title);
+            }
+        }
+        Some(InPlace {
+            rows: Rows { address, bytes, footprint: at.Footprint },
+            stage: AtomicU8::new(InPlace::NOT_YET),
+            waited: AtomicU8::new(0),
+            streamed,
+            texels: [row, u64::from(rows)],
+            spare: Mutex::default(),
+            carries: Mutex::default(),
+        })
     }
 
     /// The texture of the title's object at `object`, if something was done with it already. (One of another object that had the address
@@ -1105,10 +1150,11 @@ impl Textures {
 
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
+        let [came, came_bytes, lost] = self.by_way.counted();
         let (there, bytes) = self.by_object.read().unwrap_or_else(|e| e.into_inner()).values().fold((0, 0), |(n, all), t| (n + 1, all + t.bytes));
         format!(
             "textures: {there} there with {} MiB; {} made ({} at a used address, {} released, {} failed, {} depth ones with another for shaders to write, {} in place of a file's), {} MiB asked for in all; {} the title's processor \
-             reads, for which {} copies carried {} MiB ({} put off by a frame){}",
+             reads, for which {} copies carried {} MiB ({} put off by a frame; {} of them in streamed memory, where {} rows with {} MiB came by way of a buffer and {} found no memory){}",
             bytes >> 20,
             c.made.load(Relaxed),
             c.again.load(Relaxed),
@@ -1121,6 +1167,10 @@ impl Textures {
             c.rows.load(Relaxed),
             c.row_bytes.load(Relaxed) >> 20,
             c.rows_later.load(Relaxed),
+            c.streamed.load(Relaxed),
+            came,
+            came_bytes >> 20,
+            lost,
             self.old_ones()
         )
     }

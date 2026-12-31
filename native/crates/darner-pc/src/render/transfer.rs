@@ -442,8 +442,9 @@ impl Recorder {
         self.mark(clock::ROWS, || "rows for the title's processor".into());
         let list = self.raw_list();
         self.emit_barriers();
+        let number = self.open.as_ref().map_or(0, |open| open.number);
         for t in &written {
-            self.put_in_place(&list, t);
+            self.put_in_place(&list, number, t);
             self.tracker.after_visit(t, Range::whole(t));
         }
         self.tracker.memory();
@@ -497,10 +498,16 @@ impl Recorder {
         r.views.took_places(&moved);
     }
 
-    /// One of those, in a list that has it at home.
-    pub(super) fn put_in_place(&mut self, list: &ID3D12GraphicsCommandList7, t: &Arc<Tex>) {
+    /// One of those, in list `number`, which has it at home.
+    pub(super) fn put_in_place(&mut self, list: &ID3D12GraphicsCommandList7, number: usize, t: &Arc<Tex>) {
         // (One given up since it was written: nobody reads it there.)
         let Some(p) = t.in_place.as_ref().filter(|p| !p.given_up()) else { return };
+        if p.streamed {
+            if let Err(why) = self.rows_by_way(list, number, t, p.rows) {
+                self.r.why_of("rows for the processor in streamed memory", || format!("{why}: {:?} at {:#x}", t.title, p.rows.address));
+            }
+            return;
+        }
         let shown = p.show(&self.r.space);
         // A buffer of the card's lay there until now, and lists that still run may read it. (That memory goes between two frames, so what an
         // asynchronous list wrote is not looked for again before the next frame's end either.) Not every texture is written each frame: one that was
@@ -513,6 +520,24 @@ impl Recorder {
         if let Err(why) = self.rows_to(list, t, 0, p.rows, shown) {
             self.r.why_of(why.split(':').next().unwrap_or(&why), || format!("{why}: {:?} at {:#x}", t.title, p.rows.address));
         }
+    }
+
+    /// Rows for streamed memory: into a buffer of ours, and from there once the card is through with the list ([`super::rows`]).
+    fn rows_by_way(&mut self, list: &ID3D12GraphicsCommandList7, number: usize, t: &Arc<Tex>, rows: Rows) -> Result<(), String> {
+        let r = self.shared();
+        let back = r.textures.by_way.begin(&r.device, number, t)?;
+        let placed = D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: 0, Footprint: rows.footprint };
+        if let Some(s) = &mut self.offload {
+            s.copy_texture_region(&back, Some(placed), 0, 0, 0, 0, &t.resource, None, 0, None);
+        } else {
+            let to = Spot { resource: back, rows: Some(placed), part: 0 };
+            let from = Spot { resource: t.resource.clone(), rows: None, part: 0 };
+            // SAFETY: a texture at home, rows inside a buffer that stays until the card is through with the list.
+            unsafe { list.CopyTextureRegion(&to.api(), 0, 0, 0, &from.api(), None) };
+        }
+        r.textures.counts.rows.fetch_add(1, Relaxed);
+        r.textures.counts.row_bytes.fetch_add(rows.bytes, Relaxed);
+        Ok(())
     }
 
     /// A level of a slice of a texture of ours for an item of the engine's, which its processor reads from: rows at its pitch.

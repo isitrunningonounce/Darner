@@ -32,6 +32,7 @@ use super::mapper::Mapper;
 use super::objects;
 use super::recorder::{Lists, Open};
 use super::slow::{self, On};
+use super::textures::Textures;
 use super::views::Views;
 use crate::d3d::err;
 
@@ -215,6 +216,8 @@ pub(crate) struct Submission {
     copies: Option<ID3D12Fence>,
     /// Shows textures that came with the lists that go out ([`Views::due`]).
     views: Option<Arc<Views>>,
+    /// Whose rows go on to the title when a list is through ([`super::rows`]).
+    textures: Option<Arc<Textures>>,
     pairs: Mutex<Vec<Pair>>,
     /// Pairs nobody uses, by kind: as the card left them, and begun anew.
     free: [Mutex<Vec<usize>>; 2],
@@ -245,6 +248,7 @@ impl Submission {
             mapper,
             copies: None,
             views: None,
+            textures: None,
             pairs: Mutex::default(),
             free: Default::default(),
             ready: Default::default(),
@@ -264,6 +268,11 @@ impl Submission {
     pub(crate) fn showing(self, views: Arc<Views>) -> Self {
         views.shown_with_lists();
         Self { views: Some(views), ..self }
+    }
+
+    /// Rows the lists copied for the title's processor go to it when the card is through with them.
+    pub(crate) fn carrying(self, textures: Arc<Textures>) -> Self {
+        Self { textures: Some(textures), ..self }
     }
 
     /// `true`: the queue was told to wait for copies that are done.
@@ -431,6 +440,10 @@ impl Submission {
                 for (pair, marks) in &l.ran {
                     clock::landed(card.kind, *pair, marks);
                     super::work::landed(card.kind, *pair);
+                    // (Before the word below: whoever waits for it reads them. And before the pair is another list's.)
+                    if let Some(textures) = &self.textures {
+                        textures.by_way.landed(*pair);
+                    }
                     self.give_back(*pair);
                 }
                 for &(address, value) in &l.notes {
@@ -632,6 +645,9 @@ impl Lists for Submission {
 
     fn waste(&self, open: Open) {
         super::handed::lost(open.name);
+        if let Some(textures) = &self.textures {
+            textures.by_way.wasted(open.number);
+        }
         self.give_back(open.number);
     }
 

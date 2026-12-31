@@ -1577,11 +1577,9 @@ fn a_picture_nobody_writes_lies_beside_a_full_card_until_it_is_written() {
 /// reads it; so is a level of any texture for an item of the engine's.
 #[test]
 fn the_titles_processor_finds_what_the_card_wrote() {
-    use windows::Win32::System::Memory::*;
     let Some(mut d) = Desk::new("in place", &[], &[]) else { return };
-    // SAFETY: memory of our own, given back below.
-    let own = unsafe { VirtualAlloc(None, 4 << 20, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
-    assert_ne!(own, 0);
+    // (A piece, as the engine's heaps are: those are shown to the card. It stays.)
+    let own = crate::system::pieces::new(4 << 20, 0).expect("memory") as u64;
     // Eight rows of eight texels, so many bytes apart.
     let rows = |at: u64, pitch: u64| -> Vec<u32> {
         // SAFETY: inside that memory.
@@ -1670,8 +1668,67 @@ fn the_titles_processor_finds_what_the_card_wrote() {
     assert_eq!(d.r.space.hold(beside, 64), Ok(true));
     d.rec.segment();
     d.quiet();
+}
+
+/// In streamed memory the title's processor finds them too, and the memory is not opened for the card: Windows takes the pages back.
+#[test]
+fn rows_for_streamed_memory_leave_it_to_windows() {
+    use windows::Win32::System::Memory::*;
+    const BYTES: usize = 4 << 20;
+    let Some(mut d) = Desk::new("by way of a buffer", &[], &[]) else { return };
+    // SAFETY: memory of our own, given back below.
+    let own = unsafe { VirtualAlloc(None, BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
+    assert_ne!(own, 0);
+    let place = own + (1 << 20);
+    // SAFETY: inside that memory.
+    unsafe { std::ptr::write_bytes(place as *mut u8, 0x55, 8 * 256) };
+    // SAFETY: as above.
+    let word = |x: u64, y: u64| unsafe { ((place + y * 256 + x * 4) as *const u32).read_volatile() };
+    let (plain, _, mut shape) = d.texture(28, TARGET, 1, false, place);
+    shape[11] = 0x100;
+    let api = api::plain(shape, place);
+    put(plain + 0x20, api);
+    let paints = |d: &mut Desk, texel: u32| {
+        let all = [texel; 64];
+        let (to, from) = (d.end(0, plain, [0; 2], [0, 0, 0, 8, 8, 1], 0), d.end(1, all.as_ptr() as usize, [0, 32], [0; 6], 0));
+        d.copy(to, from);
+        // SAFETY: the context's thread.
+        unsafe { d.rec.rows_in_place() };
+        d.rec.end();
+    };
+    let lands = |d: &Desk| {
+        let waiting = d.r.textures.by_way.waiting();
+        waiting.iter().for_each(|&n| d.r.textures.by_way.landed(n));
+        waiting.len()
+    };
+    paints(&mut d, 0xff00_ff00);
+    assert_eq!(word(0, 0), 0x5555_5555, "not before the card is known to be through");
+    assert_eq!(lands(&d), 1);
+    assert!((0..64).all(|i| word(i % 8, i / 8) == 0xff00_ff00));
+    // What lies between two rows stays the title's.
+    assert!((0..8).all(|y| (8..64).all(|x| word(x, y) == 0x5555_5555)));
+    // The buffer is used again.
+    paints(&mut d, 0xff00_00ff);
+    assert_eq!((lands(&d), word(7, 7)), (1, 0xff00_00ff));
+    let spare = |d: &Desk| d.r.textures.get(api).expect("the picture").in_place.as_ref().expect("read in place").spare.lock().unwrap().len();
+    assert_eq!(spare(&d), 1);
+    // A list that never ran brings nothing.
+    paints(&mut d, 0xff11_1111);
+    d.r.textures.by_way.waiting().iter().for_each(|&n| d.r.textures.by_way.wasted(n));
+    assert_eq!((lands(&d), word(0, 0)), (0, 0xff00_00ff));
+    // Given up while they were on their way: whoever has the memory now keeps what is there.
+    paints(&mut d, 0xff22_2222);
+    d.r.textures.let_go(api, place);
+    assert_eq!((lands(&d), word(0, 0)), (1, 0xff00_00ff));
+    assert_eq!(d.r.textures.by_way.counted(), [2, 2 * 8 * 32, 0]);
+    // Nobody opened it, so Windows takes it.
+    assert!(!d.r.space.is_shown(place) && d.r.space.opened_by_address() == 0, "{}", d.r.space.line());
+    // SAFETY: our own memory, which nobody uses any more.
+    unsafe { VirtualFree(place as *mut _, 2 << 20, MEM_DECOMMIT) }.expect("given back while the renderer is there");
+    d.rec.segment();
+    d.quiet();
     drop(d);
-    // SAFETY: our own allocation, which nothing uses any more.
+    // SAFETY: as above.
     unsafe { VirtualFree(own as *mut _, 0, MEM_RELEASE) }.expect("freed");
 }
 

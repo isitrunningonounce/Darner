@@ -111,6 +111,7 @@ mod listing;
 mod looks;
 mod screen;
 pub(crate) mod sharpen;
+mod rows;
 mod sheet;
 pub(crate) mod places;
 mod prepare;
