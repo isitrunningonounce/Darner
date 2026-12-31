@@ -195,29 +195,37 @@ const TOLD: u64 = 64;
 ///
 /// (A PC with 16 GB, 12 of them free, at the same time into the game: 5,088 made and 19.3 s waited for them with [`KEPT`], 6,252 and 1.6 s with twice as
 /// many, of which the start makes three quarters. 361 long frames became 121. This program took about 2 GB more.)
-pub(crate) fn kept_with(memory: u64, free: u64) -> usize {
+///
+/// (106 players' runs with 16 GB, 5 minutes and longer, .28.01 to .30.01: 431 ms waited a minute with [`KEPT`], 24 with twice as many (medians). Of 8 PCs
+/// that had both, 7 waited less with twice as many, 2.6 to 55 times. Half of the runs with [`KEPT`] never had less than 8.7 GB to give, the page file
+/// counted: 10 GB of free memory was asking for too much. So less will do where Windows has much `to_give`, which is what a program ends without; states
+/// nobody wants for a while cost no memory then, only a place in that file.)
+pub(crate) fn kept_with(memory: u64, free: u64, to_give: u64) -> usize {
     match memory >> 30 {
-        14..20 if free >> 30 >= 10 => 2 * KEPT,
+        14..20 if free >> 30 >= 10 || (free >> 30 >= 7 && to_give >> 30 >= 20) => 2 * KEPT,
         0..20 => KEPT,
         20..44 => 2 * KEPT,
         _ => 4 * KEPT,
     }
 }
 
-/// This PC's memory, and what is free of it. (0: not known.)
-fn memory() -> (u64, u64) {
+/// This PC's memory, what is free of it, and what Windows can still give, its page file counted. (0: not known.)
+fn memory() -> (u64, u64, u64) {
     // SAFETY: a plain question; the structure says how large it is.
     unsafe {
         let mut all: MEMORYSTATUSEX = std::mem::zeroed();
         all.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
-        if GlobalMemoryStatusEx(&mut all) == 0 { (0, 0) } else { (all.ullTotalPhys, all.ullAvailPhys) }
+        if GlobalMemoryStatusEx(&mut all) == 0 { (0, 0, 0) } else { (all.ullTotalPhys, all.ullAvailPhys, all.ullAvailPageFile) }
     }
 }
 
 /// As many as stay on this one.
 pub(crate) fn kept_here() -> usize {
-    let (memory, free) = memory();
-    kept_with(memory, free)
+    let (memory, free, to_give) = memory();
+    let kept = kept_with(memory, free, to_give);
+    let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+    tracing::info!("PC renderer: {kept} pipelines may stay: {:.1} GB of memory, {:.1} of them free, {:.1} to give with the page file", gb(memory), gb(free), gb(to_give));
+    kept
 }
 
 /// Whether it has 32 GB or more. (One with 16 GB may keep as many as that, if they were free, but has not the room to make nearly all of them at once.)
@@ -1789,10 +1797,13 @@ pub(crate) mod tests {
     #[test]
     fn a_pc_with_more_memory_keeps_more_of_them() {
         // Windows says a little less than there is.
-        let kept = |gb: u64, free: u64| kept_with((gb << 30) - (900 << 20), free << 30);
+        let kept = |gb: u64, free: u64| kept_with((gb << 30) - (900 << 20), free << 30, 0);
         assert_eq!([8, 16, 32, 64].map(|gb| kept(gb, 4)), [KEPT, KEPT, 2 * KEPT, 4 * KEPT]);
         // 16 GB with most of it free have room for twice as many, 12 GB never.
         assert_eq!([(16, 9), (16, 10), (12, 11), (32, 24)].map(|(gb, free)| kept(gb, free)), [KEPT, 2 * KEPT, KEPT, 2 * KEPT]);
+        // With less of it free where the page file has much to give; not with too little of either, and never with 12 GB.
+        let with = |gb: u64, free: u64, to_give: u64| kept_with((gb << 30) - (900 << 20), free << 30, to_give << 30);
+        assert_eq!([(16, 7, 20), (16, 6, 40), (16, 9, 19), (12, 8, 40)].map(|(gb, free, give)| with(gb, free, give)), [2 * KEPT, KEPT, KEPT, KEPT]);
         assert!(kept_here() >= KEPT);
         // A thread that sleeps is not at work.
         let at_work = AtWork::now();

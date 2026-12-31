@@ -330,9 +330,9 @@ mod tests {
 
     #[test]
     fn a_start_makes_nearly_all_that_a_pc_with_32_gb_drew_with() {
-        let of = |nearly_all| [32, 64].map(|gb: u64| at_start(kept_with(gb << 30, 0), nearly_all));
+        let of = |nearly_all| [32, 64].map(|gb: u64| at_start(kept_with(gb << 30, 0, 0), nearly_all));
         assert_eq!((of(true), of(false)), ([7_680, 15_360], [6_144, 12_288]));
         // 16 GB, most of it free: as many stay, three quarters of them come at the start.
-        assert_eq!(at_start(kept_with(16 << 30, 12 << 30), false), 6_144);
+        assert_eq!(at_start(kept_with(16 << 30, 12 << 30, 0), false), 6_144);
     }
 }
