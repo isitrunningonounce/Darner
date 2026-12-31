@@ -70,7 +70,7 @@ names (former ones are read and written again under those), and what only Darner
 Whoever has it open just then is waited for, up to three seconds; if it cannot be read at the start, the panel says so.
 
 When the world is there for the first time the log has a line with every option that is not left as usual and the menu's own, as the bug bundle has them
-(no folders and no names): a picture that is blurred or flickers cannot be judged without them. What is changed later has a line of its own.
+(no folders and no names), but for the controllers' and those of our panels' looks: a picture that is blurred or flickers cannot be judged without them. What is changed later has a line of its own.
 
 Most options are fields of the engine's own settings, for which the console's version has no menu. They go into every block of settings the engine is
 about to make current, the first one included. Some are ours: `frame_rate`, the engine's own too, also sets how long a frame takes from then on (`render/frames.rs`), `display_mode` the
