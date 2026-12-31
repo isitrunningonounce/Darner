@@ -14,6 +14,8 @@ are left alone. Its two temporary pictures cost about 28 MiB together at 2560 x 
 They are VIPT's files as they are, but for:
 
 - `instead.hlsl`: the comparison line is drawn as an interface panel by `screen.rs` after Ray Reconstruction, outside lighting and history. The split in the lighting stays on the same tile.
+- `stages.hlsl`: keep light on blinds and curtains continuous across tiles. Darner uses the same material test when choosing a lamp and tracing it from behind,
+  and limits the ray offset for nearby lights. Based on the blind fix described by noasden in [VIPT 0.4.1](https://github.com/noasden/VIPT/commit/ceb396de448252bf0db8b80e5354d2d67d8cb0f9), implemented here on the 0.4.0 sources.
 
 - `trace.hlsl`: use the title's moving foliage mask near trees and retain dark ground contact in the interior of a shadow when a ray misses.
 - `trace.hlsl`: an instance without triangles is one whose place is `0xfffffffe` or `0xffffffff`. This renderer writes both, VIPT's host only the second.

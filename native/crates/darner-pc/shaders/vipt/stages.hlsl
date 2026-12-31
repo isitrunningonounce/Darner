@@ -986,9 +986,18 @@ float glassIn(uint index, out float3 m)
     m = oct24(t.x & 0xffffffu);
     return (t.x & 0xffffffu) && asfloat(t.y) > 0.0 && g > 0.0 && isfinite(g) ? g : 0.0;
 }
+// Keep the decision in choose and look together. A surface that traces a lamp
+// from behind must not also claim it as a fitting for the whole 8 by 8 tile.
+bool takesBackLight(uint index, uint material, bool person)
+{
+    if (person || !thinEnough(thinAt(index))) return false;
+    bool coat = (mode & 4u) && (material >> 31);
+    float rough = float((material >> 24) & 127u) / 127.0;
+    return !coat || rough >= 0.55 || (world.Load(stuffAt(index)) & STUFF_VELVET);
+}
 // Whether the bulb of lamp i shows at this pixel: what is around the lamp and
 // turned away from it, solid or glass. Not the wall it hangs on, that it lights.
-bool bulb(uint i, float3 d, float z, float3 n, uint index)
+bool bulb(uint i, float3 d, float z, float3 n, uint index, bool through)
 {
     float3 l = lampBy(i, d);
     float deep = dot(l, gZ);
@@ -999,18 +1008,10 @@ bool bulb(uint i, float3 d, float z, float3 n, uint index)
     {
         float3 in_ = lampNear(i, d * z) - d * z;
         float far2 = dot(in_, in_), behind = -dot(in_, n);
-        // What lets light through is sure to be the lamp's, if the lamp is well
-        // behind it: a curtain hangs below its lamp, and its folds lean both ways.
-        // Else it has to be right around it.
         // Beside a tube that is a shade around it, and no curtain that hangs from right
         // below: of one that was a curtain's top alone, cut off along the tiles.
         if (tube) { if (far2 < 0.09 && (!thinEnough(thinAt(index)) || (behind > 0.0 && behind * behind > 0.36 * far2))) return true; }
-        else
-        {
-            if (behind > 0.0 && behind * behind > 0.36 * far2 && far2 < 0.0625) return true;
-            // Cloth, as far as a lamp behind it goes: its folds lean every way.
-            if (far2 < 6.25 && thinEnough(thinAt(index)) && (far2 < 1.44 || (behind > 0.0 && behind * behind > 0.04 * far2))) return true;
-        }
+        else if (!through && far2 < 0.0625 && behind > 0.0 && behind * behind > 0.36 * far2) return true;
     }
     if (any(world.Load2(OFF_GLASS + 16u) != gFull)) return false;
     float3 m;
@@ -1137,7 +1138,10 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     {
         uint shows = 0u, nears = min(gsNearN, 8u);
         float3 d = viewRay(id.xy);
-        [loop] for (uint k = 0; k < nears; k++) if (bulb(gsNear[k], d, known ? z : 0.0, known ? unpackNormal(g.y) : 0.0, index)) shows |= 1u << k;
+        Outer outer;
+        unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+        bool through = known && takesBackLight(index, g.w, outer.person);
+        [loop] for (uint k = 0; k < nears; k++) if (bulb(gsNear[k], d, known ? z : 0.0, known ? unpackNormal(g.y) : 0.0, index, through)) shows |= 1u << k;
         if (shows) InterlockedOr(gsFit, shows);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -1297,13 +1301,13 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     float3 p = viewRay(id.xy) * z, back = -normalize(p), facing_ = plane(int2(id.xy), p, z, unpackNormal(g.y));
     Outer outer;
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
-    float3 from = startOf(outer, p, facing_, back, z), leafFrom = p - facing_ * (0.02 + 0.0014 * z);
+    float3 from = startOf(outer, p, facing_, back, z);
     bool leaf = false, person = outer.person;
     [unroll] for (uint l = 0; l < 9u; l++) leaf = leaf || gsLeaf[l];
     // As in "place": what lets light through is asked for its lamps behind too.
     bool coat = (g.w >> 31) != 0u && (mode & 4u) && !person;
     leaf = leaf && !person && !coat;
-    bool two = leaf || (!person && !(coat && float((g.w >> 24) & 127u) / 127.0 < 0.55 && !(world.Load(stuffAt(index)) & STUFF_VELVET)) && thinEnough(thinAt(index)));
+    bool two = leaf || takesBackLight(index, g.w, person);
     float2 inTile = (float2(id.xy & 7u) + 0.5) / 8.0 - 0.5;
     int2 step_ = int2(inTile.x < 0.0 ? -1 : 1, inTile.y < 0.0 ? -1 : 1);
     inTile = abs(inTile);
@@ -1333,8 +1337,15 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
         {
             uint slot = k - 1u;
             bool behind = two && slot >= n;
-            if (behind) { o = leafFrom; gn = -facing_; }
-            float3 to = onThisLamp(a[slot] & 255u, p, spotFor(index, slot)) - o;
+            float3 target = onThisLamp(a[slot] & 255u, p, spotFor(index, slot));
+            if (behind)
+            {
+                // Leave room between the ray origin and a lamp tight against the blind.
+                gn = -facing_;
+                float depth = max(0.0, dot(gn, target - p));
+                o = p + gn * min(0.8 * depth, 0.02 + 0.0014 * z);
+            }
+            float3 to = target - o;
             float span = max(length(to), 1e-4);
             d = to / span; far = max(span - LAMP_GAP, 0.01);
             gSkip = hedged;

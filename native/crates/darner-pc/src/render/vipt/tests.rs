@@ -303,6 +303,77 @@ fn every_pipeline_can_be_made() {
     assert!(said.is_empty(), "{said:#?}");
 }
 
+/// One blind in an 8 by 8 tile. Moving it through the old 1.2 m cutoff must not turn
+/// the lamp over to the game for the whole tile. A nearby opaque fitting still must.
+#[test]
+#[ignore = "runs the lamp selection shader on the card"]
+fn a_blind_is_not_the_lamp_shade() {
+    use super::tracer::root;
+    use windows::Win32::Graphics::Direct3D12::*;
+    let Some(gpu) = Gpu::get() else { return };
+    if !programs::there() {
+        return;
+    }
+    let t = Tracer::make(&gpu.device, 0, &|| false).unwrap();
+    // The signature requires a visible heap even though this scene uses no textures.
+    let desc = D3D12_DESCRIPTOR_HEAP_DESC {
+        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+        NumDescriptors: 1,
+        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+        NodeMask: 0,
+    };
+    // SAFETY: the heap lives through all dispatches.
+    let heap: ID3D12DescriptorHeap = unsafe { gpu.device.CreateDescriptorHeap(&desc) }.unwrap();
+    // shared.hlsli, standard picture. A fixed camera looking down +Z, frame 8.
+    const SUN: u64 = 75_563_008;
+    const STUFF: u64 = 301_405_632;
+    const READY: u64 = 346_216_128;
+    const FIT: u64 = 421_864_640;
+    let put = |at, words: &[u32]| gpu.write_buffer(t.buffer(), at, &words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
+    let one = 1f32.to_bits();
+    let scale = 0.01f32.to_bits();
+    put(0, &[8, 0, 0, 0, 8, 8]);
+    put(128, &[scale, 0, 0, one, 0, scale, 0, 0, 0, 0, one, 0]);
+    put(READY + 16, &[0, 0, one, one, 0, 0]); // a point light
+    put(READY + 16384, &[1]);
+    let mut args = [0u32; 16];
+    args[6] = 6; // lamps and gloss
+    args[8] = 100f32.to_bits();
+    args[15] = 2;
+    let fitted = |distance: f32, thin: u32, coat: u32, outer: u32| {
+        put(READY, &[0, 0, (3.0 + distance).to_bits(), 0.01f32.to_bits()]);
+        put(65536, &[3f32.to_bits(), u32::MAX, 64, coat]); // a single pixel facing -Z
+        put(SUN, &[0x8000_0000 | outer]); // the origin is known, no scene query
+        put(STUFF, &[thin]);
+        put(FIT, &[0xdead_beef]);
+        // SAFETY: the tracer owns the constants' signature, pipeline and buffer through completion.
+        gpu.run(|list| unsafe {
+            list.SetDescriptorHeaps(&[Some(heap.clone())]);
+            list.SetComputeRootSignature(&t.signature);
+            list.SetComputeRoot32BitConstants(root::WORDS, 16, args.as_ptr().cast(), 0);
+            list.SetComputeRootUnorderedAccessView(root::WORLD, t.world_at());
+            list.SetPipelineState(&t.own.choose);
+            list.Dispatch(1, 1, 1);
+        });
+        let word = u32::from_le_bytes(gpu.read_buffer(t.buffer(), FIT, 4).try_into().unwrap());
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{said:#?}");
+        assert!(word == u32::MAX || word == 0xffff_ff00, "unexpected lamp list {word:08x}");
+        word != u32::MAX
+    };
+    let thin = 32 << 26;
+    assert!(fitted(0.1, 0, 0, 0));
+    assert!(!fitted(0.3, 0, 0, 0)); // wall beyond the fitting
+    assert!(fitted(0.1, thin, 0x8000_0000, 0)); // glossy coat
+    assert!(fitted(0.1, thin, 0, 0x6000_0000)); // person
+    for distance in [-1.21, -1.19, 0.1] {
+        assert!(!fitted(distance, thin, 0, 0), "blind at {distance} m");
+    }
+    assert!(!fitted(0.1, thin | 0x0040_0000, 0x8000_0000, 0)); // velvet
+    put(READY + 16, &[one, 0, 0, one, 0x3c00_0000, 2]); // a metre-long tube along X
+    assert!(fitted(0.1, thin, 0, 0));
+}
+
 /// Every entry ours read or write beside a program of the engine's is one it reads or writes too, or lies in the table all of them share. And both
 /// near scenes are where [`super::record`] asks for them.
 #[test]
