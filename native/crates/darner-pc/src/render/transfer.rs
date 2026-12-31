@@ -474,8 +474,8 @@ impl Recorder {
                 }
             };
             let whole = Range::whole(&old);
-            self.tracker.visit(&old, whole);
-            self.tracker.visit_to_write(&new, whole);
+            self.tracker.visit_for_move(&old, whole, false);
+            self.tracker.visit_for_move(&new, whole, true);
             let list = self.raw_list();
             self.emit_barriers();
             for (to, from) in new.memory().into_iter().zip(old.memory()) {

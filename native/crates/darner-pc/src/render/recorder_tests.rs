@@ -1552,11 +1552,17 @@ fn a_picture_nobody_writes_lies_beside_a_full_card_until_it_is_written() {
     let before = [api, depth].map(|o| Arc::downgrade(&d.r.textures.get(o).expect("there")));
     ends(&mut d, Some(now));
     assert_eq!(looks(&d), (true, 0xff00_ff00), "{}", d.r.textures.line());
-    assert!(d.r.textures.get(depth).is_some_and(|t| t.beside && t.twins[0].is_some()));
+    assert!(d.r.textures.get(api).is_some_and(|t| t.beside && t.used.is_least() && t.used.last() == now - OLD));
+    assert!(d.r.textures.get(depth).is_some_and(|t| t.beside && t.twins[0].is_some() && t.used.is_least() && t.used.last() == now - OLD));
     assert!(d.r.textures.line().contains("; 2 with ") && d.r.textures.line().contains(" lie beside the card (2 went there, 0 came back"), "{}", d.r.textures.line());
-    (0..8).for_each(|_| ends(&mut d, Some(now)));
+    // Non-full frames (29 of every 30 in play) must not pull untouched textures back onto the card.
+    ends(&mut d, None);
+    assert!(looks(&d).0 && d.r.textures.get(depth).is_some_and(|t| t.beside), "{}", d.r.textures.line());
+    assert!(d.r.textures.line().contains("(2 went there, 0 came back"), "{}", d.r.textures.line());
+    (0..7).for_each(|_| ends(&mut d, Some(now)));
     assert!(before.iter().all(|t| t.strong_count() == 0));
     assert!(looks(&d).0, "it stays there");
+    assert!(d.r.textures.line().contains("(2 went there, 0 came back"), "{}", d.r.textures.line());
     // Written again: back at that frame's end, with what was written.
     clear(&mut d, [1.0, 0.0, 0.0, 1.0]);
     assert_eq!(looks(&d), (true, 0xff00_00ff));
