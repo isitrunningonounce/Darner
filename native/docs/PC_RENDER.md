@@ -1179,6 +1179,10 @@ pages at once mean memory that was taken away or is new; a tick mostly not at wo
 lock; `lines for the log`: the many lines every 300 frames; `waiting for the textures' books`: a thread had to wait for another one that had them, for
 example while textures nobody shows were let go (`files.rs`, `trim`).
 
+The session in a few lines (`render/sum_up.rs`) is in a file beside the log, `x-summary.txt` for `x.log`: minutes in the world, frames a second, the slowest
+hundredth, how many stutters (50 ms) and freezes (0.4 s) and what they were mostly from, the least memory that was free, and what had errors. A thread writes it
+anew every minute, and once more when the game ends itself.
+
 If next to nothing is there, the engine itself was slow. `DARNER_PC_RENDER_LOOKS=1` shows with what (`render/looks.rs`): a thread waits for the next picture,
 and when that is late it looks at the stacks of all threads, every eight milliseconds until the picture is there. Each is stopped for some microseconds
 then; in usual frames nobody is, but for one look every three seconds to compare with. The log has the stacks by numbers.

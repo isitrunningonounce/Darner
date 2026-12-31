@@ -240,6 +240,7 @@ pub(super) fn shown() {
         }
         if world_drawn() {
             crate::engine::jobs::frame(took);
+            super::sum_up::frame(took);
         }
         let since = rate.meanwhile.frame();
         // (What the engine's thread made is shown one or two frames later.)
@@ -259,6 +260,7 @@ pub(super) fn shown() {
     }
     if let Some(past) = past {
         let memory = super::card::memory();
+        super::sum_up::card(memory);
         let all = with_generated().map_or(String::new(), |n| format!("; {n} fps with generated ones"));
         let speed = speed(past.gone);
         tracing::info!("{past}{all}{speed}{}", memory.map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory))));

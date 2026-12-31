@@ -102,6 +102,25 @@ fn open_log(path: &Path) -> anyhow::Result<File> {
     Ok(File::create(path)?)
 }
 
+/// Errors that went into the log, by what they are about.
+static ERRORS: std::sync::Mutex<std::collections::BTreeMap<&'static str, u32>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// What the log had errors about since the start, and how many. (None while somebody else looks.)
+pub fn errors() -> Option<Vec<(&'static str, u32)>> {
+    ERRORS.try_lock().ok().map(|all| all.iter().map(|(&about, &n)| (about, n)).collect())
+}
+
+/// Counts them.
+struct Errors;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Errors {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if *event.metadata().level() == tracing::Level::ERROR {
+            *ERRORS.lock().unwrap_or_else(|e| e.into_inner()).entry(event.metadata().target()).or_default() += 1;
+        }
+    }
+}
+
 fn subscriber(filter: EnvFilter, path: Option<&Path>) -> impl tracing::Subscriber + Send + Sync {
     // Proton can lose stderr. Keep both outputs under the same level and target filters.
     let file_layer =
@@ -120,6 +139,7 @@ fn subscriber(filter: EnvFilter, path: Option<&Path>) -> impl tracing::Subscribe
     tracing_subscriber::registry()
         .with(CAP)
         .with(filter)
+        .with(Errors)
         .with(
             tracing_subscriber::fmt::layer()
                 .with_target(true)

@@ -161,6 +161,7 @@ impl Slow {
         if !is_long(took, usual) {
             return None;
         }
+        super::sum_up::long(took, why(took, usual, &longest));
         let at = self.longest.partition_point(|l| l.took >= took);
         if at < TOLD {
             self.longest.insert(at, Long { number, took, over: SystemTime::now(), of });
@@ -173,6 +174,12 @@ impl Slow {
     pub(super) fn told(&mut self) -> Vec<String> {
         std::mem::take(&mut self.longest).iter().map(Long::to_string).collect()
     }
+}
+
+/// What held it up, if one kind of what is noted was at least half of what it took too long.
+fn why(took: Duration, usual: Duration, longest: &[Duration; NAMES.len()]) -> &'static str {
+    let (time, name) = longest.iter().zip(NAMES).max_by_key(|l| l.0).expect("there are kinds");
+    if *time * 2 >= took.saturating_sub(usual) { name } else { "unexplained" }
 }
 
 /// What a long frame's time went to: of each kind the longest one, for those side by side do not add up, and how many there were. What is left when
