@@ -650,7 +650,7 @@ impl Panels {
             self.painted[4] = self.awards.as_ref().and_then(|view| awards::paint(view, picture)).map(Arc::new);
         }
         if notice_changed {
-            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, &[Place::Below]));
+            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, for_notices(OPEN.load(Relaxed)), true));
         }
         if figures == 0 {
             (self.painted[1], self.overlay) = (None, Default::default());
@@ -679,11 +679,11 @@ impl Panels {
             if figures > 0 {
                 // (The plain panel stands in where Darner's cannot be painted.)
                 let own = self.overlay.pane(&numbers, figures, picture, now);
-                self.painted[1] = own.or_else(|| self.paint(&numbers.page(more), settings::panel_scale(), &[place]));
+                self.painted[1] = own.or_else(|| self.paint(&numbers.page(more), settings::panel_scale(), &[place], false));
             }
             if limits {
                 // (In the middle it covers neither health nor money. It makes way for the figures.)
-                self.painted[3] = self.paint(&limits::page(&numbers, &limits::Also::now()), settings::panel_scale(), &[Place::Top, other, place]);
+                self.painted[3] = self.paint(&limits::page(&numbers, &limits::Also::now()), settings::panel_scale(), &[Place::Top, other, place], false);
             }
         }
         let panes: Vec<_> = self.painted.iter().rev().flatten().cloned().collect();
@@ -767,17 +767,17 @@ impl Panels {
     }
 
     /// A panel for the picture as it is; `scale`: of the usual size of its text.
-    /// `places`: the first of them where it does not cover the figures, or the first.
-    fn paint(&mut self, page: &Page, scale: f32, places: &[Place]) -> Option<Arc<Pane>> {
+    /// `places`: the first of them where it does not cover the figures, or the first. `notice`: it is one, which makes way for the box of F2 too and is not
+    /// in a picture the player takes.
+    fn paint(&mut self, page: &Page, scale: f32, places: &[Place], notice: bool) -> Option<Arc<Pane>> {
         let [width, height] = self.picture.map(|n| n as f32);
         // Text is a little over a sixtieth of the picture high, and smaller where the panel would not fit.
         let em = (height / 64.0 * scale).min(0.94 * width / page.size[0]).min(0.94 * height / page.size[1]).max(6.0);
         match paint::paint(page, em) {
             Ok((size, texels)) => {
-                let figures: Vec<_> = [1, 5].into_iter().filter_map(|n| self.painted[n].as_ref()).map(|pane| (pane.at, pane.size)).collect();
+                let figures: Vec<_> = [1, 5, 3].into_iter().take(if notice { 3 } else { 2 }).filter_map(|n| self.painted[n].as_ref()).map(|pane| (pane.at, pane.size)).collect();
                 let at = beside(places, self.picture, size, em.round() as u32, &figures);
-                // (Only the notices are down there.)
-                Some(Arc::new(Pane { at, size, texels, passing: matches!(places, [Place::Below]) }))
+                Some(Arc::new(Pane { at, size, texels, passing: notice }))
             }
             Err(why) => {
                 if !std::mem::replace(&mut self.failed, true) {
@@ -787,6 +787,12 @@ impl Panels {
             }
         }
     }
+}
+
+/// Where a notice may be. The game has its subtitles near the lower edge, in the middle, so none is there but over the game's still picture: the menu is
+/// `open`, which would cover the upper edge.
+fn for_notices(open: bool) -> &'static [Place] {
+    if open { &[Place::Below] } else { &[Place::Top, Place::Right, Place::Left] }
 }
 
 /// Where something of this size lies in the picture: at the first of `places` where it covers none of `others` (where each begins, and its size), or
@@ -843,6 +849,20 @@ mod tests {
         // Room nowhere: where it would be anyhow.
         assert_eq!(at(&[([0, 0], [1920, 1080])]), [660, 20]);
         assert_eq!(beside(&[Place::Below], [1920, 1080], [600, 200], 20, &[]), [660, 800]);
+    }
+
+    #[test]
+    fn a_notice_covers_no_subtitles() {
+        let at = |open, others: &[([u32; 2], [u32; 2])]| beside(super::for_notices(open), [1920, 1080], [400, 70], 17, others);
+        // Subtitles take the lower quarter of the picture at the most.
+        let boxes = [([1500, 17], [400, 300]), ([700, 17], [500, 300]), ([17, 17], [400, 300])];
+        for others in [&boxes[..0], &boxes[..1], &boxes[..2], &boxes[1..]] {
+            assert!(at(false, others)[1] + 70 < 810, "{others:?}");
+        }
+        // The box of F2 in the middle: beside it.
+        assert_eq!((at(false, &[]), at(false, &boxes[1..2]), at(false, &boxes[..2])), ([760, 17], [1503, 17], [17, 17]));
+        // Over the open menu as before.
+        assert_eq!(at(true, &[]), [760, 942]);
     }
 
     #[test]
