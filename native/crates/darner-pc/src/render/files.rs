@@ -1893,6 +1893,7 @@ impl Files {
     fn trim(&self) {
         let budget = self.card.budget();
         if let Some((_, used)) = budget
+            && !super::rt_budget::transitioning() && !super::rt_budget::reclaiming()
             && super::strayed::comes_back()
         {
             self.card.fetch_back(super::strayed::bytes(), used, self.card.given());
@@ -1927,7 +1928,11 @@ impl Files {
         let pressure = budget.is_some_and(|(room, used)| under_pressure(room, used));
         let most = budget.map_or(UNTOLD, |(budget, used)| {
             let others = used.saturating_sub(spare + kept);
-            budget.saturating_sub(reserve(budget)).saturating_sub(others).saturating_sub(beside)
+            let stock = budget.saturating_sub(reserve(budget)).saturating_sub(others).saturating_sub(beside);
+            let target = budget.saturating_sub(super::rt_budget::reserve(reserve(budget)))
+                .saturating_sub(others).saturating_sub(beside);
+            // Bound extra optional eviction per pass without slowing stock eviction.
+            stock.min(target.max(kept.saturating_sub(64 << 20)))
         });
         // Leave room only for captures that actually still hold VRAM while waiting for their copy to finish.
         let headroom = self.counts.capture_bytes.load(Relaxed).min(CAPTURE_HEADROOM);
@@ -2045,7 +2050,7 @@ impl Files {
             let some: Vec<Aside> = {
                 let mut all = lock(&self.asides.0);
                 if all.is_empty() {
-                    all = self.asides.1.wait_timeout(all, ASIDE_TIDY).unwrap_or_else(|e| e.into_inner()).0;
+                    all = self.asides.1.wait_timeout(all, if super::rt_budget::reclaiming() { Duration::from_millis(64) } else { ASIDE_TIDY }).unwrap_or_else(|e| e.into_inner()).0;
                 }
                 let n = all.len().min(ASIDE_MANY);
                 all.drain(..n).collect()
@@ -2053,7 +2058,9 @@ impl Files {
             self.clear();
             let captures: Vec<Capture> = some.into_iter().filter_map(|a| self.set_aside(a)).collect();
             captures.into_iter().for_each(|c| self.card.send_capture(c));
-            if tidied.elapsed() >= ASIDE_TIDY {
+            // On the cache worker only. Never discard a live snapshot for local VRAM.
+            let period = if super::rt_budget::reclaiming() { Duration::from_millis(64) } else { ASIDE_TIDY };
+            if tidied.elapsed() >= period {
                 self.card.snapshot_trim();
                 tidied = Instant::now();
             }
@@ -2075,7 +2082,10 @@ impl Files {
         // (While it waited it may have been asked for again: it is on the card then, and leaves it with a snapshot of its own time. And the cache may have
         // been switched off, or made smaller: that is seen as the room is made.)
         let back = self.books().store.named.get(&name).is_some_and(|s| s.key == key);
-        let made = match self.layout(&key).filter(|_| !back && !host_cache::off()) {
+        // Drop only unsubmitted optional captures through the normal cancellation
+        // path. Copies already submitted keep their resources until completion.
+        let over = super::rt_budget::reclaiming() && self.counts.capture_bytes.load(Relaxed) > 32 << 20;
+        let made = match self.layout(&key).filter(|_| !back && !over && !host_cache::off()) {
             Some(layout) => self.card.capture_snapshot(&tex, &layout, &mut make_room),
             None => Err(SNAPSHOT_FULL.into()),
         };
@@ -2101,6 +2111,10 @@ impl Files {
     fn take_evicted(&self, books: &mut Books, evicted: Vec<(Name, Key, Arc<Tex>)>, allowed: u64, pressure: bool, released: &mut Vec<Arc<HostSnapshot>>) -> Vec<Aside> {
         let off = host_cache::off() || allowed == 0;
         let mut asides = Vec::new();
+        // A new snapshot keeps the old local texture alive until its
+        // copy finishes. Do not disturb pending copies or cached refreshes.
+        let pending_limit = if super::rt_budget::reclaiming() { 32 << 20 }
+            else if super::rt_budget::transitioning() { 64 << 20 } else { CAPTURE_PENDING_MAX };
         for (name, key, tex) in evicted {
             if tex.failed() {
                 books.store.host.clear_resident(name, &key);
@@ -2123,7 +2137,7 @@ impl Files {
                 continue;
             }
             let pending = self.counts.capture_bytes.load(Relaxed).saturating_add(held);
-            if pending > CAPTURE_PENDING_MAX {
+            if pending > pending_limit {
                 books.store.host.skip();
                 continue;
             }

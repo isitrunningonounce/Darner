@@ -1,6 +1,7 @@
 //! The engine's functions around structures for rays ([`super::super::rays`]): their memory, their sizes, those of the game's files, and what
 //! builds, copies and unpacks them.
-use super::super::rays::Inputs;
+use super::super::{rays::Inputs, rt_budget};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed as Loose};
 use super::*;
 
 /// What is known of the engine here.
@@ -182,7 +183,22 @@ impl State {
             if record == 0 {
                 self.r.why("a structure of a file without its geometry");
             }
-            let at = if record == 0 || !rays.on() { None } else { rays.take_of_file(record + 0x28) };
+            let allocation = if record == 0 || !rays.on() { None } else { rays.take_file_sized(record + 0x28) };
+            if rt_budget::enabled() && let Some((_, bytes)) = allocation {
+                // The checked title resets this word before each new batch.
+                // Only lower a recognized cap. A concurrent reservation can
+                // finish; never roll back the title's count or its entry.
+                let cap = AtomicU32::from_ptr((self.base + place::FILES_NEW_MOST) as *mut u32);
+                let normal = 256;
+                let limit = cap.load(Loose);
+                if (limit == normal || limit == 2 * normal) && rt_budget::reached(bytes, limit > normal) {
+                    let used = AtomicU32::from_ptr((self.base + place::FILES_NEW) as *mut u32).load(Loose);
+                    if used > 0 && used < limit {
+                        let _ = cap.compare_exchange(limit, used, Loose, Loose);
+                    }
+                }
+            }
+            let at = allocation.map(|(address, _)| address);
             put(entry + 0x20, at.unwrap_or(0));
             if at.is_none() {
                 put(entry + 0x18, 0u64);
@@ -301,6 +317,23 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
         darner_loader::patch(base + place::ROOM_LEAST, &place::ROOM_LEAST_SMALL, &place::ROOM_LEAST_LARGE)
             .and_then(|()| darner_loader::patch(base + place::ROOM, &place::ROOM_SMALL, &place::ROOM_LARGE))
             .map_err(|e| format!("how much memory structures may take: {e}"))?;
+        if rt_budget::selected() && std::env::var("DARNER_RDNA2_BLAS_PACING").as_deref() != Ok("0") {
+            // The stock title publishes the computed limit via mov [rip+disp32],eax.
+            // Do not adjust a count unless the destination and the reader's
+            // compare against FILES_NEW_MOST both match this title build.
+            let compute = base + 0x16E_F80F;
+            let writer = compute + 15;
+            let reader = base + 0x29_302A;
+            if get::<[u8; 8]>(compute) == [0xc1, 0xe0, 8, 5, 0, 1, 0, 0]
+                && get::<[u8; 2]>(writer) == [0x89, 0x05]
+                && writer + 6 + get::<u32>(writer + 2) as usize == base + place::FILES_NEW_MOST
+                && get::<[u8; 14]>(reader) == [0x8b, 0x05, 0xb8, 0xa8, 0x17, 0x08, 0x3b, 0x05, 0xd2, 0xa8, 0x17, 0x08, 0x0f, 0x83]
+            {
+                rt_budget::enable();
+            } else {
+                tracing::warn!("PC renderer: unknown file limit access, keeping stock scheduling");
+            }
+        }
         darner_loader::call_site(base + place::BYTES_COPIED, &place::BYTES_COPIED_CALL, bytes_copied as *const () as usize)
             .map_err(|e| format!("the copy of a file's structure: {e}"))
     }

@@ -119,6 +119,7 @@ mod by_clock;
 pub(crate) mod programs;
 pub(crate) mod promise;
 pub(crate) mod rays;
+mod rt_budget;
 pub(crate) mod read_back;
 pub(crate) mod recorder;
 mod rectangles;

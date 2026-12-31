@@ -372,6 +372,7 @@ struct Small {
     /// There was no room for a copy: none is tried before this frame.
     later: u64,
     moving: Vec<Moving>,
+    compact_growth: u64,
     /// Where those lay that have moved: since which frame, where, and how many bytes.
     old: VecDeque<(u64, u64, u64)>,
     /// All bytes of these, and how many there may be.
@@ -509,7 +510,7 @@ impl Small {
             let buffer = buffer.ok_or("no buffer for the smaller sizes of structures")?;
             buffer.Map(0, None, Some(&mut cpu)).map_err(err("the smaller sizes' mapping"))?;
             let free = (0..SMALL_ASKED).rev().map(|n| 8 * n).collect();
-            Ok(Small { buffer, cpu: cpu as usize, free, asked: Vec::new(), known: VecDeque::new(), later: 0, moving: Vec::new(), old: VecDeque::new(), waits: 0, waits_at_most: WAITS })
+            Ok(Small { buffer, cpu: cpu as usize, free, asked: Vec::new(), known: VecDeque::new(), later: 0, moving: Vec::new(), compact_growth: 0, old: VecDeque::new(), waits: 0, waits_at_most: WAITS })
         }
     }
 
@@ -900,7 +901,7 @@ impl Rays {
     ///
     /// # Safety
     /// As [`Self::sizes_of`].
-    pub(crate) unsafe fn take_of_file(&self, description: usize) -> Option<u64> {
+    pub(crate) unsafe fn take_file_sized(&self, description: usize) -> Option<(u64, u64)> {
         // SAFETY: the caller's.
         let (of, geometries) = unsafe {
             let of = self.of_file(get(description));
@@ -909,7 +910,7 @@ impl Rays {
         let [bytes, ..] = self.sizes(&of, &geometries);
         let name = if self.files_small.load(Relaxed) && of.goes_small() { self.names().free.pop() } else { None };
         // (Without a name to spare it lies where its address says, as big as it is.)
-        let Some(name) = name else { return self.take(bytes) };
+        let Some(name) = name else { return self.take(bytes).map(|address| (address, bytes)) };
         match self.structures.take(bytes) {
             Ok(place) => {
                 self.counts.taken.fetch_add(1, Relaxed);
@@ -917,7 +918,7 @@ impl Rays {
                 self.places.put((name / ALIGN) as u32 + 1, (place / ALIGN) as u32);
                 let id = self.counts.taken.load(Relaxed);
                 self.taken().insert(name, Taken { len: bytes, lies: Some(Lies { at: place, bytes, id, asked: false }), ..Default::default() });
-                Some(self.structures.va + name)
+                Some((self.structures.va + name, bytes))
             }
             Err(_) => {
                 self.names().free.push(name);
@@ -925,6 +926,12 @@ impl Rays {
                 None
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) unsafe fn take_of_file(&self, description: usize) -> Option<u64> {
+        // SAFETY: identical description contract to take_file_sized.
+        unsafe { self.take_file_sized(description) }.map(|(address, _)| address)
     }
 
     /// Where a structure lies that goes by an address, and how much memory it has there.
@@ -976,12 +983,26 @@ impl Rays {
         {
             // (One that was given back needs none.)
             let Some(lies) = lies_of(&taken, which) else { continue };
-            let Ok(to) = self.structures.take_behind(bytes) else {
-                // It stays where it is, and rays hit it there. There may be room when others have gone.
-                s.known.push_front((which, bytes));
-                s.later = now + LATER;
-                self.counts.no_room.fetch_add(1, Relaxed);
-                break;
+            let target = if super::rt_budget::transitioning() {
+                self.structures.compact(bytes, &mut s.compact_growth)
+            } else {
+                self.structures.take_behind(bytes).map(Some)
+            };
+            let to = match target {
+                Ok(Some(to)) => to,
+                // A paced copy keeps its live source, including all TLAS
+                // references, and remains first in line on the next frame.
+                Ok(None) => {
+                    s.known.push_front((which, bytes));
+                    s.later = now + 1;
+                    break;
+                }
+                Err(_) => {
+                    s.known.push_front((which, bytes));
+                    s.later = now + LATER;
+                    self.counts.no_room.fetch_add(1, Relaxed);
+                    break;
+                }
             };
             s.moving.push(Moving { list: Waits::new(list), which, to, bytes });
             all.push((self.structures.va + lies.at, self.structures.va + to));
@@ -992,6 +1013,7 @@ impl Rays {
     /// What lists of some frames ago did for structures of files: their smaller size is there, or they are where they stay.
     fn settle(&self, now: u64) {
         let mut s = self.small();
+        s.compact_growth = 0;
         let mut taken = self.taken();
         let asked: Vec<_> = s.asked.extract_if(.., |a| a.list.is_over(now)).collect();
         for Asked { list, number, which } in asked {

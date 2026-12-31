@@ -92,7 +92,15 @@ impl Books {
         let ready = |(at, _): &(&u64, &u64)| self.blocks.get(blocks_of(**at, bytes)).is_some_and(|b| b.iter().all(|b| b.heap.is_some()));
         // (Some thousands at the most, and few are taken in a frame.)
         let all = || self.free.iter().filter(fits);
-        let found = if behind { all().next_back() } else { all().find(ready).or_else(|| all().next()) };
+        let found = if behind {
+            let tail = all().next_back();
+            if super::rt_budget::transitioning() {
+                self.free.iter().rev().take(16).filter(fits).find(|(at, len)| {
+                    let to = **at + **len - bytes;
+                    self.blocks[blocks_of(to, bytes)].iter().all(|b| b.heap.is_some())
+                }).or(tail)
+            } else { tail }
+        } else { all().find(ready).or_else(|| all().next()) };
         let (&from, &len) = found?;
         let at = within(from, len);
         self.free.remove(&from);
@@ -181,6 +189,23 @@ impl Field {
         self.with_memory(bytes, true)
     }
 
+    // Only optional compact destinations spend this allowance. A zero
+    // growth fit is always eligible. The first request may be oversized.
+    pub(super) fn compact(&self, bytes: u64, spent: &mut u64) -> Result<Option<u64>, String> {
+        const GROWTH: u64 = 16 << 20;
+        let bytes = Self::whole(bytes);
+        let mut b = self.lock();
+        let at = b.addresses(bytes, true).ok_or("a field has no piece that long")?;
+        let fresh = blocks_of(at, bytes).filter(|&i| b.blocks[i].heap.is_none()).count() as u64 * BLOCK;
+        if *spent != 0 && fresh > GROWTH.saturating_sub(*spent) {
+            b.join(at, bytes);
+            return Ok(None);
+        }
+        self.put_memory(&mut b, at, bytes).inspect_err(|_| b.join(at, bytes))?;
+        *spent += fresh;
+        Ok(Some(at))
+    }
+
     /// Memory stands behind these bytes until it is given back ([`Self::leave_memory`], once for each time).
     pub(super) fn back(&self, at: u64, bytes: u64) -> Result<(), String> {
         self.put_memory(&mut self.lock(), at, bytes)
@@ -191,6 +216,10 @@ impl Field {
         if blocks.end > b.blocks.len() {
             return Err("past the end of a field".into());
         }
+        // No tile may be published until the whole request succeeds.
+        // Inline the common one-heap case to avoid a hot-path Vec allocation.
+        let mut first = None;
+        let mut more = Vec::new();
         for n in blocks.clone() {
             if b.blocks[n].heap.is_some() {
                 continue;
@@ -206,6 +235,9 @@ impl Field {
             unsafe { self.device.CreateHeap(&desc, &mut heap) }.map_err(err("a field's memory"))?;
             super::stood::asked(super::stood::What::Made, BLOCK);
             let heap = heap.ok_or("no memory for a field")?;
+            if first.is_none() { first = Some((n, heap)); } else { more.push((n, heap)); }
+        }
+        for (n, heap) in first.into_iter().chain(more) {
             card::stays(&self.device, &heap, true);
             self.map(n, Some(&heap));
             b.blocks[n].heap = Some(heap);
