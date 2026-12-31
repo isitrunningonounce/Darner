@@ -50,6 +50,14 @@ places! {
 
 /// The one call that sets memory aside for the hardware. (Its function is an import's; the caller begins the whole mixer.)
 const HEAP: (usize, [u8; 5]) = (0x43A_D933, [0xE8, 0x68, 0x28, 0xB9, 0x01]);
+/// The one call that gives back the memory of a room's blocks. The engine does that before it ends the room, while a thread of ours may still be
+/// writing the last block's echo there. (Found by StayPRO.)
+const BLOCKS: (usize, [u8; 5]) = (0x116_5F8F, [0xE8, 0xBC, 0, 0, 0]);
+/// The function it calls, with where the blocks are kept in the engine's room, and in that room the reverb's number (below nought: none) and handle.
+const GIVE_BACK: usize = 0x116_6050;
+const KEPT_AT: usize = 0x98;
+const NUMBER_AT: usize = 0x60;
+const HANDLE_AT: usize = 0x70;
 /// The function that begins to play through Windows; it stays, called by ours. Its first instructions.
 const ENDPOINT: (usize, [u8; 12]) = (0x1E7_F580, [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53]);
 /// Mixing a step begins with the lock of the output and a look whether it plays. If not, the function left by a way out that does not give the
@@ -59,7 +67,7 @@ const UNLOCK: (usize, [u8; 6], [u8; 6]) = (0x526_7747, [0x0F, 0x84, 0xAE, 0x05, 
 /// All places with what must be there.
 fn expected() -> Vec<(usize, &'static [u8])> {
     let mut all: Vec<_> = places().iter().map(|place| (place.rva, place.entry)).collect();
-    all.extend([(HEAP.0, &HEAP.1[..]), (CHANGED.0, &CHANGED.1), (ENDPOINT.0, &ENDPOINT.1), (UNLOCK.0, &UNLOCK.1)]);
+    all.extend([(HEAP.0, &HEAP.1[..]), (BLOCKS.0, &BLOCKS.1), (CHANGED.0, &CHANGED.1), (ENDPOINT.0, &ENDPOINT.1), (UNLOCK.0, &UNLOCK.1)]);
     all
 }
 
@@ -87,11 +95,27 @@ pub unsafe fn install(base: usize) -> Result<usize, String> {
     // SAFETY: as above; the displaced instructions are whole and none has an address in it.
     unsafe {
         darner_loader::call_site(base + HEAP.0, &HEAP.1, memory::heap as *const () as usize).map_err(failed(HEAP.0))?;
+        darner_loader::call_site(base + BLOCKS.0, &BLOCKS.1, give_blocks_back as *const () as usize).map_err(failed(BLOCKS.0))?;
         darner_loader::detour(base + ENDPOINT.0, &ENDPOINT.1, &[], endpoint::begin as *const () as usize, &endpoint::ENGINES)
             .map_err(failed(ENDPOINT.0))?;
         darner_loader::patch(base + UNLOCK.0, &UNLOCK.1, &UNLOCK.2).map_err(failed(UNLOCK.0))?;
     }
     Ok(expected.len())
+}
+
+/// In place of the call that gives a room's blocks back: nobody of ours is at them any more, and then the engine's own.
+///
+/// # Safety
+/// The engine's call, with its room's.
+unsafe extern "system" fn give_blocks_back(kept: usize) {
+    let room = kept - KEPT_AT;
+    // SAFETY: the engine's room, which is there until it has ended; the function has this signature.
+    unsafe {
+        if ((room + NUMBER_AT) as *const i32).read() >= 0 {
+            reverb::leave_block(((room + HANDLE_AT) as *const usize).read());
+        }
+        std::mem::transmute::<usize, unsafe extern "system" fn(usize)>(at(GIVE_BACK))(kept);
+    }
 }
 
 /// Where something of the program is.
