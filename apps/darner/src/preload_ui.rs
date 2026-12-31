@@ -473,13 +473,13 @@ mod window {
     use std::time::Instant;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE as SIZE_T, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush,
-        DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetDC, GetStockObject, GetTextExtentPoint32W, HDC,
-        InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT, ReleaseDC, RoundRect, SRCCOPY, SelectClipRgn, SelectObject,
+        BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GdiFlush, GetDC, GetTextExtentPoint32W, HDC,
+        InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject,
         SetBkMode, SetTextCharacterExtra, SetTextColor,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, GetDpiForSystem, SetThreadDpiAwarenessContext};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
         GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW, MSG, PostQuitMessage, RegisterClassExW,
@@ -650,6 +650,24 @@ mod window {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    /// While it lives this thread's windows are drawn in the screen's own pixels. (Nothing else says that this program can: Windows would tell it 96 dots
+    /// per inch on every screen, and stretch the finished picture, so on one set to 125 % or more all of it was blurred.)
+    pub(super) struct Sharp(DPI_AWARENESS_CONTEXT);
+
+    impl Sharp {
+        pub(super) fn here() -> Sharp {
+            // SAFETY: a setting of this thread's own.
+            Sharp(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) })
+        }
+    }
+
+    impl Drop for Sharp {
+        fn drop(&mut self) {
+            // SAFETY: as above, what it was before. (None if it could not be set: then this changes nothing either.)
+            unsafe { SetThreadDpiAwarenessContext(self.0) };
+        }
+    }
+
     fn dpi() -> i32 {
         // SAFETY: a plain query.
         (unsafe { GetDpiForSystem() } as i32).max(96)
@@ -703,19 +721,70 @@ mod window {
         }
     }
 
-    /// `draw` with its drawing cut to `r` with round ends (a radius of half its height is a pill).
+    /// How much of the pixel at `p` lies in a rectangle of this size with round corners, 0 to 1 (`p` from its top left corner). Over an edge it goes
+    /// from one to the other within a pixel, which is what makes the edge smooth.
+    pub(super) fn covered(p: [f32; 2], size: [f32; 2], radius: f32) -> f32 {
+        let radius = radius.min(size[0] / 2.0).min(size[1] / 2.0);
+        let [x, y] = [0, 1].map(|i| (p[i] - size[i] / 2.0).abs() - size[i] / 2.0 + radius);
+        let away = x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - radius;
+        (0.5 - away).clamp(0.0, 1.0)
+    }
+
+    /// Lays `colour` (by the column) over what is in `r`, at each pixel as much as `how` says for its middle, from `r`'s top left corner. (GDI's own
+    /// round shapes have no smooth edges.)
     ///
     /// # Safety
     /// `dc` is a device context to draw into.
-    unsafe fn rounded(dc: HDC, r: &RECT, radius: i32, draw: impl FnOnce()) {
-        // SAFETY: the region is made, selected and deleted here; `dc` is the caller's.
-        unsafe {
-            let region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, radius * 2, radius * 2);
-            SelectClipRgn(dc, region);
-            draw();
-            SelectClipRgn(dc, std::ptr::null_mut());
-            DeleteObject(region);
+    pub(super) unsafe fn blend(dc: HDC, r: &RECT, colour: impl Fn(i32) -> Rgb, how: impl Fn([f32; 2]) -> f32) {
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        if w <= 0 || h <= 0 {
+            return;
         }
+        // SAFETY: a picture of our own of `w` by `h` pixels of four bytes, made, selected out again and deleted here; its memory is only touched while it
+        // lives and when GDI is through with it. `dc` is the caller's.
+        unsafe {
+            let mut what: BITMAPINFO = std::mem::zeroed();
+            // (A height below nought: the first row is the top one.)
+            what.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..what.bmiHeader };
+            let mut bits = std::ptr::null_mut();
+            let picture = CreateDIBSection(dc, &what, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            if picture.is_null() || bits.is_null() {
+                return;
+            }
+            let mem = CreateCompatibleDC(dc);
+            let old = SelectObject(mem, picture);
+            BitBlt(mem, 0, 0, w, h, dc, r.left, r.top, SRCCOPY);
+            GdiFlush();
+            let pixels = std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), (w * h) as usize);
+            for (row, y) in pixels.chunks_exact_mut(w as usize).zip(0..) {
+                for (pixel, x) in row.iter_mut().zip(0..) {
+                    let part = how([x as f32 + 0.5, y as f32 + 0.5]);
+                    if part > 0.0 {
+                        let (r, g, b) = mix((pixel[2], pixel[1], pixel[0]), colour(x), part);
+                        *pixel = [b, g, r, 0];
+                    }
+                }
+            }
+            BitBlt(dc, r.left, r.top, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteDC(mem);
+            DeleteObject(picture);
+        }
+    }
+
+    fn size_of_it(r: &RECT) -> [f32; 2] {
+        [(r.right - r.left) as f32, (r.bottom - r.top) as f32]
+    }
+
+    /// `r` with round corners (a radius of half its height is a pill), from `a` at its left to `b` at its right.
+    ///
+    /// # Safety
+    /// `dc` is a device context to draw into.
+    unsafe fn rounded(dc: HDC, r: &RECT, radius: i32, a: Rgb, b: Rgb) {
+        let size = size_of_it(r);
+        let last = (r.right - r.left - 1).max(1) as f32;
+        // SAFETY: the caller's.
+        unsafe { blend(dc, r, |x| mix(a, b, x as f32 / last), |p| covered(p, size, radius as f32)) };
     }
 
     /// A rounded outline `width` thick, filled with `ground` when given.
@@ -723,21 +792,27 @@ mod window {
     /// # Safety
     /// `dc` is a device context to draw into.
     unsafe fn outline(dc: HDC, r: &RECT, radius: i32, colour: Rgb, width: i32, ground: Option<Rgb>) {
-        // SAFETY: the pen and brush are made here, selected out again and deleted; `dc` is the caller's.
+        let (size, radius, width) = (size_of_it(r), radius as f32, width.max(1) as f32);
+        // (What is in the whole and not in one that is smaller by the line all around.)
+        let inner = |p: [f32; 2]| covered(p.map(|v| v - width), size.map(|v| v - 2.0 * width), (radius - width).max(0.0));
+        // SAFETY: the caller's.
         unsafe {
-            const NULL_BRUSH: i32 = 5;
-            let pen = CreatePen(0, width.max(1), col(colour));
-            let brush = ground.map(|g| CreateSolidBrush(col(g)));
-            let old_pen = SelectObject(dc, pen);
-            let old_brush = SelectObject(dc, brush.unwrap_or_else(|| GetStockObject(NULL_BRUSH)));
-            RoundRect(dc, r.left, r.top, r.right, r.bottom, radius * 2, radius * 2);
-            SelectObject(dc, old_brush);
-            SelectObject(dc, old_pen);
-            DeleteObject(pen);
-            if let Some(brush) = brush {
-                DeleteObject(brush);
+            if let Some(ground) = ground {
+                blend(dc, r, |_| ground, |p| covered(p, size, radius));
             }
+            blend(dc, r, |_| colour, |p| covered(p, size, radius) - inner(p));
         }
+    }
+
+    /// How much of the pixel at `p` lies in a line `width` thick through these points, with round ends.
+    fn on_line(p: [f32; 2], points: &[[f32; 2]], width: f32) -> f32 {
+        let away = |a: [f32; 2], b: [f32; 2]| {
+            let (along, to) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+            let t = ((to[0] * along[0] + to[1] * along[1]) / (along[0] * along[0] + along[1] * along[1]).max(1e-6)).clamp(0.0, 1.0);
+            (to[0] - along[0] * t).hypot(to[1] - along[1] * t)
+        };
+        let nearest = points.windows(2).map(|l| away(l[0], l[1])).fold(f32::MAX, f32::min);
+        (0.5 + width / 2.0 - nearest).clamp(0.0, 1.0)
     }
 
     /// A pill with a label, as the menu's buttons: pink to cyan with dark text when `on` (the
@@ -757,7 +832,7 @@ mod window {
             if on {
                 let lift = if hot { 0.22 } else { 0.0 };
                 let (a, b) = (mix(theme().pink, theme().lift, lift), mix(theme().cyan, theme().lift, lift));
-                rounded(dc, &r, radius, || gradient(dc, &r, a, b));
+                rounded(dc, &r, radius, a, b);
                 text(dc, &upper, at, size, true, theme().on_accent, DT_LEFT | DT_VCENTER, 1);
             } else {
                 outline(dc, &r, radius, if hot { theme().text } else { ink }, scaled(2), hot.then_some(theme().row_hi));
@@ -771,26 +846,17 @@ mod window {
     /// # Safety
     /// `dc` is a device context to draw into.
     unsafe fn check(dc: HDC, on: bool, hot: bool) {
-        // SAFETY: GDI calls on the caller's `dc` with pens, brushes and regions made and freed here.
+        // SAFETY: GDI calls on the caller's `dc` through the helpers above.
         unsafe {
             let (box_at, row) = check_places();
             let r = rect(box_at);
             let radius = scaled(5);
             if on {
-                rounded(dc, &r, radius, || gradient(dc, &r, theme().pink, theme().cyan));
+                rounded(dc, &r, radius, theme().pink, theme().cyan);
                 // The tick, in the ground's colour.
-                let pen = CreatePen(0, scaled(2).max(2), col(theme().on_accent));
-                let old = SelectObject(dc, pen);
-                let (w, h) = (r.right - r.left, r.bottom - r.top);
-                let at = |fx: i32, fy: i32| (r.left + w * fx / 100, r.top + h * fy / 100);
-                let (x0, y0) = at(24, 52);
-                let (x1, y1) = at(43, 70);
-                let (x2, y2) = at(76, 32);
-                MoveToEx(dc, x0, y0, std::ptr::null_mut());
-                LineTo(dc, x1, y1);
-                LineTo(dc, x2, y2);
-                SelectObject(dc, old);
-                DeleteObject(pen);
+                let size = size_of_it(&r);
+                let points = [[0.24, 0.52], [0.43, 0.70], [0.76, 0.32]].map(|[x, y]| [x * size[0], y * size[1]]);
+                blend(dc, &r, |_| theme().on_accent, |p| on_line(p, &points, scaled(2).max(2) as f32));
             } else {
                 outline(dc, &r, radius, if hot { theme().pink } else { theme().label }, 2, Some(if hot { theme().row_hi } else { theme().bg }));
             }
@@ -861,8 +927,7 @@ mod window {
         let hover = v.hover;
         // SAFETY: `dc` is valid and the size of `client` (the function's contract), so drawing at `client`'s
         // coordinates stays inside it. The frame brush is made and deleted here; `client` and every RECT passed on
-        // are live references; the helpers are called with that same `dc`, as their contracts need. The closures only
-        // call helpers on the same `dc` and borrow locals that outlive each `rounded` call.
+        // are live references; the helpers are called with that same `dc`, as their contracts need.
         unsafe {
             // The menu's ground: dark, a little more violet to the right, a frame, the gradient on top.
             gradient(dc, client, theme().bg, theme().row_hi);
@@ -881,13 +946,13 @@ mod window {
             // The bar: a rounded track, filled pink to cyan.
             let bar = rect([MARGIN, 94, right, 108]);
             let radius = (bar.bottom - bar.top) / 2;
-            rounded(dc, &bar, radius, || fill(dc, &bar, theme().row_hi));
+            rounded(dc, &bar, radius, theme().row_hi, theme().row_hi);
             let full = p.finished && p.total > 0;
             let width = if p.total > 0 && !full { i64::from(bar.right - bar.left) * p.done.min(p.total) as i64 / p.total as i64 } else { 0 };
             let width = if full { bar.right - bar.left } else { width as i32 };
             if width > 0 {
                 let part = RECT { right: bar.left + width, ..bar };
-                rounded(dc, &part, radius, || gradient(dc, &part, theme().pink, theme().cyan));
+                rounded(dc, &part, radius, theme().pink, theme().cyan);
             }
             outline(dc, &bar, radius, theme().border, 1, None);
             text(dc, &count, [MARGIN, 116, right, 138], 15, false, theme().text, DT_LEFT, 0);
@@ -998,6 +1063,7 @@ mod window {
     /// Shows the window and returns once it is gone: the preload ended, or a choice was made.
     /// Without a window it waits for the preload's end.
     pub(super) fn show() {
+        let _sharp = Sharp::here();
         // SAFETY: a window of our own class on this thread, with its message loop.
         let made = unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
@@ -1080,7 +1146,55 @@ mod tests {
         assert!(!stays_open(true, false, false));
     }
 
+    #[test]
+    fn the_window_is_drawn_in_the_screens_own_pixels() {
+        use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, AreDpiAwarenessContextsEqual, GetThreadDpiAwarenessContext};
+        let is_sharp = || unsafe { AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) } != 0;
+        assert!(!is_sharp(), "nothing else sets it");
+        {
+            let _sharp = window::Sharp::here();
+            assert!(is_sharp());
+        }
+        assert!(!is_sharp(), "and the thread is as it was");
+    }
+
     /// WCAG relative luminance and contrast ratio of two sRGB colours.
+    #[test]
+    fn round_corners_have_smooth_edges() {
+        // A pill of 40 by 20: whole in its middle and at its straight edge, nothing in its corner, and something between where the round edge goes through.
+        let at = |x: f32, y: f32| window::covered([x + 0.5, y + 0.5], [40.0, 20.0], 10.0);
+        assert_eq!([at(20.0, 10.0), at(20.0, 0.0), at(0.0, 9.0), at(0.0, 0.0), at(39.0, 19.0)], [1.0, 1.0, at(39.0, 9.0), 0.0, 0.0]);
+        assert!(at(0.0, 9.0) > 0.9);
+        let between = (0..20).flat_map(|y| (0..10).map(move |x| at(x as f32, y as f32))).filter(|&part| part > 0.05 && part < 0.95).count();
+        assert!(between >= 16, "{between} pixels of the round end are neither in nor out");
+        // It is as large as it should be.
+        let area: f32 = (0..20).flat_map(|y| (0..40).map(move |x| at(x as f32, y as f32))).sum();
+        assert!((area - (20.0 * 20.0 + std::f32::consts::PI * 100.0)).abs() < 3.0, "{area}");
+    }
+
+    #[test]
+    fn what_is_laid_over_the_window_keeps_what_was_there() {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel, ReleaseDC, SelectObject, SetPixel};
+        // SAFETY: a picture and a device context of the test's own, let go at its end.
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            let (dc, picture) = (CreateCompatibleDC(screen), CreateCompatibleBitmap(screen, 8, 4));
+            let old = SelectObject(dc, picture);
+            (0..32).for_each(|i| _ = SetPixel(dc, i % 8, i / 8, 0x0000_6400));
+            // (Red over green: not at all, by half and wholly, by the column.)
+            window::blend(dc, &RECT { left: 2, top: 1, right: 5, bottom: 3 }, |_| (200, 0, 0), |[x, _]| [0.0, 0.5, 1.0][x as usize]);
+            let row: Vec<u32> = (0..8).map(|x| GetPixel(dc, x, 1)).collect();
+            let above = GetPixel(dc, 4, 0);
+            SelectObject(dc, old);
+            DeleteObject(picture);
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            assert_eq!(row, [0x6400, 0x6400, 0x6400, 0x3264, 0x00c8, 0x6400, 0x6400, 0x6400]);
+            assert_eq!(above, 0x6400);
+        }
+    }
+
     fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
         let lum = |(r, g, b): (u8, u8, u8)| {
             let lin = |c: u8| {
