@@ -452,7 +452,7 @@ mod window {
         SetBkMode, SetTextCharacterExtra, SetTextColor,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, GetDpiForSystem, SetThreadDpiAwarenessContext};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
         GetMessageW, GetSystemMetrics, IDC_ARROW, KillTimer, LoadCursorW, LoadIconW, MSG, PostQuitMessage, RegisterClassExW,
@@ -620,6 +620,24 @@ mod window {
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// While it lives this thread's windows are drawn in the screen's own pixels. (Nothing else says that this program can: Windows would tell it 96 dots
+    /// per inch on every screen, and stretch the finished picture, so on one set to 125 % or more all of it was blurred.)
+    pub(super) struct Sharp(DPI_AWARENESS_CONTEXT);
+
+    impl Sharp {
+        pub(super) fn here() -> Sharp {
+            // SAFETY: a setting of this thread's own.
+            Sharp(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) })
+        }
+    }
+
+    impl Drop for Sharp {
+        fn drop(&mut self) {
+            // SAFETY: as above, what it was before. (None if it could not be set: then this changes nothing either.)
+            unsafe { SetThreadDpiAwarenessContext(self.0) };
+        }
     }
 
     fn dpi() -> i32 {
@@ -955,6 +973,7 @@ mod window {
     /// Shows the window and returns once it is gone: the preload ended, or a choice was made.
     /// Without a window it waits for the preload's end.
     pub(super) fn show() {
+        let _sharp = Sharp::here();
         // SAFETY: a window of our own class on this thread, with its message loop.
         let made = unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
@@ -1035,6 +1054,18 @@ mod tests {
         assert!(!stays_open(false, true, false));
         // a preload that ended without its last line (it failed) closes the window whatever the box says
         assert!(!stays_open(true, false, false));
+    }
+
+    #[test]
+    fn the_window_is_drawn_in_the_screens_own_pixels() {
+        use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, AreDpiAwarenessContextsEqual, GetThreadDpiAwarenessContext};
+        let is_sharp = || unsafe { AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) } != 0;
+        assert!(!is_sharp(), "nothing else sets it");
+        {
+            let _sharp = window::Sharp::here();
+            assert!(is_sharp());
+        }
+        assert!(!is_sharp(), "and the thread is as it was");
     }
 
     /// WCAG relative luminance and contrast ratio of two sRGB colours.
