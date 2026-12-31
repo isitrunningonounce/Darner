@@ -106,9 +106,6 @@ On RX 9060 XT / 9070 / 9070 XT, AMD's shader compiler crashed a few seconds into
 - **Key bindings** for mouse and keyboard are in the same tab. See [Controls & Input](controls-and-input.md).
 - **F1 > Trainer**: player, vehicle, weapons, world, teleport and more, each option with its own hotkey (**Set hotkey**: Triangle / Y, F or H on its row). **Don't tempt me** takes the tab away until `dont_tempt_me = off` is set in `trainer.ini` (beside `settings.ini`).
 
-### Update notice
-At each start darner asks the repository once (in the background, 5 s at most, nothing downloaded) whether a newer release is out. If one is, the console and a line at the top of the picture say so. `DARNER_UPDATE_CHECK=0` turns it off. Test builds are never told to update.
-
 ---
 
 ## 4. Folders

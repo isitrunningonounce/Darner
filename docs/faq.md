@@ -108,4 +108,4 @@ Use **F1 > Zip logs for a bug report** (on the bar under the list; or `darner.ex
 ---
 
 ### 14. How do I know a new version is out?
-At each start darner checks once whether a newer release exists; if so, the console and a line at the top of the picture say so. Nothing is downloaded. `DARNER_UPDATE_CHECK=0` turns it off. See [Releases](releases.md).
+Look at the [Releases](releases.md) page or the #releases channel. Darner does not check for updates itself.

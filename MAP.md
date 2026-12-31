@@ -22,7 +22,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 ## Code
 
 - `native/crates/darner-pc/src/engine/fast_sim/` holds opt-in Fast Simulation, including entity update rates, crowds, vehicles, the sound clock, simulation jobs and hook checks.
-- `apps/darner/`: the `darner` command and app. Topics: commands, start, preload, F1 rows, profiles, mods, translate, zip-logs, play log, update check, SDK downloads.
+- `apps/darner/`: the `darner` command and app. Topics: commands, start, preload, F1 rows, profiles, mods, translate, zip-logs, play log, SDK downloads.
 - `crates/darner-archive/`: every shader of the title out of the player's own game files. Topics: shader archive, shader containers.
 - `crates/darner-core/`: shared plumbing. Topics: config, user folders, cache folders, source-tree guard, logging, switches, switch registry, locales loading, supersampling, run info.
 - `crates/darner-coop/`: F1 > Online's multiplayer, Menyoo DX12's co-op engine. Topics: online, co-op, sessions, players, chat.
@@ -58,7 +58,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 - `docs/setup-and-quickstart.md`: Windows setup. Topics: install, folders, consoles, laptop GPU, save migration.
 - `docs/linux-proton.md`: playing through Steam on Linux. Topics: Proton, Steam, Steam Deck.
 - `docs/building-on-linux.md`: building and testing on Linux. Topics: cargo-xwin, cross-compile, Wine tests.
-- `docs/releases.md`: releases. Topics: what a release is, downloads, release names, updating, update notice, bug reports, zip-logs.
+- `docs/releases.md`: releases. Topics: what a release is, downloads, release names, updating, new versions, bug reports, zip-logs.
 - `docs/controls-and-input.md`: controls. Topics: mouse and keyboard, pads, DualSense, SDL, `controls.ini`, mods folder, trainer.
 - `docs/controls-actions.md`: game actions and keys. Topics: key bindings, shared buttons.
 - `docs/controls.example.ini`: an example `controls.ini`. Topics: controls file.

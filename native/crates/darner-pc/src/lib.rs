@@ -46,4 +46,3 @@ pub mod title;
 #[allow(dead_code)]
 pub(crate) mod trainer;
 mod unread;
-mod update_check;
