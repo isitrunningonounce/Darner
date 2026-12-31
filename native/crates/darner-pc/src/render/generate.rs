@@ -509,7 +509,7 @@ pub(super) fn texture(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC1) -> Res
     // SAFETY: a plain creation; the descriptions live for the call.
     unsafe { device.CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, desc, D3D12_BARRIER_LAYOUT_COMMON, None, None, None, &mut made) }
         .map_err(err("a texture of ours"))?;
-    made.ok_or_else(|| "no texture".into())
+    made.inspect(|made| super::away::made(&device, made)).ok_or_else(|| "no texture".into())
 }
 
 /// What a picture of ours is like.

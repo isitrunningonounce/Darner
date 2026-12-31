@@ -88,7 +88,7 @@ pub(super) fn texture(device: &ID3D12Device, [width, height]: [u32; 2], format: 
     // SAFETY: a plain creation.
     unsafe { device.CreateCommittedResource3(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_COMMON, None, None, None, &mut made) }
         .map_err(err("a texture of ours"))?;
-    made.ok_or_else(|| "no texture of ours".into())
+    made.inspect(|made| super::away::made(&device, made)).ok_or_else(|| "no texture of ours".into())
 }
 
 /// A texture as a program sees it: which, and in what format (one it was made for).

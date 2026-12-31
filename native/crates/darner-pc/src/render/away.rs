@@ -6,10 +6,11 @@
 //! memory meanwhile wants in there too, so between one and the next there is a pause ([`pause`]).
 use std::any::Any;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Graphics::Direct3D12::{ID3D12Heap, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Heap, ID3D12Resource};
 
 use super::card;
 use super::textures::Tex;
@@ -51,8 +52,8 @@ impl Gone for std::sync::Arc<Tex> {
     }
 }
 
-/// One that waits. (Only ever dropped.)
-struct Waits(#[allow(dead_code)] Box<dyn Any>, u64);
+/// One that waits: its bytes, and since when. (Only ever dropped.)
+struct Waits(#[allow(dead_code)] Box<dyn Any>, u64, Instant);
 
 // SAFETY: what is a [`Gone`] are D3D12 objects, which are free-threaded, and a texture's books, which are `Send`.
 unsafe impl Send for Waits {}
@@ -62,6 +63,8 @@ struct Queue {
     /// Whether anybody works on it. (Else it goes where it comes up, as in tests.)
     worked: bool,
     waits: VecDeque<Waits>,
+    /// All that went so far, and its bytes.
+    went: [u64; 2],
 }
 
 struct Away {
@@ -73,7 +76,7 @@ static AWAY: Away = Away::new();
 
 impl Away {
     const fn new() -> Away {
-        Away { queue: Mutex::new(Queue { worked: false, waits: VecDeque::new() }), called: Condvar::new() }
+        Away { queue: Mutex::new(Queue { worked: false, waits: VecDeque::new(), went: [0; 2] }), called: Condvar::new() }
     }
 
     fn lock(&self) -> MutexGuard<'_, Queue> {
@@ -82,7 +85,8 @@ impl Away {
 
     fn goes<T: Gone>(&self, these: impl IntoIterator<Item = T>) {
         // (Whatever making them takes is done before the lock.)
-        let these: Vec<Waits> = these.into_iter().map(|t| (t.bytes(), t)).map(|(bytes, t)| Waits(Box::new(t), bytes)).collect();
+        let now = Instant::now();
+        let these: Vec<Waits> = these.into_iter().map(|t| (t.bytes(), t)).map(|(bytes, t)| Waits(Box::new(t), bytes, now)).collect();
         if these.is_empty() {
             return;
         }
@@ -96,6 +100,13 @@ impl Away {
         self.called.notify_one();
     }
 
+    fn says(&self) -> String {
+        let q = self.lock();
+        let bytes: u64 = q.waits.iter().map(|w| w.1).sum();
+        let oldest = q.waits.front().map_or(0, |w| w.2.elapsed().as_millis());
+        format!("on their way out: {} with {} MiB, the first for {oldest} ms; {} with {} MiB went", q.waits.len(), bytes >> 20, q.went[0], q.went[1] >> 20)
+    }
+
     /// Lets go of one after the other, without the lock; `on`: whether to go on once nothing waits.
     fn work(&self, on: impl Fn() -> bool) {
         let mut q = self.lock();
@@ -103,6 +114,7 @@ impl Away {
         loop {
             while let Some(one) = q.waits.pop_front() {
                 let waiting = q.waits.len();
+                q.went = [q.went[0] + 1, q.went[1] + one.1];
                 drop(q);
                 let began = Instant::now();
                 super::stood::asked(super::stood::What::Back, one.1);
@@ -120,6 +132,24 @@ impl Away {
             q = self.called.wait(q).unwrap_or_else(|e| e.into_inner());
         }
     }
+}
+
+/// Textures of ours ([`made`]): how many so far, and their bytes.
+static OURS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// A texture of ours was made, one that no other line counts. They are made once for a size: a number that goes on growing says that one is made again
+/// and again.
+pub(super) fn made(device: &ID3D12Device, it: &ID3D12Resource) {
+    // SAFETY: plain queries of a live texture and its device.
+    let bytes = unsafe { device.GetResourceAllocationInfo(0, &[it.GetDesc()]) }.SizeInBytes;
+    OURS[0].fetch_add(1, Relaxed);
+    OURS[1].fetch_add(bytes, Relaxed);
+}
+
+/// What is the card's and in no other line's sum. `given_up`: the bytes of textures that wait for their frames to pass, before they come here.
+pub(super) fn line(given_up: u64) -> String {
+    let [ours, bytes] = [0, 1].map(|i| OURS[i].load(Relaxed));
+    format!("{}; {} MiB of textures wait for their frames before that; {ours} textures of ours made so far with {} MiB", AWAY.says(), given_up >> 20, bytes >> 20)
 }
 
 /// Nobody uses these any more, neither a list nor the card. They go soon, on another thread.
@@ -160,6 +190,23 @@ mod tests {
         assert_eq!(pause(ms(1), 0, false), Duration::ZERO, "nothing waits");
         // The memory is wanted elsewhere: a few still take turns, many do not.
         assert_eq!((pause(ms(1), MANY, true), pause(ms(1), MANY + 1, true)), (ms(1), Duration::ZERO));
+    }
+
+    #[test]
+    fn what_waits_is_told() {
+        struct Large;
+        impl Gone for Large {
+            fn bytes(&self) -> u64 {
+                3 << 20
+            }
+        }
+        let away = Away::new();
+        away.lock().worked = true;
+        away.goes([Large, Large]);
+        assert!(away.says().starts_with("on their way out: 2 with 6 MiB, the first for "), "{}", away.says());
+        assert!(away.says().ends_with("; 0 with 0 MiB went"), "{}", away.says());
+        away.work(|| false);
+        assert_eq!(away.says(), "on their way out: 0 with 0 MiB, the first for 0 ms; 2 with 6 MiB went");
     }
 
     #[test]

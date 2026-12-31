@@ -1055,7 +1055,7 @@ impl State {
     fn say(&self) {
         let contexts = self.contexts.read().unwrap_or_else(|e| e.into_inner()).len();
         let r = &self.r;
-        for line in [r.line(), r.kept.line(), r.space.line(), r.textures.line(), r.views.line(), r.programs.line(), r.rays.line(), self.buffers.line(), self.lists.line(), self.screen.line(), self.given_back.line(), r.views.files.line()] {
+        for line in [r.line(), r.kept.line(), r.space.line(), r.textures.line(), super::away::line(r.textures.given_up()), r.views.line(), r.programs.line(), r.rays.line(), self.buffers.line(), self.lists.line(), self.screen.line(), self.given_back.line(), r.views.files.line()] {
             tracing::info!("PC renderer: {line}");
         }
         if let Some(line) = super::groups::line() {
