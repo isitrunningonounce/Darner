@@ -1007,7 +1007,7 @@
         "look.start.rr_raw.about": "开启：光线重建会获得每帧所有未经平滑的反射光线，以及不含错误数值的画面。会降低帧率。同时会开启光线重建。默认关闭。下次启动时生效，该次启动会多花几秒钟。此时反射品质不再改变光线数量。",
         "look.start.water_filter.about": "开启：水面的反射由每个点周围的光线沿其自身波浪合成，而不是像游戏那样只混合之前的帧。用于减少流动水面上的颗粒感。仅在开启光线追踪时有效；由光线重建生成画面时不起作用。默认关闭。立即生效。",
         "look.start.water_filter.label": "水面反射过滤",
-        "look.start.vipt.about": "开启：路径追踪光照。每个像素的光照、反射、灯光和太阳阴影都来自在城市中反弹的光线，取代游戏自己的光照探针和反射。实验性功能，对显卡负担很大。需要 NVIDIA RTX 显卡、光线追踪、DLSS 和 光线重建 (Ray Reconstruction)。缺少任何一项时保留游戏自己的光照，此行会说明原因。首次使用时，程序需要一分钟或更久在游戏过程中准备。默认关闭。立即生效。游戏中按 End 键可关闭和重新开启，除非您已把该键用于其他功能。",
+        "look.start.vipt.about": "VIPT 可能大幅降低帧率并增加显存占用。开启：路径追踪光照。每个像素的光照、反射、灯光和太阳阴影都来自在城市中反弹的光线，取代游戏自己的光照探针和反射。需要 NVIDIA RTX 显卡、光线追踪、DLSS 和 光线重建 (Ray Reconstruction)。缺少任何一项时保留游戏自己的光照，此行会说明原因。首次使用时，程序需要一分钟或更久在游戏过程中准备。默认关闭。立即生效。游戏中按 End 键可关闭和重新开启，除非您已把该键用于其他功能。",
         "look.start.vipt.label": "VIPT — Experimental",
         "look.start.vipt_profile.about": "VIPT 可以使用多少光线。Normal：推荐。Light：最少。High 和 Max：光线更多、更远，FPS 会低很多。默认 Normal。立即生效。",
         "look.start.vipt_profile.label": "VIPT 配置",
