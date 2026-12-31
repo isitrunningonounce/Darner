@@ -141,6 +141,7 @@ mod stale;
 mod start;
 mod stock;
 mod strangers;
+pub(crate) mod sum_up;
 pub(crate) mod strayed;
 pub(crate) mod streamline;
 mod stretch;

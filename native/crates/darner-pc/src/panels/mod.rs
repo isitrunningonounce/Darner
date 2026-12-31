@@ -16,6 +16,7 @@ mod load;
 mod notice;
 mod overlay;
 /// Has the log say what the card itself does (`overlay/temps.rs`).
+pub(crate) use overlay::memory_left;
 pub(crate) use overlay::temps::for_the_log as card_in_the_log;
 pub(crate) use overlay::memory_line;
 mod page;

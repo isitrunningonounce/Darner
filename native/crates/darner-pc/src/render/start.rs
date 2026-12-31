@@ -295,6 +295,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     }
     super::looks::start().map_err(|e| format!("PC renderer: a thread: {e}"))?;
     super::still::start().map_err(|e| format!("PC renderer: a thread: {e}"))?;
+    super::sum_up::start().map_err(|e| format!("PC renderer: a thread: {e}"))?;
     // SAFETY: as above, and no code of the title runs yet.
     unsafe { hooks::install(base, r, lists, screen, made) }.map_err(|e| format!("PC renderer: {e}"))?;
     tracing::info!("PC renderer: it is in the engine's place");

@@ -134,6 +134,11 @@ pub(crate) fn memory_line() -> Option<String> {
     })
 }
 
+/// The PC's free memory, and what is left of it with the page file (bytes).
+pub(crate) fn memory_left() -> Option<[u64; 2]> {
+    Memory::now().map(|m| [m.free, m.left])
+}
+
 /// For each frame since the last figures: draws, those left out, and microseconds of each kind of [`render::slow`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Each {
