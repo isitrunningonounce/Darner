@@ -1186,6 +1186,8 @@ then; in usual frames nobody is, but for one look every three seconds to compare
 A stall needs no switch (`render/still.rs`): when the window has shown no new picture for 0.4 s, and again after 4 s, the log gets the stacks of all threads
 at once, how many pipelines are asked for, the card's memory and the PC's, how far the card's queues are, and when the picture goes on, how long it stood. At most six short
 ones a run, a minute apart, and three long ones. `DARNER_STILL=0` leaves it out.
+A shorter one has a line: when a frame takes 80 ms and twice the usual time, the thread that ticks and the one that ends the frame are looked at up to three
+times, 20 ms apart, and `a frame came late` says where they were. At most 60 a run, 5 s apart.
 No more threads are stopped once that has taken 0.25 s, or 2 s for the second report: with no memory left on the PC all of them took up to 11 s.
 
 With the same switch as above the calls into the driver are timed (`slow::begins`): one that takes a millisecond or more has a line of its own, with the programs,

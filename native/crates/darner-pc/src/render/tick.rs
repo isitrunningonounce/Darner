@@ -3,7 +3,7 @@
 //! A frame that takes long while neither the card nor the lists are behind it takes long here. Then two things are to be told apart: the thread works
 //! all the time, or it waits for somebody. The processor counts how long the thread was running; the rest of the time it was not. On a processor with
 //! cores of two kinds a thread that Windows leaves on the slow ones works, and still takes twice as long, so that is counted too.
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -108,9 +108,13 @@ fn slow(cores: &[(u8, u8)]) -> u64 {
     cores.iter().filter(|c| c.1 < fastest && c.0 < 64).fold(0, |all, c| all | 1 << c.0)
 }
 
+/// The thread that ticks.
+pub(super) static TICKS_ON: AtomicU32 = AtomicU32::new(0);
+
 /// `tick`, with the time of its thread counted.
 pub(super) fn timed<T>(tick: impl FnOnce() -> T) -> T {
     let begins = At::now();
+    TICKS_ON.store(begins.thread, Relaxed);
     if let Some(ended) = ENDED.lock().unwrap_or_else(PoisonError::into_inner).take().filter(|e| e.thread == begins.thread) {
         let apart = begins.since(&ended);
         if apart.0 < APART_US {

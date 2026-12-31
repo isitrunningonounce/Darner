@@ -1,14 +1,19 @@
 //! What the threads do while the picture stands still (`docs/PC_RENDER.md`, "Long frames").
 //!
 //! The engine ends itself when it has stood still for half a minute, and only then the log said where its threads were. Most stalls are over before, and
-//! most players do not wait that long. So a thread looks ten times a second whether the window has shown another picture. When none came for some tenths
+//! most players do not wait that long. So a thread looks fifty times a second whether the window has shown another picture. When none came for some tenths
 //! of a second, and again after some seconds, the log gets the stacks of all threads and how far the card is. While pictures come nobody is stopped and
 //! nothing is written.
+//!
+//! Most of what a player feels is shorter. Of the pauses of 0.1 to 0.4 s in players' logs two thirds were "unexplained" by the lines of long frames. So
+//! when a frame is late, the two threads that make it, the one that ticks and the one that ends the frame, are looked at up to three times, and one line
+//! says where they were.
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
-use super::{card, frames, hooks};
+use super::{card, frames, hooks, tick};
 
-const LOOK: Duration = Duration::from_millis(100);
+const LOOK: Duration = Duration::from_millis(20);
 /// A stall a player sees, and one that looks like the end.
 const SHORT: Duration = Duration::from_millis(400);
 const LONG: Duration = Duration::from_secs(4);
@@ -21,6 +26,13 @@ const LONGS: u32 = 3;
 const APART: Duration = Duration::from_secs(60);
 /// A look that comes this late says that the PC slept, or the whole program stood: nothing to be learnt of its threads.
 const SLEPT: Duration = Duration::from_secs(2);
+
+/// A frame is late from here on, and when it takes twice as long as usual.
+const LATE: Duration = Duration::from_millis(80);
+/// So often a late frame's threads are looked at, so many of them have a line in a run, and so long apart.
+const LOOKS: u32 = 3;
+const LATES: u32 = 60;
+const LATES_APART: Duration = Duration::from_secs(5);
 
 /// `DARNER_STILL=0`: nobody looks.
 pub(super) fn start() -> std::io::Result<()> {
@@ -36,9 +48,17 @@ fn work() {
     }
     darner_loader::know_modules();
     let (began, mut watch) = (Instant::now(), Watch::default());
+    let (mut late, mut seen) = (Late::default(), Vec::new());
     loop {
         std::thread::sleep(LOOK);
-        match watch.look(began.elapsed(), frames::so_far()) {
+        let (now, shown) = (began.elapsed(), frames::so_far());
+        match late.look(now, shown, frames::usual()) {
+            Some(Do::Look(since)) => seen.push((since, [&tick::TICKS_ON, &hooks::ENDS_ON].map(|id| stack_of(id.load(Relaxed))))),
+            Some(Do::Tell(time)) => tell(time, &std::mem::take(&mut seen)),
+            Some(Do::Forget) => seen.clear(),
+            None => {}
+        }
+        match watch.look(now, shown) {
             Some(Say::Stands(time)) => {
                 // (The stacks first: what the rest asks for may be what one of them has.)
                 tracing::warn!("the picture has stood still for {:.1} s by now; this is where the threads are:", time.as_secs_f64());
@@ -53,6 +73,75 @@ fn work() {
             Some(Say::GoesOn(time)) => tracing::warn!("the picture goes on; it stood still for {:.1} s", time.as_secs_f64()),
             None => {}
         }
+    }
+}
+
+/// Where a thread is; it is stopped for some ten microseconds.
+fn stack_of(thread: u32) -> Vec<u64> {
+    let mut stack = Vec::new();
+    if let Some(thread) = darner_loader::Thread::of(thread) {
+        thread.stack(&mut stack);
+    }
+    stack
+}
+
+/// A place that is the same as at the look before is not said again.
+fn tell(time: Duration, seen: &[(Duration, [Vec<u64>; 2])]) {
+    let mut line = format!("a frame came late, after {} ms", time.as_millis());
+    for (thread, name) in ["the engine's thread", "the one that ends the frame"].into_iter().enumerate() {
+        let mut last: Option<&Vec<u64>> = None;
+        for (since, stacks) in seen {
+            let here = &stacks[thread];
+            let what = if here.is_empty() { "nowhere".into() } else if last == Some(here) { "still there".into() } else { darner_loader::places(here) };
+            line += &format!("; {name} at {} ms: {what}", since.as_millis());
+            last = Some(here);
+        }
+    }
+    tracing::info!("{line}");
+}
+
+#[derive(Debug, PartialEq)]
+enum Do {
+    Look(Duration),
+    Tell(Duration),
+    /// It became a stall, which has a report of its own, or the PC slept.
+    Forget,
+}
+
+/// Frames that are late, but no stall yet.
+#[derive(Default)]
+struct Late {
+    shown: u64,
+    came: Duration,
+    looked: Duration,
+    looks: u32,
+    told: u32,
+    last: Option<Duration>,
+}
+
+impl Late {
+    fn look(&mut self, now: Duration, shown: u64, usual: Duration) -> Option<Do> {
+        let slept = now.saturating_sub(self.looked) > SHORT;
+        self.looked = now;
+        let stands = now.saturating_sub(self.came);
+        if shown != self.shown || slept {
+            let had = std::mem::take(&mut self.looks) > 0;
+            (self.shown, self.came) = (shown, now);
+            return match had {
+                false => None,
+                true if slept || stands >= SHORT => Some(Do::Forget),
+                true => {
+                    (self.told, self.last) = (self.told + 1, Some(now));
+                    Some(Do::Tell(stands))
+                }
+            };
+        }
+        let rested = self.last.is_none_or(|last| now - last >= LATES_APART);
+        if usual.is_zero() || stands < LATE.max(2 * usual) || stands >= SHORT || self.looks >= LOOKS || self.told >= LATES || !rested {
+            return None;
+        }
+        self.looks += 1;
+        Some(Do::Look(stands))
     }
 }
 
@@ -142,5 +231,34 @@ mod tests {
         assert_eq!(watch.look(ms(3_600_000), 900), None);
         assert_eq!(watch.look(ms(3_600_100), 900), None);
         assert_eq!(watch.look(ms(3_600_200), 901), None);
+    }
+
+    /// Looks every 20 ms until `to`, at a window that shows a picture at each of these times.
+    fn lates(late: &mut Late, to: u64, pictures: &[u64], usual: u64) -> Vec<(u64, Do)> {
+        let shown = |at: u64| pictures.iter().filter(|&&p| p <= at).count() as u64;
+        (0..to).step_by(20).filter_map(|at| Some((at, late.look(ms(at), shown(at), ms(usual))?))).collect()
+    }
+
+    #[test]
+    fn a_late_frame_is_looked_at_and_told_of_once() {
+        // Every 20 ms until 200, then one after 180 ms.
+        let mut pictures: Vec<u64> = (0..=200).step_by(20).collect();
+        pictures.push(380);
+        let all = lates(&mut Late::default(), 400, &pictures, 20);
+        assert_eq!(all, [(280, Do::Look(ms(80))), (300, Do::Look(ms(100))), (320, Do::Look(ms(120))), (380, Do::Tell(ms(180)))]);
+        // Where frames take 60 ms anyway, 100 ms are not late; and nobody knows what is late while nothing is usual.
+        for usual in [60, 0] {
+            assert_eq!(lates(&mut Late::default(), 400, &[0, 100, 200, 300], usual), []);
+        }
+    }
+
+    #[test]
+    fn a_stall_is_the_other_reports_and_two_late_frames_are_apart() {
+        let all = lates(&mut Late::default(), 760, &[0, 700], 20);
+        assert_eq!(all.last(), Some(&(700, Do::Forget)));
+        assert!(all.iter().all(|(_, d)| !matches!(d, Do::Tell(_))), "{all:?}");
+        // One after 200 ms, the same again at once: only the first has a line.
+        let all = lates(&mut Late::default(), 500, &[0, 200, 400], 20);
+        assert_eq!(all.iter().filter(|(_, d)| matches!(d, Do::Tell(_))).count(), 1, "{all:?}");
     }
 }
