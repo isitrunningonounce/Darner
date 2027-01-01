@@ -4852,6 +4852,11 @@ pub(super) fn text_open(s: &State) -> bool {
     s.menu.look.typing.is_some()
 }
 
+/// Whether a key types a letter ([`textbox::typing_key`]).
+pub(super) fn types(vk: u8) -> bool {
+    textbox::typing_key(vk)
+}
+
 /// One poll with the text box open: the menu's direction bits held, the pad's buttons now and
 /// at the last poll, the keys pressed this poll and whether Ctrl is held. Whether to paint.
 pub(super) fn text_poll(s: &mut State, held: u32, pad: u32, before: u32, keys: &[u8], fresh: &[u8], ctrl: bool, now: std::time::Instant) -> bool {

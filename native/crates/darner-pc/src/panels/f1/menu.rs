@@ -57,6 +57,8 @@ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
 pub(super) const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
+/// A key held while there is a box to type in.
+const TYPED_EVERY: Duration = Duration::from_millis(40);
 /// Upper bound on post-close / post-rebind input swallowing: long enough for
 /// a slow controller close chord (e.g. holding View+Menu for ~1 s so View does
 /// not leak into the title and open the map), yet short enough that a genuinely
@@ -141,6 +143,8 @@ pub(super) struct Menu {
     last_vks: Vec<u8>,
     /// The direction repeating and when it repeats next.
     repeat: Option<(u32, Instant)>,
+    /// The key that types again as long as it is held, and when.
+    typed_again: Option<(u8, Instant)>,
     /// How many times the held direction has repeated (a long hold steps further).
     repeats: u32,
     /// Closed, and the title ignores everything held at close until released (bounded by `SWALLOW_MAX`).
@@ -615,7 +619,8 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     // the press that closes it does not also act in the menu.
     if s.menu.open && super::look::text_open(s) {
         let ctrl = raw_vks.iter().any(|&vk| matches!(vk, 0x11 | 0xA2 | 0xA3)) && !raw_vks.contains(&0xA5);
-        let mut redraw = super::look::text_poll(s, held, pad_buttons, before_pad, raw_vks, &fresh_keys, ctrl, now);
+        let keys = with_held(&mut s.menu, raw_vks, &fresh_keys, ctrl, now);
+        let mut redraw = super::look::text_poll(s, held, pad_buttons, before_pad, raw_vks, &keys, ctrl, now);
         redraw |= super::look::mouse(s);
         if !super::look::text_open(s) {
             s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
@@ -702,6 +707,9 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             return true
         }
         typing = super::look::searching(s);
+        if typing {
+            fresh = with_held(&mut s.menu, raw_vks, &fresh, false, now);
+        }
         if !super::look::studio::active(s) && super::look::search_input(s, &fresh) {
             show(s);
         }
@@ -776,6 +784,23 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         if s.menu.open {show(s);}
     } else if s.menu.open && super::look::studio::animate(s,false) {show(s);}
     true
+}
+
+/// The keys that went down, and with them the one that is held long enough to type (or to take a letter back) again.
+fn with_held(menu: &mut Menu, held: &[u8], fresh: &[u8], ctrl: bool, now: Instant) -> Vec<u8> {
+    let mut keys = fresh.to_vec();
+    if let Some(&vk) = fresh.last() {
+        let types = vk == 0x08 || super::look::types(vk) && !ctrl;
+        menu.typed_again = types.then_some((vk, now + REPEAT_AFTER));
+    } else if let Some((vk, at)) = menu.typed_again {
+        if !held.contains(&vk) {
+            menu.typed_again = None;
+        } else if now >= at {
+            menu.typed_again = Some((vk, now + TYPED_EVERY));
+            keys.push(vk);
+        }
+    }
+    keys
 }
 
 /// The direction that is held long enough to count again, if it is time.

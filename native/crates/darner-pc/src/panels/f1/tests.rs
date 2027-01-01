@@ -240,6 +240,17 @@ fn words_of_an_input_method_reach_the_search(panels: &mut crate::panels::Panels)
     assert_eq!(box_has().as_deref(), Some(""));
     hears(words("Crowd"));
     assert!(box_has().as_deref() == Some("crowd") && found().contains(&name), "{:?}", found());
+    // Backspace held takes one back, and after a moment one after the other; let go, no more.
+    input_with_state(0, 0, &[0x08]);
+    input_with_state(0, 0, &[0x08]);
+    assert_eq!(box_has().as_deref(), Some("crow"));
+    std::thread::sleep(menu::REPEAT_AFTER);
+    input_with_state(0, 0, &[0x08]);
+    assert_eq!(box_has().as_deref(), Some("cro"));
+    std::thread::sleep(menu::REPEAT_AFTER);
+    input_with_state(0, 0, &[]);
+    input_with_state(0, 0, &[]);
+    assert_eq!(box_has().as_deref(), Some("cro"));
     hears(Event::Key { vk: 0x1B, down: true });
     hears(Event::Key { vk: 0x1B, down: false });
     assert!(box_has().is_none() && !takes_text() && menu_open());
