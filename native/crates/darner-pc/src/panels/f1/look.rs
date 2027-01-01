@@ -4238,7 +4238,7 @@ fn view(s: &State) -> View {
         match item {
             Item::Opt(o) if untested(s.opts[o].def) => row.push((upper(t("look.tag.untested"), chinese), dmenu::Mark::Quiet)),
             // (Why is said below the row once it is picked.)
-            Item::Opt(o) if s.opts[o].def.key == "frame_generation" && s.live && crate::render::generate::is_missing() => {
+            Item::Opt(o) if s.opts[o].def.key == "frame_generation" && s.live && !crate::panels::launcher::on() && crate::render::generate::is_missing() => {
                 let tag = if crate::render::generate::waits_for_start() { "look.tag.restart" } else { "look.tag.no_frames" };
                 row.push((upper(t(tag), chinese), dmenu::Mark::Warn))
             }

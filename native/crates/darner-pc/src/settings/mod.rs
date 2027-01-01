@@ -35,6 +35,9 @@ struct Opt {
     own: Option<f64>,
     /// The player picked it while the game runs, and it only counts from the next start: until then the engine has another.
     later: bool,
+    /// What it was as the engine first got its settings, for one that only counts from a start: the engine makes what belongs to it once, and hears of
+    /// nothing else in this run.
+    begun: Option<Option<f64>>,
 }
 
 impl Opt {
@@ -46,7 +49,7 @@ impl Opt {
     /// cuts the edges of leaves with is the same in every one: DLSS and FSR average nothing then, and what moves flickers. So 0 is for the engine's own
     /// upscaler alone (its pass for that does not run under DLSS and FSR anyway).
     fn for_engine(&self, upscaled: bool) -> Option<f64> {
-        self.value().filter(|&v| !(upscaled && self.def.key == TAA && v == 0.0))
+        self.begun.unwrap_or_else(|| self.value()).filter(|&v| !(upscaled && self.def.key == TAA && v == 0.0))
     }
 
     /// A value as the file would have it.
@@ -174,7 +177,7 @@ fn environment(of: &Setting) -> Option<f64> {
 
 /// The options as `file` has them. Of a key that stands there twice the last value counts that is one.
 fn options(path: &Path, file: &file::File) -> Vec<Opt> {
-    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), own: None, later: false }).collect();
+    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), own: None, later: false, begun: None }).collect();
     for line in file.strays() {
         tracing::warn!("settings: {} line {line}: no `key = value`", path.display());
     }
@@ -880,6 +883,9 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
     unsafe {
         for o in &mut s.opts {
             let Some(was) = block.has(o.def.target) else { continue };
+            if matches!(o.def.when, When::Start(_)) && o.begun.is_none() {
+                o.begun = Some(o.value());
+            }
             let own = *o.own.get_or_insert_with(|| usual(o.def.key, was));
             let ours_now = Some(own).filter(|&own| own != was && own == usual(o.def.key, was));
             let now = o.for_engine(upscaled).or_else(|| at_distance(o.def.key, own, scale?)).or(ours_now);
@@ -1716,6 +1722,29 @@ mod tests {
         if std::env::var_os("DARNER_CONSOLE").is_none() {
             assert_eq!(of("resolution = 2560x1440\naspect_ratio = 21:9\n"), Some(((3440, 1440), None)));
             assert_eq!(of("resolution = 2560x1440\nsupersampling = 1.5\n"), Some(((3840, 2160), Some((2560, 1440)))));
+        }
+    }
+
+    /// (The engine has its list of traced lamp shadows from the start: with one entry, and the setting raised while it runs, it reads past its end.)
+    #[test]
+    fn what_counts_from_a_start_does_not_reach_a_running_engine() {
+        let mut block = vec![0u8; BLOCK_SIZE];
+        let b = Block(block.as_mut_ptr());
+        let Target::Field { at, kind } = setting("rt_local_shadows").target else { panic!() };
+        // SAFETY: a block of this test's.
+        unsafe {
+            for (file, started) in [("", 0.0), ("rt_local_shadows = ultra\n", 3.0)] {
+                let mut s = State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts(file), output: None, layered: false, changed: Vec::new(), applied_lod: None };
+                b.put(at, kind, 0.0);
+                applying(&mut s, b);
+                assert_eq!(b.get(at, kind), started);
+                // Another choice while it runs; then the engine takes its settings anew.
+                let o = opt(&mut s.opts, "rt_local_shadows");
+                o.pick = if file.is_empty() { Some(o.def.choices.len() - 1) } else { None };
+                b.put(at, kind, 0.0);
+                applying(&mut s, b);
+                assert_eq!(b.get(at, kind), started);
+            }
         }
     }
 
