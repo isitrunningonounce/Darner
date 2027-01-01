@@ -28,6 +28,12 @@ fn job_file(s: &State) -> PathBuf {
 
 /// Starts the run: the game begins anew for it. `replace`: the slot the result may take when all six are full.
 pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, c: &Choices, replace: Option<usize>) -> Result<(), String> {
+    // (The game takes a second or more to end. Another press meanwhile made the copy of the saves anew, and the game ended in the middle of it: a run
+    // without the latest save, that stood at the game's first notices.)
+    static BEGUN: AtomicBool = AtomicBool::new(false);
+    if BEGUN.load(Relaxed) {
+        return Ok(());
+    }
     if !crate::system::saves_settle(Duration::from_secs(5)) {
         return Err("The game is still saving. Try again in a moment.".into());
     }
@@ -65,6 +71,7 @@ pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, c: &Choices, rep
     super::save(&job_file(s), &job.render()).map_err(|e| e.to_string())?;
     tracing::info!("settings       menu: benchmark {}", job.name());
     s.menu.note = Some(tr("bench.run.restarting").to_owned());
+    BEGUN.store(true, Relaxed);
     crate::system::again(with, Vec::new());
     Ok(())
 }
