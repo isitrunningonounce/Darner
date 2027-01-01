@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use super::online;
+use crate::panels::f1::base::core::i18n::text;
 
 /// What the words are for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,11 +96,11 @@ impl TextBox {
                 if self.caps { c.to_ascii_uppercase() } else { c }.to_string()
             }
             k => match SPECIAL[(k - LETTERS).min(SPECIAL.len() - 1)] {
-                Special::Caps => "Caps".into(),
-                Special::Space => "Space".into(),
-                Special::Delete => "Delete".into(),
-                Special::Paste => "Paste".into(),
-                Special::Done => "Done".into(),
+                Special::Caps => text("look.text_box.key.caps").into(),
+                Special::Space => text("look.text_box.key.space").into(),
+                Special::Delete => text("look.text_box.key.delete").into(),
+                Special::Paste => text("look.text_box.key.paste").into(),
+                Special::Done => text("look.text_box.key.done").into(),
             },
         }
     }

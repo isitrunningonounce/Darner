@@ -84,7 +84,7 @@ With 16 GB of RAM or less, or a laptop card, it stays at the 8 GB row; RTX 20 / 
 ### Picture rows worth knowing
 - **Resolution** (output size): 1280x720 up to 3840x2160, plus 3440x1440 and 5120x1440. Takes effect at the next start.
 - **Upscaler**: DLSS, FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), or **Off**. Off draws the scene at the full output size on Series X (up to 3840x2160, with the game's own anti-aliasing); on Series S the game's own two thirds.
-- **Upscaler mode** (the **DLSS/FSR4** row): **native DLAA** is DLSS at the full output size (anti-aliasing only); quality, balanced, performance and so on render smaller and upscale.
+- **Upscaler mode** (the **DLSS/FSR4** row): **native AA** is the upscaler at the full output size (anti-aliasing only; with DLSS that is DLAA); quality, balanced, performance and so on render smaller and upscale.
 - **Presets**: Ultra performance up to Max set resolution, console, DLSS, ray tracing and light at once.
 - **Ray tracing**: hardware (default), software, or off for weaker cards. Takes effect at the next start.
 

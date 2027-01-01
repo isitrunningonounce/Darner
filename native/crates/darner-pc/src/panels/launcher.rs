@@ -1036,6 +1036,17 @@ mod tests {
                         after(300);
                         picture("bench.png");
                         key(0x1b);
+                        // A folder's row with its long path, and a row with a box to type in.
+                        press(Hit::Tab(13));
+                        (0..6).for_each(|_| key(0x28));
+                        after(600);
+                        picture("folder.png");
+                        press(Hit::Tab(12));
+                        (0..3).for_each(|_| key(0x28));
+                        key(0x0d);
+                        after(800);
+                        picture("box.png");
+                        key(0x1b);
                     }
                     press(Hit::Expert);
                 }

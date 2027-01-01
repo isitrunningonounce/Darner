@@ -17,7 +17,7 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 - **Ray Tracing:** **F1 > Picture > Ray tracing** is **hardware** by default; **off** is there for weaker cards (takes effect at the next start). It needs DXR tier 1.1. On a card without it the game runs with ray tracing off.
 - **Console:** **F1 > Picture > Console** (next start), or `--console series-s` / `--console series-x` on `darner.exe run`, which wins over the menu. Without either, Series X. The first start picks one from your card ([Setup §3](setup-and-quickstart.md#3-settings-the-f1-menu)); 8 GB cards play Series S.
 - **Resolution:** **F1 > Picture > Resolution** (next start): `1280x720`, `1664x936`, `1920x1080`, `2560x1440`, `3440x1440`, `5120x1440` or `3840x2160`; Native also has `2560x1080`, `3840x1080`, `3840x1200`, `3840x1600`, `5120x2160` and the sizes of 16:10 screens. Also `$env:DARNER_RESOLUTION`. On Series S without DLSS, keep `1920x1080` or smaller: larger sizes stop at the start.
-- **Upscaler Off** draws the scene at the full output size on Series X (up to 3840x2160); on Series S at the game's own two thirds. **native DLAA** in the upscaler mode row is DLSS at the full output size.
+- **Upscaler Off** draws the scene at the full output size on Series X (up to 3840x2160); on Series S at the game's own two thirds. **native AA** in the upscaler mode row is DLSS at the full output size.
 - Short on video memory? See [Setup: Memory](setup-and-quickstart.md#memory-for-cards-with-less-video-memory).
 
 ---

@@ -733,6 +733,15 @@ fn wrapped(c: &mut Canvas, text: &str, face: Face, room: i32) -> Vec<String> {
         } else {
             line = tried;
         }
+        // (What is longer than a line by itself, as a folder's path: broken behind one of its folders if that fills half the line, else anywhere.)
+        while c.text_width(&line, face) > room {
+            let ends: Vec<usize> = line.char_indices().skip(1).map(|(at, _)| at).collect();
+            let fits = ends.partition_point(|&end| c.text_width(&line[..end], face) <= room).max(1);
+            let Some(&end) = ends.get(fits - 1) else { break };
+            let end = line[..end].rfind(['\\', '/']).map(|at| at + 1).filter(|at| at * 2 > end).unwrap_or(end);
+            let rest = line.split_off(end);
+            lines.push(std::mem::replace(&mut line, rest));
+        }
     }
     if !line.is_empty() {
         lines.push(line);
@@ -2140,7 +2149,12 @@ fn draw_over(c: &mut Canvas, v: &MenuView, (w, h): (f32, f32), k: f32, hits: &mu
     if let Some(tb) = &v.text_box {
         hits.typing = true;
         let half = (w / 2.0 - 16.0).min(330.0);
-        let (x0, y0, x1, y1) = (w / 2.0 - half, h / 2.0 - 200.0, w / 2.0 + half, h / 2.0 + 200.0);
+        // (Smaller before it takes a second line, and the box grows by what there is more of.)
+        let room = px(2.0 * half - 48.0);
+        let hint_face = [17.0, 16.0, 15.0, 14.0].map(|size| font(size, false)).into_iter().find(|&face| c.text_size(&tb.hint, face).0 <= room).unwrap_or(font(15.0, false));
+        let hint = wrapped(c, &tb.hint, hint_face, room);
+        let more = hint.len().saturating_sub(1) as f32 * 20.0;
+        let (x0, y0, x1, y1) = (w / 2.0 - half, h / 2.0 - 200.0 - more / 2.0, w / 2.0 + half, h / 2.0 + 200.0 + more / 2.0);
         c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(12.0), theme::BG, theme::ROW_HI, 1.0, None);
         c.round_rect((p(x0), p(y0), p(x1), p(y1)), p(12.0), theme::PINK, theme::CYAN, 1.0, Some(p(2.0)));
         c.text_mid(px(x0 + 24.0), px(y0 + 32.0), &tb.title, font(21.0, true), theme::TEXT, false);
@@ -2175,8 +2189,8 @@ fn draw_over(c: &mut Canvas, v: &MenuView, (w, h): (f32, f32), k: f32, hits: &mu
             c.text_mid(px((bx0 + bx1) / 2.0 - tw / 2.0), px((by0 + by1) / 2.0), label, key_face, if on { theme::BG } else { theme::TEXT }, false);
         }
         let hy = ky0 + 6.0 * (kh + 4.0) + 14.0;
-        for (n, line) in wrapped(c, &tb.hint, body, px(x1 - x0 - 48.0)).into_iter().enumerate() {
-            c.text_mid(px(x0 + 24.0), px(hy) + n as i32 * px(18.0), &line, body, theme::LABEL, false);
+        for (n, line) in hint.iter().enumerate() {
+            c.text_mid(px(x0 + 24.0), px(hy + n as f32 * 20.0), line, hint_face, theme::LABEL, false);
         }
     }
 }
