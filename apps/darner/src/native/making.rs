@@ -75,8 +75,10 @@ pub(super) const STEPS: [Step; 1] = [
 ];
 
 /// The raw forms of the programs behind the reflections, for players who want those (`rr_raw`): the program does without. The other pack stays as it
-/// is, so nobody waits for that again. (3: without the material masks, which stay in their usual form.)
-const RAW: [Step; 1] = [Step { file: "render.raw.pack", tag: b"HUSTLER2", version: 3, nvidia: 3, rdna2: 3, rdna2_anew: 0, label: "native.step.programs", room: 64 << 20, make: Some(super::programs::make_raw) }];
+/// is, so nobody waits for that again. (3: without the material masks, which stay in their usual form. 4: the program that
+/// places the light probes and four whose loops leave by their own end, as in the other pack. All are made anew each time: whatever changes one of
+/// these programs in the converter raises this number too, not [`STEPS`]' alone.)
+const RAW: [Step; 1] = [Step { file: "render.raw.pack", tag: b"HUSTLER2", version: 4, nvidia: 4, rdna2: 4, rdna2_anew: 0, label: "native.step.programs", room: 64 << 20, make: Some(super::programs::make_raw) }];
 
 /// Whether the raw forms are still to be made.
 pub(super) fn wants_raw(folder: &Path, build: &str) -> bool {
@@ -355,6 +357,12 @@ mod tests {
         std::fs::write(folder.join(RAW[0].file), b"HUSTLER2").unwrap();
         std::fs::write(RAW[0].note(&folder), RAW[0].from(GAME, 8)).unwrap();
         assert!(!wants_raw(&folder, GAME) && wants_raw(&folder, OTHER));
+        // (That of v2026.12.28.01, which v2026.12.30.01 took for its own: issue 1468.)
+        for card in ["", " nvidia-32"] {
+            let build = format!("{GAME}{card}");
+            std::fs::write(RAW[0].note(&folder), format!("{build} 3 8")).unwrap();
+            assert!(wants_raw(&folder, &build), "{build}");
+        }
         assert!(missing(&folder, GAME, &STEPS).is_empty());
     }
 
