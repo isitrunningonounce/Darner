@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::f1;
-use super::f1::overlay::dfont::{Canvas, Face, Rgb, theme};
+use super::f1::overlay::dfont::{Canvas, Face, Rgb, mix, theme};
 use super::{Pane, lock};
 
 /// Set by `darner.exe`: this process is the launcher. Which of the makers' files are here (NVIDIA's, AMD's, Intel's), `1` or `0` each.
@@ -220,13 +220,14 @@ const SPOTS: [Spot; 7] = [Spot::Switch, Spot::Do(Job::Update), Spot::Do(Job::Fil
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Layout {
     size: [i32; 2],
-    /// Of 100.
+    /// Requested DPI and actual control scale, in percent.
+    dpi: i32,
     scale: i32,
     /// The menu's picture.
     menu: Box4,
     /// As [`SPOTS`].
     spots: [Box4; 7],
-    /// The line that says what is being fetched, and what came of it.
+    /// Header space for download progress and results.
     line: Box4,
 }
 
@@ -235,24 +236,37 @@ const USUAL: [i32; 2] = [1360, 900];
 const LEAST: [i32; 2] = [1080, 700];
 
 impl Layout {
-    fn of(size: [i32; 2], scale: i32) -> Layout {
-        let s = |n: i32| n * scale / 100;
-        let (head, foot, edge, gap) = (s(84), s(104), s(24), s(10));
-        let [w, h] = [size[0].max(1), size[1].max(1)];
-        let menu = [0, head, w, (h - head - foot).max(1)];
-        let (top, high) = (h - foot + s(40), s(48));
+    fn of(size: [i32; 2], dpi: i32) -> Layout {
+        let [w, h] = size.map(|n| n.max(1));
+        // Windows may cap the minimum at the work area on a high-DPI monitor.
+        // Keep the requested DPI for later resizes, but fit these controls to the client.
+        // Reserve the default F1 height (700 * 95 / 117) before padding the two bars.
+        let spare = (h - 568).max(1);
+        let scale = dpi.min(w * 100 / LEAST[0]).min(h * 100 / LEAST[1]).min((spare * 100 / 112).max(70)).max(1);
+        let s = |n: i32| (n * scale / 100).max(1);
+        let chrome = spare.clamp(s(112), s(156));
+        let head = (chrome - s(12)) / 2;
+        let foot = chrome - head;
+        let (edge, gap) = (s(24), s(10));
+        let inset = s(12);
+        let menu = [inset, head, (w - 2 * inset).max(1), (h - head - foot).max(1)];
+        let (top, high) = (h - (foot + s(56)) / 2, s(56));
         let mut spots = [[0; 4]; 7];
-        // The whole of it is the switch: its words too.
-        let wide = s(440).min(w / 2);
-        spots[0] = [w - edge - wide, s(12), wide, s(60)];
+        let wide = s(376).min(w / 2);
+        spots[0] = [w - edge - wide, (head - s(48)) / 2, wide, s(48)];
         let mut x = edge;
-        for (spot, wide) in spots[1..5].iter_mut().zip([190, 160, 160, 160]) {
-            *spot = [x, top, s(wide), high];
-            x += s(wide) + gap;
+        let extra = ((w - s(1080)) / 6).clamp(0, s(40));
+        for (spot, width) in spots[1..5].iter_mut().zip([184, 146, 146, 146]) {
+            let width = s(width) + extra;
+            *spot = [x, top, width, high];
+            x += width + gap;
         }
-        spots[6] = [w - edge - s(210), top, s(210), high];
-        spots[5] = [spots[6][0] - gap - s(110), top, s(110), high];
-        Layout { size: [w, h], scale, menu, spots, line: [edge, h - foot + s(8), w - 2 * edge, s(26)] }
+        let play = s(218) + extra;
+        spots[6] = [w - edge - play, top, play, high];
+        spots[5] = [spots[6][0] - gap - s(106), top, s(106), high];
+        // Status takes the build label's place, so downloads never reflow the controls.
+        let line = [s(252), (head - s(26)) / 2, (spots[0][0] - s(252) - gap).max(1), s(22)];
+        Layout { size: [w, h], dpi, scale, menu, spots, line }
     }
 
     fn spot(&self, at: [i32; 2]) -> Option<Spot> {
@@ -274,6 +288,7 @@ struct Window {
     layout: Layout,
     panes: Vec<Arc<Pane>>,
     canvas: Option<Canvas>,
+    backdrop: std::sync::OnceLock<Vec<u8>>,
     over: Option<Spot>,
     /// Where the button of the mouse went down.
     down: Option<Spot>,
@@ -331,7 +346,7 @@ pub(crate) fn run() -> Result<(), String> {
         let (w, h) = ((outer.right - outer.left).min(free.right - free.left), (outer.bottom - outer.top).min(free.bottom - free.top));
         let (x, y) = (free.left + (free.right - free.left - w) / 2, free.top + (free.bottom - free.top - h) / 2);
         let layout = Layout::of([w, h], scale);
-        *lock(&WINDOW) = Some(Window { layout, panes: Vec::new(), canvas: None, over: None, down: None, told: 0, switch: f1::row_is_on(ROW), pad: !0 });
+        *lock(&WINDOW) = Some(Window { layout, panes: Vec::new(), canvas: None, backdrop: Default::default(), over: None, down: None, told: 0, switch: f1::row_is_on(ROW), pad: !0 });
         let window = CreateWindowExW(0, name.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW, x, y, w, h, std::ptr::null_mut(), std::ptr::null_mut(), module, std::ptr::null());
         if window.is_null() {
             return Err(format!("the launcher's window: {}", std::io::Error::last_os_error()));
@@ -433,16 +448,17 @@ unsafe extern "system" fn heard(window: HWND, message: u32, wparam: WPARAM, lpar
             let size = place(lparam);
             if size[0] > 0 && size[1] > 0 {
                 if let Some(own) = lock(&WINDOW).as_mut() {
-                    own.layout = Layout::of(size, own.layout.scale);
+                    own.layout = Layout::of(size, own.layout.dpi);
                     *lock(&MENU) = Some(own.layout.menu);
                     own.canvas = None;
+                    own.backdrop.take();
                 }
                 again();
             }
         }
         WM_DPICHANGED => {
             if let Some(own) = lock(&WINDOW).as_mut() {
-                own.layout.scale = ((wparam & 0xffff) as i32 * 100 / 96).clamp(100, 400);
+                own.layout.dpi = ((wparam & 0xffff) as i32 * 100 / 96).clamp(100, 400);
             }
             // SAFETY: Windows hands the place it would have the window at.
             unsafe {
@@ -451,7 +467,7 @@ unsafe extern "system" fn heard(window: HWND, message: u32, wparam: WPARAM, lpar
             }
         }
         WM_GETMINMAXINFO => {
-            let scale = lock(&WINDOW).as_ref().map_or(100, |own| own.layout.scale);
+            let scale = lock(&WINDOW).as_ref().map_or(100, |own| own.layout.dpi);
             // SAFETY: Windows' structure, for us to fill in.
             unsafe {
                 let limits = &mut *(lparam as *mut MINMAXINFO);
@@ -517,39 +533,192 @@ fn paint(to: HDC) {
 
 const GROUND: Rgb = (12, 9, 20);
 
+/// Paint a fixed dusk skyline in the margins. The middle stays quiet under translucent menus.
+/// The seed is local so repainting or resizing never changes the lights.
+fn backdrop(c: &mut Canvas, layout: &Layout) {
+    let [w, h] = layout.size;
+    let top = layout.menu[1];
+    let bottom = layout.menu[1] + layout.menu[3];
+    let height = (bottom - top).max(1);
+    let horizon = top + height * 72 / 100;
+    let u = (height as f32 / 700.0).max(0.25);
+    let px = |n: i32| (n as f32 * u).round().max(1.0) as i32;
+    let mut seed = 713u32;
+    let mut pick = |n: i32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        ((seed >> 8) % n.max(1) as u32) as i32
+    };
+    c.clear(GROUND);
+    c.shade((0.0, 0.0, w as f32, top as f32), (31, 19, 45), (15, 14, 29), 1.0, 1.0);
+    c.fill_rect(0, bottom.max(0) as u32, w as u32, h as u32, theme::BG);
+    for right in [false, true] {
+        let tint = if right { theme::CYAN } else { theme::PINK };
+        let haze = if right { (57, 116, 186) } else { (205, 69, 138) };
+        let span = (w / 2 - px(462)).max(w / 7).max(1);
+        let edge = if right { w - span } else { 0 };
+        let rect = |c: &mut Canvas, x: i32, y: i32, width: i32, high: i32, colour| {
+            c.fill_rect((edge + x).max(0) as u32, y.max(top) as u32, (edge + (x + width).min(span)).max(0) as u32, (y + high).min(bottom).max(0) as u32, colour);
+        };
+        for y in top..bottom {
+            let z = (y - top) as f32 / height as f32;
+            let colour = if z < 0.72 {
+                mix((17, 13, 37), haze, (z / 0.72).powi(2))
+            } else {
+                mix(mix((18, 15, 41), tint, 0.12), GROUND, (z - 0.72) / 0.26)
+            };
+            rect(c, 0, y, span, 1, colour);
+        }
+        for _ in 0..120 {
+            let (x, y) = (pick(span), top + pick(height / 2));
+            rect(c, x, y, px(1), px(1), mix((43, 37, 81), theme::TEXT, pick(70) as f32 / 100.0));
+        }
+        if !right {
+            let radius = px(61).min(span * 3 / 10);
+            let center = (span * 2 / 5).min(px(156));
+            // A soft aureole behind the striped disc.
+            let cy = (top + height * 37 / 100) as f32;
+            for i in (1..=10).rev() {
+                let r = radius as f32 * (1.0 + i as f32 * 0.10);
+                let x = center as f32;
+                c.round_rect((x - r, cy - r, x + r, cy + r), r, tint, tint, 0.022, None);
+            }
+            for dy in -radius..radius {
+                let t = (dy + radius) as f32 / (2 * radius) as f32;
+                let half = ((radius * radius - dy * dy) as f32).sqrt().round() as i32;
+                if t < 0.46 || (dy + radius) % px(9) >= (t * t * px(7) as f32) as i32 {
+                    rect(c, center - half, top + height * 37 / 100 + dy, 2 * half, 1, mix((255, 195, 142), (254, 65, 153), t));
+                }
+            }
+        }
+        // Distant silhouettes, lit towers and a low waterfront.
+        for (depth, base, rise, breadth) in [(0, 55, 114, 17), (1, 95, 138, 36), (2, 12, 63, 24)] {
+            let mut x = -px(8);
+            while x < span {
+                let width = px(breadth + pick(breadth));
+                let spire = if right && depth == 1 && x < span - px(60) && x + width >= span - px(60) { 170 } else { 0 };
+                let tall = px(base + pick(rise) + spire);
+                let roof = horizon - tall;
+                let wall = mix((13, 10, 30), haze, [0.46, 0.13, 0.02][depth]);
+                let light = mix(tint, theme::WHITE, pick(45) as f32 / 100.0);
+                rect(c, x, roof, width, tall, wall);
+                rect(c, x, roof, width / 3, tall, mix(wall, GROUND, 0.45));
+                if depth == 1 {
+                    rect(c, x + width / 4, roof - px(9), width / 2, px(9), wall);
+                    if spire > 0 {
+                        for n in 1..=3 {
+                            rect(c, x + px(n * 3), roof - px(n * 7), width - px(n * 6), px(7), wall);
+                            rect(c, x + px(n * 3), roof - px(n * 7), width - px(n * 6), px(1), light);
+                        }
+                    }
+                    rect(c, x + width / 2, roof - px(31), px(1), px(31), wall);
+                    rect(c, x + width / 2, roof - px(32), px(2), px(2), theme::PINK);
+                    rect(c, x, roof, width, px(2), light);
+                    rect(c, x + width - px(3), roof, px(2), tall, mix(wall, light, 0.63));
+                }
+                for y in (roof + px(6)..horizon).step_by(px(7) as usize) {
+                    for dx in (px(3)..width - px(4)).step_by(px(6) as usize) {
+                        if pick(3) == 0 {
+                            rect(c, x + dx, y, px(3), px(2), mix(wall, light, pick(65) as f32 / 100.0));
+                        }
+                    }
+                }
+                for _ in 0..30 {
+                    let dy = pick((bottom - horizon).max(1));
+                    let strength = (1.0 - dy as f32 / (bottom - horizon).max(1) as f32) * pick(70) as f32 / 100.0;
+                    rect(c, x + pick(width) - px(6), horizon + dy, px(3 + pick(20)), px(1), mix(GROUND, light, strength));
+                }
+                x += width + pick(px(6));
+            }
+        }
+        let fade = (span / 3).min(px(100));
+        let start = if right { edge } else { span - fade };
+        let (a, b) = if right { (1.0, 0.05) } else { (0.05, 1.0) };
+        c.shade((start as f32, top as f32, (start + fade) as f32, bottom as f32), GROUND, GROUND, a, b);
+    }
+    for y in [top, bottom] {
+        c.shade((0.0, y as f32, w as f32, (y + 1) as f32), theme::PINK, theme::CYAN, 0.36, 0.36);
+    }
+}
+
+fn branding(c: &mut Canvas, layout: &Layout, show_build: bool) {
+    let s = |n: i32| n * layout.scale / 100;
+    let mid = layout.menu[1] / 2;
+    let x = layout.spots[0][0];
+    // The same four tapered wings as the settings menu, sized for the header.
+    let u = layout.scale as f32 / 100.0;
+    let axis = s(50) as f32;
+    for (side, ink) in [(-1.0, theme::PINK), (1.0, theme::CYAN)] {
+        for i in 0..22 {
+            let d = i as f32;
+            let x = axis + side * (3.0 + d) * u;
+            let half = (d / 22.0 * std::f32::consts::PI).sin() * 3.5 * u;
+            for offset in [-4.0 - d * 0.46, -2.0 + d * 0.21] {
+                let y = mid as f32 + offset * u;
+                c.shade((x, y - half, x + 1.2 * u, y + half + 0.5), ink, ink, 1.0, 1.0);
+            }
+        }
+    }
+    for i in 0..6 {
+        let y = mid as f32 + (i as f32 * 4.8 - 8.0) * u;
+        c.round_rect((axis - 1.5 * u, y, axis + 2.5 * u, y + 4.0 * u), 1.5 * u, theme::PINK, theme::CYAN, 1.0, None);
+    }
+    let mut left = s(90);
+    for ch in ["D", "A", "R", "N", "E", "R"] {
+        left += c.text_mid(left, mid, ch, Face::ui(s(30) as u32, true), theme::WHITE, false) + s(4);
+    }
+    if !show_build {
+        return;
+    }
+    let face = Face::mono(s(15) as u32, false);
+    let build = c.fitted(f1::base::gpu::build_name(), face, x - left - s(44));
+    if !build.is_empty() {
+        let end = left + s(30) + c.text_width(build, face);
+        let badge = ((left + s(10)) as f32, (mid - s(13)) as f32, end as f32, (mid + s(13)) as f32);
+        c.round_rect(badge, s(6) as f32, (46, 34, 69), (38, 32, 60), 1.0, None);
+        c.text_mid(left + s(20), mid, build, face, (208, 192, 242), false);
+    }
+}
+
+fn startup_switch(c: &mut Canvas, own: &Window) {
+    let s = |n: i32| n * own.layout.scale / 100;
+    let [x, y, w, h] = own.layout.spots[0];
+    let over = own.over == Some(Spot::Switch);
+    let (sw, sh) = (s(58), s(32));
+    let (left, top) = (x + w - sw, y + (h - sh) / 2);
+    let track = (left as f32, top as f32, (x + w) as f32, (top + sh) as f32);
+    let (from, to) = if own.switch { ((126, 100, 250), (58, 207, 243)) } else { ((60, 52, 80), (70, 62, 91)) };
+    c.round_rect(track, sh as f32 / 2.0, from, to, 1.0, None);
+    if over {
+        c.round_rect(track, sh as f32 / 2.0, theme::WHITE, theme::WHITE, 0.9, Some(s(2) as f32));
+    }
+    let rim = s(4);
+    let knob = sh - 2 * rim;
+    let at = if own.switch { left + sw - rim - knob } else { left + rim };
+    let ball = (at as f32, (top + rim) as f32, (at + knob) as f32, (top + rim + knob) as f32);
+    c.round_rect(ball, knob as f32 / 2.0, theme::WHITE, theme::TEXT, 1.0, None);
+    let words = tr("launcher.show");
+    let face = fitting(c, words, s(18) as u32, false, w - sw - s(14));
+    c.text_mid(left - s(14), y + h / 2, words, face, if over { theme::WHITE } else { theme::TEXT }, true);
+}
+
 fn draw(c: &mut Canvas, own: &Window) {
     let layout = &own.layout;
     let s = |n: i32| n * layout.scale / 100;
     let px = |n: i32| s(n) as u32;
-    let [w, _] = layout.size;
     let menu = layout.menu;
-    c.clear(GROUND);
-    c.fill_rect(0, 0, w as u32, menu[1] as u32, theme::BG);
-    c.fill_rect(0, (menu[1] + menu[3]) as u32, w as u32, layout.size[1] as u32, theme::BG);
-    let edge = menu[1] as f32;
-    c.round_rect((0.0, edge - s(2) as f32, w as f32, edge), 0.0, theme::PINK, theme::CYAN, 1.0, None);
-    // Who this is.
-    let wide = c.text_mid(s(24), s(42), "DARNER", Face::ui(px(34), true), theme::WHITE, false);
-    let build = f1::base::gpu::build_name();
-    c.text_mid(s(24) + wide + s(16), s(46), build, Face::ui(px(17), false), theme::MUTED, false);
-    // The switch, large, and its words.
-    let [x, y, wide, high] = layout.spots[0];
-    let over = own.over == Some(Spot::Switch);
-    let (sw, sh) = (s(92), s(46));
-    let (left, top) = ((x + wide - sw) as f32, (y + (high - sh) / 2) as f32);
-    let (from, until) = if own.switch { (theme::PINK, theme::CYAN) } else { (theme::BORDER, theme::BORDER) };
-    c.round_rect((left, top, left + sw as f32, top + sh as f32), sh as f32 / 2.0, from, until, if over { 1.0 } else { 0.88 }, None);
-    let (knob, rim) = ((sh - s(10)) as f32, s(5) as f32);
-    let at = if own.switch { left + sw as f32 - rim - knob } else { left + rim };
-    c.round_rect((at, top + rim, at + knob, top + rim + knob), knob / 2.0, theme::WHITE, theme::WHITE, 1.0, None);
-    let words = tr("launcher.show");
-    let face = fitting(c, words, px(20), true, wide - sw - s(16));
-    c.text_mid(x + wide - sw - s(16), y + high / 2, words, face, if over { theme::WHITE } else { theme::TEXT }, true);
+    if let Some(pixels) = own.backdrop.get() {
+        c.fill_bgr(pixels);
+    } else {
+        backdrop(c, layout);
+        let pixels = c.pixels().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let _ = own.backdrop.set(pixels);
+    }
+    startup_switch(c, own);
     // The menu, and whatever else lies over the picture of a game.
     for pane in &own.panes {
         c.pane([menu[0], menu[1]], [menu[2], menu[3]], pane.at, pane.size, &pane.texels);
     }
-    // The line over the buttons.
+    // Status in the header, between the wordmark and the startup switch.
     let all = jobs();
     let [x, y, wide, high] = layout.line;
     let (said, colour) = match (all.now, &all.said) {
@@ -561,10 +730,11 @@ fn draw(c: &mut Canvas, own: &Window) {
         (None, Some((said, good))) => (said.clone(), if *good { theme::MINT } else { theme::CORAL }),
         (None, None) => (String::new(), theme::TEXT),
     };
-    let face = Face::ui(px(17), false);
+    branding(c, layout, said.is_empty());
     let line = said.lines().next().unwrap_or_default();
-    let fits = c.fitted(line, face, wide).to_owned();
-    c.text_mid(x, y + high / 2, &fits, face, colour, false);
+    let face = fitting(c, line, px(16), false, wide);
+    let fits = c.fitted(line, face, wide);
+    c.text_mid(x, y + high / 2, fits, face, colour, false);
     if let (Some(Job::Update), Some(percent)) = (all.now, all.percent) {
         let [x, y, wide, high] = [x, y + high, wide, s(4)].map(|n| n as f32);
         c.round_rect((x, y, x + wide, y + high), high / 2.0, theme::DIVIDER, theme::DIVIDER, 1.0, None);
@@ -573,12 +743,12 @@ fn draw(c: &mut Canvas, own: &Window) {
     for (&spot, &at) in SPOTS.iter().zip(&layout.spots).skip(1) {
         let (words, rests, here) = match spot {
             Spot::Do(Job::Update) => (tr("launcher.update").to_owned(), all.now.is_some(), false),
-            Spot::Do(Job::Files(i)) if all.here[i] => (format!("{} \u{2713}", FILES[i].0), false, true),
+            Spot::Do(Job::Files(i)) if all.here[i] => (FILES[i].0.to_owned(), all.now.is_some(), true),
             Spot::Do(Job::Files(i)) => (format("launcher.files.get", &[&FILES[i].0]), all.now.is_some(), false),
             Spot::Quit => (tr("launcher.quit").to_owned(), false, false),
             _ => (tr("launcher.play").to_owned(), all.now == Some(Job::Update), false),
         };
-        button(c, at, &words, spot == Spot::Play, own.over == Some(spot) && !rests, rests, here, layout.scale);
+        button(c, own, at, spot, &words, rests, here);
     }
 }
 
@@ -591,28 +761,75 @@ fn fitting(c: &mut Canvas, words: &str, px: u32, bold: bool, room: i32) -> Face 
     face
 }
 
-#[allow(clippy::too_many_arguments)]
-fn button(c: &mut Canvas, [x, y, w, h]: Box4, words: &str, first: bool, over: bool, rests: bool, here: bool, scale: i32) {
-    let s = |n: i32| n * scale / 100;
-    let all = (x as f32, y as f32, (x + w) as f32, (y + h) as f32);
-    let round = s(10) as f32;
-    let strength = if rests { 0.35 } else { 1.0 };
-    if first {
-        c.round_rect(all, round, theme::PINK, theme::CYAN, strength * if over { 1.0 } else { 0.9 }, None);
-    } else {
-        let ground = if over { theme::BORDER } else { theme::ROW_HI };
-        c.round_rect(all, round, ground, ground, strength, None);
-        c.round_rect(all, round, theme::BORDER, theme::BORDER, 1.0, Some(s(1).max(1) as f32));
-    }
-    let face = fitting(c, words, s(if first { 24 } else { 18 }) as u32, first, w - s(16));
-    let colour = match () {
-        () if first => theme::BG,
-        () if rests => theme::MUTED,
-        () if here => theme::MINT,
-        () => theme::TEXT,
+fn button(c: &mut Canvas, own: &Window, [x, y, w, h]: Box4, spot: Spot, words: &str, rests: bool, here: bool) {
+    let s = |n: i32| n * own.layout.scale / 100;
+    let over = own.over == Some(spot) && !rests;
+    let down = over && own.down == Some(spot);
+    let mid = y + h / 2 + if down { s(1) } else { 0 };
+    let bounds = (x as f32, y as f32, (x + w) as f32, (y + h) as f32);
+    let round = s(11) as f32;
+    let play = spot == Spot::Play;
+    let fill = match (spot, rests, over) {
+        (Spot::Play, false, true) => ((157, 244, 255), (194, 167, 255)),
+        (Spot::Play, false, false) => ((91, 229, 255), (164, 140, 255)),
+        (_, true, _) => ((29, 24, 43), (29, 24, 43)),
+        (Spot::Quit, _, true) => ((82, 32, 60), (66, 30, 54)),
+        (_, _, true) => ((57, 43, 88), (47, 41, 77)),
+        (Spot::Do(Job::Update), _, _) => ((54, 35, 76), (39, 31, 63)),
+        (Spot::Quit, _, _) => (theme::BG, theme::BG),
+        _ => ((33, 27, 49), (30, 26, 46)),
     };
-    let wide = c.text_width(words, face);
-    c.text_mid(x + (w - wide) / 2, y + h / 2, words, face, colour, false);
+    c.round_rect(bounds, round, fill.0, fill.1, if down { 0.75 } else { 1.0 }, None);
+    let stroke = if over { if spot == Spot::Quit { theme::CORAL } else { theme::WHITE } }
+        else if rests { theme::DIVIDER } else if play { (179, 223, 255) }
+        else if spot == Spot::Do(Job::Update) { (123, 83, 166) } else { (66, 55, 90) };
+    c.round_rect(bounds, round, stroke, stroke, 1.0, Some(s(if over { 2 } else { 1 }).max(1) as f32));
+
+    let colour = if rests { theme::MUTED } else if play { (19, 16, 42) } else if over { theme::WHITE } else { theme::TEXT };
+    if let Spot::Do(Job::Files(i)) = spot {
+        let label = ["NVIDIA", "AMD", "INTEL"][i];
+        let left = x + s(14);
+        c.text_mid(left, mid - s(11), label, Face::mono(s(13) as u32, true), if rests { theme::MUTED } else { theme::LABEL }, false);
+        let face = fitting(c, words, s(17) as u32, true, w - s(24));
+        c.text_mid(left, mid + s(9), words, face, colour, false);
+        let (cx, cy) = ((x + w - s(18)) as f32, (mid - s(11)) as f32);
+        let u = h as f32 / 56.0;
+        let ink = if rests { theme::MUTED } else if here { theme::MINT } else { theme::CYAN };
+        let stroke = |c: &mut Canvas, x: f32, y: f32, w: f32, h: f32| {
+            c.shade((cx + x * u, cy + y * u, cx + (x + w) * u, cy + (y + h) * u), ink, ink, 1.0, 1.0);
+        };
+        if !here {
+            stroke(c, -1.0, -6.0, 2.0, 8.0);
+            stroke(c, -6.0, 5.0, 12.0, 1.5);
+        }
+        for i in -6i32..=6 {
+            let x = i as f32;
+            let y = if here { 2.0 - (x + 2.0).abs() } else { 1.5 - x.abs() };
+            if here || i.abs() <= 4 {
+                stroke(c, x - 0.5, y, 1.0, 2.5);
+            }
+        }
+        return;
+    }
+
+    let room = w - s(if play { 94 } else { 20 });
+    let face = fitting(c, words, s(if play { 23 } else { 18 }) as u32, spot != Spot::Quit, room);
+    let width = c.text_width(words, face);
+    let left = x + (w - width) / 2;
+    if play {
+        let radius = s(10).max(1);
+        let tip = left - s(22);
+        for dy in -radius..radius {
+            let span = 1.6 * (radius as f32 - (dy as f32 + 0.5).abs());
+            let (x, y) = ((tip - s(16)) as f32, (mid + dy) as f32);
+            c.shade((x, y, x + span, y + 1.0), colour, colour, 1.0, 1.0);
+        }
+        let key = left + width + s(8);
+        let cap = (key as f32, (mid - s(11)) as f32, (key + s(30)) as f32, (mid + s(11)) as f32);
+        c.round_rect(cap, s(5) as f32, colour, colour, 0.55, Some(s(1).max(1) as f32));
+        c.text_mid(key + s(7), mid, "F5", Face::mono(s(15) as u32, true), colour, false);
+    }
+    c.text_mid(left - if play { s(10) } else { 0 }, mid, words, face, colour, false);
 }
 
 #[cfg(test)]
@@ -639,6 +856,21 @@ mod tests {
                 for (spot, [x, y, w, h]) in SPOTS.into_iter().zip(layout.spots) {
                     assert_eq!(layout.spot([x + w / 2, y + h / 2]), Some(spot));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn controls_fit_when_the_monitor_caps_the_window_below_the_scaled_minimum() {
+        for (size, scale) in [([1280, 680], 150), ([1536, 790], 175), ([1920, 980], 200), ([2560, 1370], 300), ([1024, 650], 100)] {
+            let layout = Layout::of(size, scale);
+            assert!(layout.menu[3] >= 568);
+            let mut right = 0;
+            for (spot, [x, y, w, h]) in SPOTS.into_iter().zip(layout.spots).skip(1) {
+                assert!(x > right && x + w <= size[0], "{size:?} {scale} {spot:?}: {x} follows {right}");
+                assert!(y >= layout.line[1] + layout.line[3] && y + h <= size[1]);
+                assert_eq!(layout.spot([x + w / 2, y + h / 2]), Some(spot));
+                right = x + w;
             }
         }
     }
@@ -708,6 +940,26 @@ mod tests {
             };
             after(1200);
             assert!(f1::menu_open() && !lock(&WINDOW).as_ref().unwrap().panes.is_empty());
+            let check_settings = || {
+                use super::super::f1::overlay::dmenu::{self, Hit};
+                // The menu is repainted asynchronously when the window changes size.
+                for _ in 0..100 {
+                    let all = lock(&WINDOW);
+                    let own = all.as_ref().unwrap();
+                    let [_, _, w, h] = own.layout.menu.map(|n| n as u32);
+                    if own.panes.iter().any(|p| p.at == [0, 0] && p.size == [w, h])
+                        && dmenu::painted_output() == Some((w, h))
+                        && dmenu::hit_at((w - h.min(w * 700 / 1180) * 55 / 700, h.min(w * 700 / 1180) * 44 / 700)) == Some(Hit::Expert)
+                    {
+                        return;
+                    }
+                    drop(all);
+                    after(20);
+                }
+                eprintln!("The settings panel or its expert switch did not follow the launcher size");
+                std::process::exit(8);
+            };
+            check_settings();
             picture("1.png");
             // Back closes the menu in the game; here it is there again.
             for key in [0x1b, b'E' as usize, b'E' as usize] {
@@ -722,6 +974,21 @@ mod tests {
             after(400);
             assert!(!f1::row_is_on(ROW) && jobs().said.as_ref().is_some_and(|(_, good)| *good) && jobs().now.is_none());
             picture("2.png");
+            // Exercise a short client where the status moves into the header.
+            send(WM_SIZE, 0, (680 << 16) | 1280);
+            after(600);
+            let layout = lock(&WINDOW).as_ref().unwrap().layout;
+            assert!(layout.line[1] < layout.menu[1] && layout.menu[3] >= 568);
+            check_settings();
+            picture("compact.png");
+            if std::env::var_os("DARNER_TEST_LAUNCHER").is_some() {
+                for (width, height, name) in [(1920, 1080, "wide.png"), (1080, 1050, "tall.png")] {
+                    send(WM_SIZE, 0, (height << 16) | width);
+                    after(200);
+                    check_settings();
+                    picture(name);
+                }
+            }
             click(Spot::Play);
             after(5000);
             std::process::exit(7);
@@ -733,10 +1000,10 @@ mod tests {
     fn it_is_painted() {
         let layout = Layout::of(USUAL, 100);
         let pane = Arc::new(Pane { at: [100, 50], size: [2, 2], texels: vec![0xff00_ff00; 4], passing: false });
-        let window = Window { layout, panes: vec![pane], canvas: None, over: None, down: None, told: 0, switch: true, pad: 0 };
+        let window = Window { layout, panes: vec![pane], canvas: None, backdrop: Default::default(), over: None, down: None, told: 0, switch: true, pad: 0 };
         let mut c = Canvas::new(USUAL[0] as u32, USUAL[1] as u32).unwrap();
         draw(&mut c, &window);
-        assert_eq!(c.pixel(101, layout.menu[1] as u32 + 51), (0, 255, 0));
+        assert_eq!(c.pixel(layout.menu[0] as u32 + 101, layout.menu[1] as u32 + 51), (0, 255, 0));
         assert_eq!(c.pixel(300, layout.menu[1] as u32 + 200), GROUND);
         let [x, y, _, h] = layout.spots[6];
         assert_ne!(c.pixel((x + 12) as u32, (y + h / 2) as u32), theme::BG);

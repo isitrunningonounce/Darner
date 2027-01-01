@@ -440,6 +440,28 @@ impl Geo {
         }
     }
 
+    /// The launcher owns the whole client area between its two bars. Fit the base
+    /// controls uniformly, then give any extra width to both columns and any extra
+    /// height to the list. The same coordinates are used to paint and hit-test.
+    fn launcher(width: u32, height: u32) -> (f32, Self) {
+        let k = (width.max(1) as f32 / BOX_W).min(height.max(1) as f32 / BOX_H);
+        let mut g = Self::boxed();
+        g.w = width as f32 / k;
+        g.h = height as f32 / k;
+        let wider = (g.w - BOX_W) * 0.65;
+        g.list_right += wider;
+        g.about_left += wider;
+        let taller = (g.h - BOX_H).max(0.0);
+        let extra = (taller / ROW_H).floor() as usize;
+        g.rows += extra;
+        g.rows_over_bar += extra;
+        g.bar_top += taller;
+        g.menus_top += taller;
+        g.foot_line += taller;
+        g.foot_text += taller;
+        (k, g)
+    }
+
     /// The column for an output `out_h` units high: the search on its own row, the list over
     /// the description, the bar on two lines over the foot.
     fn docked(out_h: f32) -> Self {
@@ -508,6 +530,9 @@ pub fn list_top(top: Option<(usize, bool)>, at: Option<usize>, total: usize, sho
 
 /// How many list rows a box shows: fewer when the action bar sits under the list.
 pub fn rows_shown(has_bar: bool) -> usize {
+    if crate::panels::launcher::on() && let Some((_, _, _, shown)) = painted_list() {
+        return shown;
+    }
     match DOCK_ROWS.load(std::sync::atomic::Ordering::Relaxed) {
         0 => if has_bar { ROWS_OVER_BAR } else { ROWS },
         rows => rows,
@@ -1032,15 +1057,26 @@ fn draw_menu(c: &mut Canvas, menu: &BarMenu, places: &BarPlaces, text: f32, k: f
 
 /// The box's picture for a picture `height` lines high: its size and the canvas.
 fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
-    render_in(v, height, height)
+    render_in(v, height, height, None)
 }
 
 /// [`render`] on an output `out_h` pixels high (the column takes its whole height).
-fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
-    let (k, width, box_h) = layout(height);
-    let g = if v.dock { Geo::docked(out_h as f32 / k) } else { Geo::boxed() };
-    DOCK_ROWS.store(if g.dock { g.rows } else { 0 }, std::sync::atomic::Ordering::Relaxed);
-    let (width, box_h) = if g.dock { ((g.w * k).round() as u32, out_h.max(1)) } else { (width, box_h) };
+fn render_in(v: &MenuView, height: u32, out_h: u32, launcher_width: Option<u32>) -> Option<(Canvas, Hits)> {
+    let (k, g, width, box_h) = if let Some(width) = launcher_width {
+        let (k, g) = Geo::launcher(width, out_h);
+        (k, g, width, out_h)
+    } else {
+        let (k, width, box_h) = layout(height);
+        if v.dock {
+            let g = Geo::docked(out_h as f32 / k);
+            (k, g, (g.w * k).round() as u32, out_h.max(1))
+        } else {
+            (k, Geo::boxed(), width, box_h)
+        }
+    };
+    if !crate::panels::launcher::on() {
+        DOCK_ROWS.store(if g.dock { g.rows } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+    }
     let rect = |x0: f32, y0: f32, x1: f32, y1: f32| {
         [
             (x0 * k).round().max(0.0) as u32,
@@ -1070,36 +1106,41 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     c.stroke_border(border(pct), box_h, theme::BORDER);
     c.shade((0.0, 0.0, p(w), p(4.0)), theme::PINK, theme::CYAN, 1.0, 1.0);
 
-    // Draw the four tapered wings in menu units so the logo scales with the text.
-    for (side, ink) in [(-1.0, theme::PINK), (1.0, theme::CYAN)] {
-        for i in 0..22 {
-            let d = i as f32;
-            let x = 48.0 + side * (3.0 + d);
-            let half = (d / 22.0 * std::f32::consts::PI).sin() * 3.5;
-            for y in [40.0 - d * 0.46, 42.0 + d * 0.21] {
-                c.shade((p(x), p(y - half), p(x + 1.2), p(y + half + 0.5)), ink, ink, 1.0, 1.0);
+    // The launcher already carries the dragonfly, name and version in its own header.
+    if launcher_width.is_none() {
+        // Draw the four tapered wings in menu units so the logo scales with the text.
+        for (side, ink) in [(-1.0, theme::PINK), (1.0, theme::CYAN)] {
+            for i in 0..22 {
+                let d = i as f32;
+                let x = 48.0 + side * (3.0 + d);
+                let half = (d / 22.0 * std::f32::consts::PI).sin() * 3.5;
+                for y in [40.0 - d * 0.46, 42.0 + d * 0.21] {
+                    c.shade((p(x), p(y - half), p(x + 1.2), p(y + half + 0.5)), ink, ink, 1.0, 1.0);
+                }
             }
         }
+        for i in 0..6 {
+            let y = 36.0 + i as f32 * 4.8;
+            c.round_rect((p(46.5), p(y), p(50.5), p(y + 4.0)), p(1.5), theme::PINK, theme::CYAN, 1.0, None);
+        }
+        c.text_mid(
+            px(84.0),
+            px(44.0),
+            &v.title,
+            font(32.0, true),
+            theme::TEXT,
+            false,
+        );
+        // The version under it, small: what a player is asked for first.
+        let version = font(12.0, false);
+        let build = cut(&mut c, &v.build, version, px(200.0));
+        c.text_mid(px(84.0), px(63.5), &build, version, theme::MUTED, false);
     }
-    for i in 0..6 {
-        let y = 36.0 + i as f32 * 4.8;
-        c.round_rect((p(46.5), p(y), p(50.5), p(y + 4.0)), p(1.5), theme::PINK, theme::CYAN, 1.0, None);
-    }
-    c.text_mid(
-        px(84.0),
-        px(44.0),
-        &v.title,
-        font(32.0, true),
-        theme::TEXT,
-        false,
-    );
-    // The version under it, small: what a player is asked for first.
-    let version = font(12.0, false);
-    let build = cut(&mut c, &v.build, version, px(200.0));
-    c.text_mid(px(84.0), px(63.5), &build, version, theme::MUTED, false);
     // The search box right of the title: what was typed, or how to open it.
     let title_end = px(84.0) + c.text_size(&v.title, font(32.0, true)).0;
-    let (sx0, sx1, sy0, sy1) = if g.dock {
+    let (sx0, sx1, sy0, sy1) = if launcher_width.is_some() {
+        (px(LIST_LEFT), px((w * 0.37).min(620.0)), px(25.0), px(63.0))
+    } else if g.dock {
         // The column: the search under the title, across the column.
         (px(LIST_LEFT), px(w - LIST_LEFT), px(72.0), px(104.0))
     } else {
@@ -1939,7 +1980,16 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         let mut buttons: Vec<(Hit, f32, f32, String, f32)> = Vec::with_capacity(7);
         // The column: the profile, the save data and More on the upper line; Close, the zip and Save under them.
         let (t1, t2) = (g.menus_top, g.bar_top);
-        let at = |x0: f32, x1: f32, dx0: f32, dx1: f32| if g.dock { (dx0, dx1) } else { (x0, x1) };
+        let at = |x0: f32, x1: f32, dx0: f32, dx1: f32| {
+            if g.dock {
+                (dx0, dx1)
+            } else if launcher_width.is_some() {
+                let x = |n: f32| 28.0 + (n - 28.0) * (w - 56.0) / (BOX_W - 56.0);
+                (x(x0), x(x1))
+            } else {
+                (x0, x1)
+            }
+        };
         if let (Some(i), Some(label)) = (profile, profile_label) {
             let (x0, x1) = at(28., 240., 24., 206.);
             buttons.push((Hit::Bar(BarSpot::Menu(i)), x0, x1, label, t1));
@@ -2274,7 +2324,7 @@ fn ground(r: u8, g: u8, b: u8) -> bool {
 /// its size and RGBA pixels, the ground `v.see` percent see-through; none if it does not fit.
 /// Where its parts are is kept for clicks ([`hit_at`]).
 pub fn paint(v: &MenuView, width: u32, height: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
-    let side = if !v.dock { 0 } else if v.dock_right { 2 } else { 1 };
+    let side = if !v.dock || crate::panels::launcher::on() { 0 } else if v.dock_right { 2 } else { 1 };
     super::MENU_DOCK.store(side, std::sync::atomic::Ordering::Relaxed);
     let (picture, hits) = paint_scaled(v, (width, height), height.saturating_mul(v.scale)/100)?;
     keep_places(hits);
@@ -2295,7 +2345,7 @@ fn paint_scaled(
     (width, height): (u32, u32),
     scale: u32,
 ) -> Option<((u32, u32, Vec<[u8; 4]>), Hits)> {
-    let (c, mut hits) = render_in(v, scale, height)?;
+    let (c, mut hits) = render_in(v, scale, height, crate::panels::launcher::on().then_some(width))?;
     if c.width > width.max(1) || c.height > height.max(1) {
         // A picture smaller than the box (a small window): the box at the scale it fits.
         let fits = (scale as f32 * width as f32 / c.width as f32)
