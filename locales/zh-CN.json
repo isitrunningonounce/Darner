@@ -2097,6 +2097,7 @@
         "trainer.done.no_wallet": "该角色还没有钱包",
         "trainer.done.wallet_refused": "钱包拒绝了此操作",
         "trainer.done.cash_added": "已增加金钱",
+        "trainer.done.cash_waits": "游戏稍后就会接受",
         "trainer.done.not_matched": "不可用：游戏代码与 b99f876b 版本不匹配",
         "trainer.done.spawning": "正在生成…",
         "trainer.done.spawn_not_found": "新载具没有出现在你附近",

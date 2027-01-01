@@ -2096,6 +2096,7 @@
         "trainer.done.no_wallet": "this character has no wallet yet",
         "trainer.done.wallet_refused": "the wallet refused it",
         "trainer.done.cash_added": "money added",
+        "trainer.done.cash_waits": "遊戲稍後就會接受",
         "trainer.done.not_matched": "not available: the title's code isn't what build b99f876b has",
         "trainer.done.spawning": "spawning...",
         "trainer.done.spawn_not_found": "the new vehicle didn't show up near you",

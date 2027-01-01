@@ -2093,6 +2093,7 @@
         "trainer.done.no_wallet": "este personagem ainda não tem carteira",
         "trainer.done.wallet_refused": "não foi possível adicionar à carteira",
         "trainer.done.cash_added": "dinheiro adicionado",
+        "trainer.done.cash_waits": "o jogo aceita em um instante",
         "trainer.done.not_matched": "indisponível: código incompatível com a build b99f876b",
         "trainer.done.spawning": "gerando…",
         "trainer.done.spawn_not_found": "o veículo não apareceu por perto",

@@ -2094,6 +2094,7 @@
         "trainer.done.no_wallet": "bu karakterin henüz cüzdanı yok",
         "trainer.done.wallet_refused": "cüzdan reddetti",
         "trainer.done.cash_added": "para eklendi",
+        "trainer.done.cash_waits": "oyun birazdan kabul edecek",
         "trainer.done.not_matched": "kullanılamıyor: oyunun kodu b99f876b sürümündekiyle aynı değil",
         "trainer.done.spawning": "araç oluşturuluyor...",
         "trainer.done.spawn_not_found": "yeni araç yakınınızda belirmedi",

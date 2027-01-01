@@ -1623,7 +1623,7 @@ pub(crate) fn tick() {
     t.waiting = later;
     ASKED.with(|b| *b |= later);
     (|mut t: &mut Thread| {
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 && give == 0 && !loadout && pick == usize::MAX {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && !direct::money_waits() && t.untrack.is_none() && spawn == 0 && give == 0 && !loadout && pick == usize::MAX {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -1681,6 +1681,7 @@ pub(crate) fn tick() {
         t.done = on;
         more::frame(&mut t.more, &c, on, now);
         direct::frame(&mut t, &c, now);
+        direct::cash_frame(now);
         direct::untrack(&mut t, now);
         if pick < WEATHER_STEPS {
             // A weather picked with left or right on a weather row.

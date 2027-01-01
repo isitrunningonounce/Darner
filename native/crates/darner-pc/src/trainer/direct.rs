@@ -342,24 +342,109 @@ fn release(sp: Spawner, request: Option<Box<[u64; 4]>>) {
     }
 }
 
-/// Adds `amount` to the played character's story wallet.
+/// Money the title did not take yet. It keeps each amount it took for some seven seconds and no more than two of them at a time; what comes meanwhile
+/// it refuses (225 of 484 presses in the players' logs). So that is kept here, and given as soon as it takes it.
+struct Waiting {
+    amount: u64,
+    /// Whose it is: nobody else gets it.
+    wallet: usize,
+    next: Instant,
+    until: Instant,
+}
+static WAITING: std::sync::Mutex<Option<Waiting>> = std::sync::Mutex::new(None);
+/// As much as it is given at once: it takes that. (More in one go was never tried.)
+const AT_ONCE: u64 = 1_000_000;
+const ASK_AGAIN: Duration = Duration::from_secs(1);
+/// So long after it last took some, or was last asked by the player, it is given up.
+const GIVE_UP: Duration = Duration::from_secs(120);
+
+fn waiting() -> std::sync::MutexGuard<'static, Option<Waiting>> {
+    WAITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether money waits for the title to take it.
+pub(super) fn money_waits() -> bool {
+    waiting().is_some()
+}
+
+impl Waiting {
+    /// The player adds money to `wallet`, which did not take it or has some waiting.
+    fn more(was: Option<Waiting>, wallet: usize, amount: u64, now: Instant) -> Waiting {
+        let before = was.filter(|w| w.wallet == wallet);
+        Waiting { amount: amount + before.as_ref().map_or(0, |w| w.amount), wallet, next: before.map_or(now + ASK_AGAIN, |w| w.next), until: now + GIVE_UP }
+    }
+
+    /// Its turn to be offered again: `give` says whether the title took so much. What is left, and what there is to say.
+    fn turn(mut self, wallet: Option<usize>, now: Instant, give: impl FnOnce(u64) -> bool) -> (Option<Waiting>, Option<&'static str>) {
+        if now < self.next {
+            return (Some(self), None);
+        }
+        // (No wallet: the player is not there for now, as while the game loads.)
+        if wallet.is_some_and(|w| w != self.wallet) || now >= self.until {
+            return (None, Some("trainer.done.wallet_refused"));
+        }
+        self.next = now + ASK_AGAIN;
+        let part = self.amount.min(AT_ONCE);
+        if wallet.is_some() && give(part) {
+            self.amount -= part;
+            self.until = now + GIVE_UP;
+            if self.amount == 0 {
+                return (None, Some("trainer.done.cash_added"));
+            }
+        }
+        (Some(self), None)
+    }
+}
+
+/// Each update: money that waits is offered again.
+pub(super) fn cash_frame(now: Instant) {
+    let Some(w) = waiting().take() else { return };
+    let (left, said) = w.turn(wallet().ok(), now, |part| wallet().is_ok_and(|to| give_cash(to, part)));
+    if let Some(said) = said {
+        tracing::info!(said, "trainer: the money that waited");
+        super::note(said.to_owned());
+    }
+    *waiting() = left;
+}
+
+/// Adds `amount` to the played character's story wallet, now or as soon as the title takes it.
 fn add_cash(amount: u64) -> &'static str {
+    let to = match wallet() {
+        Ok(to) => to,
+        Err(said) => return said,
+    };
+    let was = waiting().take();
+    // (What waits goes first.)
+    if was.as_ref().is_none_or(|w| w.wallet != to) && give_cash(to, amount) {
+        return "trainer.done.cash_added";
+    }
+    *waiting() = Some(Waiting::more(was, to, amount, Instant::now()));
+    "trainer.done.cash_waits"
+}
+
+/// The played character's story wallet, or what to say where there is none.
+fn wallet() -> Result<usize, &'static str> {
     let b = base();
-    let Some(ped) = read::<usize>(b + PLAYER_PED).filter(|&p| plausible(p)) else { return "trainer.done.not_done" };
-    let Some(id) = read::<u32>(ped + 0x9c).filter(|id| id & 0x1ffff != 0x1ffff) else { return "trainer.done.not_done" };
+    let ped = read::<usize>(b + PLAYER_PED).filter(|&p| plausible(p)).ok_or("trainer.done.not_done")?;
+    let id = read::<u32>(ped + 0x9c).filter(|id| id & 0x1ffff != 0x1ffff).ok_or("trainer.done.not_done")?;
     // SAFETY: checked by its code bytes; on the script thread, as the title calls it.
     let owner_of: extern "system" fn(u32) -> usize = unsafe { std::mem::transmute(b + INVENTORY_OWNER) };
     let owner = owner_of(id);
     if !plausible(owner) {
-        return "trainer.done.no_wallet";
+        return Err("trainer.done.no_wallet");
     }
-    let Some(wallet) = read::<usize>(owner + WALLET_AT).filter(|&w| plausible(w)) else { return "trainer.done.no_wallet" };
-    let Some(none) = read::<u32>(b + NO_TRANSACTION) else { return "trainer.done.not_done" };
+    read::<usize>(owner + WALLET_AT).filter(|&w| plausible(w)).ok_or("trainer.done.no_wallet")
+}
+
+/// Whether the title took `amount` for `wallet`.
+fn give_cash(wallet: usize, amount: u64) -> bool {
+    let b = base();
+    let Some(none) = read::<u32>(b + NO_TRANSACTION) else { return false };
     let (mut done, mut flag) = (none, 0u8);
     // SAFETY: as above.
     let add: extern "system" fn(usize, *mut u32, u32, u64, u32, *mut u8) = unsafe { std::mem::transmute(b + ADD_CASH) };
     add(wallet, &mut done, CASH_KIND, amount, CASH_REASON, &mut flag);
-    if done == none { "trainer.done.wallet_refused" } else { "trainer.done.cash_added" }
+    done != none
 }
 
 /// Gives weapon `id` (one of `super::weapons::CLASSES`) to the played character, with its
@@ -578,6 +663,31 @@ pub(super) fn frame(t: &mut Thread, c: &Ctx, now: Instant) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn money_the_title_refuses_waits_until_it_takes_it() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let w = Waiting::more(None, 1, 1_000_000, start);
+        let w = Waiting::more(Some(w), 1, 300_000, start);
+        // Not before its turn; refused, it waits on; then it goes in parts the title is known to take.
+        let (w, said) = w.turn(Some(1), start, |_| panic!("too early"));
+        assert!(said.is_none());
+        let (w, said) = w.unwrap().turn(Some(1), at(1), |_| false);
+        assert!(said.is_none() && w.as_ref().unwrap().amount == 1_300_000);
+        let (w, said) = w.unwrap().turn(Some(1), at(2), |part| part == AT_ONCE);
+        assert!(said.is_none() && w.as_ref().unwrap().amount == 300_000);
+        // (Nobody there for now: it is not lost.)
+        let (w, _) = w.unwrap().turn(None, at(3), |_| panic!("to nobody"));
+        let (w, said) = w.unwrap().turn(Some(1), at(4), |part| part == 300_000);
+        assert!(w.is_none() && said == Some("trainer.done.cash_added"));
+        // Another's wallet gets none of it, and it does not wait for ever.
+        let (w, said) = Waiting::more(None, 1, 10_000, start).turn(Some(2), at(5), |_| panic!("another's"));
+        assert!(w.is_none() && said == Some("trainer.done.wallet_refused"));
+        let (w, said) = Waiting::more(None, 1, 10_000, start).turn(Some(1), start + GIVE_UP, |_| panic!("too late"));
+        assert!(w.is_none() && said.is_some());
+        assert_eq!(Waiting::more(Some(Waiting::more(None, 1, 10_000, start)), 2, 20_000, start).amount, 20_000);
+    }
 
     /// Every script function and every place of b99f876b's that the trainer uses is in the game's program where the tables say.
     #[test]
