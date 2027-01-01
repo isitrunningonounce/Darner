@@ -16,7 +16,9 @@ use darner_core::text::read as text_of;
 
 use crate::keys::{Keys, MOUSE};
 
+mod does;
 mod rows;
+pub use does::{Does, Place};
 pub use rows::there_is;
 
 const FILE: &str = "truekeys.ini";
@@ -690,11 +692,54 @@ pub fn set_key(row: &str, vk: u8) -> Result<(String, PathBuf), String> {
 fn put(row: &str, key: u16) -> Result<(String, PathBuf), String> {
     let file = file().ok_or("there is no folder for truekeys.ini")?;
     if let Some(text) = rows::changed(&now_in(&file)?, row, key)? {
-        crate::mnk::save_atomic(&file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
-        *CONFIRMS.lock().unwrap_or_else(PoisonError::into_inner) = confirming(&text);
-        *READ.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        save_keys(&file, &text)?;
     }
     Ok((pad::key_name(key), file))
+}
+
+/// The file with other keys in it.
+fn save_keys(file: &Path, text: &str) -> Result<(), String> {
+    crate::mnk::save_atomic(file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+    *CONFIRMS.lock().unwrap_or_else(PoisonError::into_inner) = confirming(text);
+    *READ.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    Ok(())
+}
+
+/// Every key the file gives something to do, and what. (Keys by the numbers the file's names stand for: [`pad::key_code`].)
+pub fn keys() -> BTreeMap<u16, Vec<Does>> {
+    seen(|text| keys_in(text.unwrap_or(USUAL)))
+}
+
+/// The same for a file with this text.
+pub fn keys_in(text: &str) -> BTreeMap<u16, Vec<Does>> {
+    does::all(text)
+}
+
+/// The file's name for a key.
+pub fn key_name(key: u16) -> String {
+    pad::key_name(key)
+}
+
+/// Whether that key can trade places with another one.
+pub fn can_move(key: u16) -> bool {
+    u8::try_from(key).is_ok_and(|vk| rows::taken(vk) == Ok(key))
+}
+
+/// The two keys in each other's place in the whole file. The game has it within a second.
+pub fn trade(one: u16, two: u16) -> Result<PathBuf, String> {
+    let file = file().ok_or("there is no folder for truekeys.ini")?;
+    trade_in(&file, one, two)?;
+    Ok(file)
+}
+
+fn trade_in(file: &Path, one: u16, two: u16) -> Result<(), String> {
+    if !can_move(one) || !can_move(two) {
+        return Err(format!("{} and {} cannot trade places", pad::key_name(one), pad::key_name(two)));
+    }
+    if one == two {
+        return Ok(());
+    }
+    save_keys(file, &rows::after_trade(&now_in(file)?, one, two))
 }
 
 /// The row's usual key again; what that key does now goes to the row's present one. Says the key's name.
@@ -762,6 +807,27 @@ mod tests {
     fn it_plays_unless_the_player_wants_something_else() {
         assert!(plays(None, false) && plays(Some("truekeys"), false) && plays(Some(""), false));
         assert!(!plays(Some(" Darner "), false) && !plays(None, true) && !plays(Some("truekeys"), true));
+    }
+
+    #[test]
+    fn two_keys_trade_places_in_the_file_and_back() {
+        let folder = std::env::temp_dir().join(format!("darner-trade-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(FILE);
+        let [f, u, esc] = ["F", "U", "Esc"].map(|name| pad::key_code(name).unwrap());
+        let does = |key| keys_in(&text_of(&file).unwrap()).remove(&key).unwrap();
+        // (There is no file yet: it is made from the usual one.)
+        let before = [f, u].map(|key| keys_in(USUAL).remove(&key).unwrap());
+        assert_ne!(before[0], before[1]);
+        trade_in(&file, f, u).unwrap();
+        assert_eq!([u, f].map(does), before);
+        // One that stays as it is changes nothing, on either side.
+        let kept = text_of(&file).unwrap();
+        assert!(trade_in(&file, f, esc).is_err() && trade_in(&file, esc, f).is_err() && trade_in(&file, f, 0x100).is_err());
+        assert_eq!(text_of(&file).unwrap(), kept);
+        trade_in(&file, f, u).unwrap();
+        assert_eq!(text_of(&file).unwrap(), USUAL);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

@@ -391,9 +391,45 @@ pub(crate) fn bind_key(settings: &Path, i: usize, k: u16) -> Result<(), String> 
     save(settings)
 }
 
+/// The same for more than one at once, which may have had each other's. As it was before if it cannot be saved.
+pub(crate) fn bind_keys(settings: &Path, keys: &[(usize, u16)]) -> Result<(), String> {
+    let put = |keys: &[(usize, u16)]| {
+        keys.iter().for_each(|&(i, _)| trainer::set_key(i, 0));
+        keys.iter().for_each(|&(i, k)| trainer::set_key(i, k));
+    };
+    let before: Vec<(usize, u16)> = (0..ACTIONS.len()).map(|i| (i, trainer::key(i))).collect();
+    put(keys);
+    save(settings).inspect_err(|_| put(&before))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (The hotkeys are for the whole process: one test at a time sets them, or counts on them.)
+    static HOTKEYS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Two options have each other's keys at once, in the file too; and where nothing can be saved, their own still.
+    #[test]
+    fn hotkeys_trade_places_and_come_back_if_that_cannot_be_saved() {
+        let _alone = HOTKEYS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("darner-trainer-trade-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = dir.join("settings.ini");
+        let [heal, noclip] = ["heal", "noclip"].map(|key| trainer::action_index(key).unwrap());
+        let (one, two) = (u16::from(b'1'), trainer::CTRL | u16::from(b'2'));
+        bind_keys(&settings, &[(heal, one), (noclip, two)]).unwrap();
+        bind_keys(&settings, &[(heal, two), (noclip, one)]).unwrap();
+        let (_, saved) = trainer::parse_config(&std::fs::read_to_string(file(&settings)).unwrap(), mouse::key_of);
+        let now = [heal, noclip].map(trainer::key);
+        let failed = bind_keys(&dir.join("nowhere").join("settings.ini"), &[(heal, one), (noclip, two)]);
+        let after = [heal, noclip].map(trainer::key);
+        bind_keys(&settings, &[(heal, 0), (noclip, 0)]).unwrap();
+        assert_eq!((now, [heal, noclip].map(|i| saved[i])), ([two, one], [two, one]));
+        assert!(failed.is_err());
+        assert_eq!(after, [two, one], "nothing was saved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// (Set by hand, not fired: whether the trainer is ready is for the whole process.)
     #[test]
@@ -433,6 +469,7 @@ mod tests {
     /// "All switches off" turns every switch off and saves that, keys kept as they were.
     #[test]
     fn all_off_saves_every_switch_off_and_keeps_keys() {
+        let _alone = HOTKEYS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("darner-trainer-all-off-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let settings = dir.join("settings.ini");
@@ -464,6 +501,7 @@ mod tests {
     /// Without a hotkey the page of those that have one is none: the tab shows its cards, and stays.
     #[test]
     fn no_hotkeys_no_page_of_them() {
+        let _alone = HOTKEYS.lock().unwrap_or_else(|e| e.into_inner());
         assert!(fold_items(BOUND).is_empty(), "a test bound one");
         set_page(Some(BOUND));
         assert_eq!(page(), None);

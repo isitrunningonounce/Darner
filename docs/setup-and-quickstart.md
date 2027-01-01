@@ -103,7 +103,7 @@ On RX 9060 XT / 9070 / 9070 XT, AMD's shader compiler crashed a few seconds into
 ### Controller bindings and the Trainer
 - **F1 > Controls > Controller bindings**: give any pad button (also back paddles, Guide / PS and Share / mute) another job: another button, the F1 menu, the F3 panel, first / third person, a macro, or a Trainer option. **Find a button** jumps to the row of the button you press. Combinations work with a modifier held (**Create** / **View**, L3 or R3) and then a button. Create / View + Options (F1 menu) and + touchpad (first / third person) are fixed.
 - **Macros** (`macro_1` to `macro_4`) are written in `settings.ini`, section `[controller]`, for example `macro_1 = lb 400, lb+a 100`.
-- **Key bindings** for mouse and keyboard are in the same tab. See [Controls & Input](controls-and-input.md).
+- **F1 > Keyboard/Mouse**: the keys on a picture of the keyboard and the mouse. Click one to change it. See [Controls & Input](controls-and-input.md).
 - **F1 > Trainer**: player, vehicle, weapons, world, teleport and more, each option with its own hotkey (**Set hotkey**: Triangle / Y, F or H on its row). **Don't tempt me** takes the tab away until `dont_tempt_me = off` is set in `trainer.ini` (beside `settings.ini`).
 
 ---

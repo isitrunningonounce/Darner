@@ -203,6 +203,37 @@ pub struct TextBox {
     pub hint: String,
 }
 
+/// Whether a key of the picture does something, and whether that can go to another key; or that it is the trainer's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapTone {
+    Set,
+    Fixed,
+    Trainer,
+    Free,
+}
+
+/// A key of the picture: what is on it, and where it is (left, top, width and height, in keys). `hotkey`: with Ctrl, Shift or Alt it is the trainer's too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cap {
+    pub label: String,
+    pub at: [f32; 4],
+    pub tone: CapTone,
+    pub hotkey: bool,
+}
+
+/// The picture of the keyboard and the mouse: the keys, the one it tells of and the one that waits for its new place, what the colours mean, the key's
+/// name, what it does (where, and what), and what can be done with it or was done.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyMap {
+    pub caps: Vec<Cap>,
+    pub at: usize,
+    pub waiting: Option<usize>,
+    pub legend: Vec<(CapTone, String)>,
+    pub name: String,
+    pub lines: Vec<(String, String)>,
+    pub says: String,
+}
+
 /// What the box shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuView {
@@ -253,6 +284,8 @@ pub struct MenuView {
     pub question: Option<Question>,
     /// The text box (F1's typing), over everything while it is open.
     pub text_box: Option<TextBox>,
+    /// The picture of the keyboard, in the place of the list and of what is beside it.
+    pub key_map: Option<KeyMap>,
     /// How much of the box's ground the game shows through, in percent.
     pub see: u8,
     /// The text's own scale (1 the reference).
@@ -503,6 +536,8 @@ pub enum Hit {
     Answer(bool),
     /// A key of the text box's keyboard.
     Key(usize),
+    /// A key of the picture of the keyboard.
+    Cap(usize),
     Bar(BarSpot),
     Entry(usize),
     OffMenu,
@@ -525,6 +560,8 @@ struct Hits {
     /// The text box's keys; while it is open nothing else takes a click.
     keys: Vec<(usize, [u32; 4])>,
     typing: bool,
+    /// The keys of the picture of the keyboard.
+    caps: Vec<(usize, [u32; 4])>,
     /// The list: its tab, first row, rows in all and rows shown ([`painted_list`]).
     list: (usize, usize, usize, usize),
     /// The action bar's places, the open menu's entries (by line) and the menu's panel.
@@ -601,6 +638,9 @@ impl Hits {
         }
         if let Some((tab, _)) = h.tabs.iter().find(|(_, r)| inside(*r, at)) {
             return Some(Hit::Tab(*tab));
+        }
+        if let Some((cap, _)) = h.caps.iter().find(|(_, r)| inside(*r, at)) {
+            return Some(Hit::Cap(*cap));
         }
         let (row, _, back, tag) = h.rows.iter().find(|(_, r, _, _)| inside(*r, at))?;
         Some(Hit::Row {
@@ -1855,6 +1895,10 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         }
     }
 
+    if let Some(map) = &v.key_map {
+        draw_key_map(&mut c, map, &g, v.text, k, &mut hits);
+    }
+
     // The note, and where this build comes from.
     let foot = font(14.0, false);
     if g.dock {
@@ -2094,6 +2138,128 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
         }
     }
     Some((c, hits))
+}
+
+/// The picture of the keyboard: from the line under the tabs to the keys, from them to the words under them, and between two keys.
+const MAP_TOP: f32 = 8.0;
+const MAP_WORDS: f32 = 24.0;
+const MAP_GAP: f32 = 1.5;
+/// What is under the keys has this much at least.
+const MAP_UNDER: f32 = 175.0;
+/// The same in the column, where what stands beside it in the box is over and under it.
+const MAP_UNDER_DOCKED: f32 = 245.0;
+/// A line of what the colours mean, in the column.
+const MAP_LEGEND: f32 = 20.0;
+/// How much wider than high a key may be, so that its name fits where the height is short.
+const MAP_FLAT: f32 = 1.25;
+/// From the names of the places to what the key does there.
+const MAP_PLACES: f32 = 150.0;
+const MAP_LINE: f32 = 23.0;
+
+/// The colours of a key: its ground and how much of it covers what is behind, its edge, and what is on it.
+fn cap_colours(tone: CapTone) -> (Rgb, f32, Rgb, Rgb) {
+    match tone {
+        CapTone::Set => (theme::CYAN, 0.34, theme::CYAN, theme::WHITE),
+        CapTone::Fixed => (theme::LABEL, 0.2, theme::MUTED, theme::LABEL),
+        CapTone::Trainer => (theme::PINK, 0.34, theme::PINK, theme::WHITE),
+        CapTone::Free => (theme::GRAPH_BG, 1.0, theme::BORDER, theme::MUTED),
+    }
+}
+
+/// [`KeyMap`], between the tabs and the action bar.
+fn draw_key_map(c: &mut Canvas, map: &KeyMap, g: &Geo, text: f32, k: f32, hits: &mut Hits) {
+    let p = |x: f32| x * k;
+    let px = |x: f32| (x * k).round() as i32;
+    let font = |size: f32, bold: bool| Face::ui(((size * text.clamp(0.8, 1.6) * k).round() as u32).max(8), bold);
+    let rect = |[x0, y0, x1, y1]: [f32; 4]| [x0, y0, x1, y1].map(|x| (x * k).round().max(0.0) as u32);
+    let hair = p(1.0).max(1.0);
+    let (line, end) = (124.0 + g.shift, g.w - LIST_LEFT);
+    let (top, floor) = (line + MAP_TOP, if g.dock { g.menus_top - 30.0 } else { g.menus_top - 12.0 });
+    c.shade((p(2.0), p(line) + 2.0 * hair, p(g.w - 2.0), p(floor)), theme::BG, theme::ROW_HI, 1.0, 1.0);
+
+    // The keys, as large as there is room.
+    let far = |from: usize| map.caps.iter().map(|cap| cap.at[from] + cap.at[from + 2]).fold(1.0, f32::max);
+    let (across, down) = (far(0), far(1));
+    let least = if g.dock { MAP_UNDER_DOCKED } else { MAP_UNDER };
+    let widest = (end - LIST_LEFT) / across;
+    let high = widest.min((floor - top - least) / down);
+    let wide = widest.min(high * MAP_FLAT);
+    let left = (g.w - across * wide) / 2.0;
+    for (i, cap) in map.caps.iter().enumerate() {
+        let [x, y, w, h] = cap.at;
+        let [x, y, w, h] = [x * wide, y * high, w * wide, h * high];
+        let whole = [left + x, top + y, left + x + w, top + y + h];
+        hits.caps.push((i, rect(whole)));
+        let at = (p(whole[0] + MAP_GAP), p(whole[1] + MAP_GAP), p(whole[2] - MAP_GAP), p(whole[3] - MAP_GAP));
+        let ink = if map.waiting == Some(i) {
+            c.round_rect(at, p(5.0), theme::AMBER, theme::AMBER, 1.0, None);
+            theme::BG
+        } else if map.at == i {
+            c.round_rect(at, p(5.0), theme::PINK, theme::CYAN, 1.0, None);
+            theme::BG
+        } else {
+            let (ground, alpha, edge, ink) = cap_colours(cap.tone);
+            c.round_rect(at, p(5.0), ground, ground, alpha, None);
+            c.round_rect(at, p(5.0), edge, edge, 0.9, Some(hair));
+            ink
+        };
+        if cap.hotkey {
+            c.round_rect((at.2 - p(10.0), at.1 + p(3.0), at.2 - p(3.0), at.1 + p(10.0)), p(3.5), theme::PINK, theme::PINK, 1.0, None);
+        }
+        // (Smaller rather than cut, if it must.)
+        let room = (at.2 - at.0 - p(4.0)) as i32;
+        let face = [14.0, 12.0, 10.5, 9.0].map(|size| font(size, true)).into_iter().find(|&face| c.text_width(&cap.label, face) <= room);
+        let face = face.unwrap_or(font(9.0, true));
+        let label = cut(c, &cap.label, face, room);
+        let wide = c.text_width(&label, face);
+        c.text_mid(((at.0 + at.2) / 2.0).round() as i32 - wide / 2, ((at.1 + at.3) / 2.0).round() as i32, &label, face, ink, false);
+    }
+
+    // At the right of what is under them: what can be done with the key or was done, and at the foot what the colours mean. In the column the colours
+    // are right under the keys, and the other is at the foot.
+    let under = top + down * high;
+    let small = font(14.0, false);
+    let (mut x, mut y) = if g.dock { (LIST_LEFT, under + 18.0) } else { (g.about_left, floor - (map.legend.len() as f32 - 0.5) * MAP_LINE) };
+    for (tone, says) in &map.legend {
+        // (In the column side by side, in a second line what has no room in the first.)
+        if g.dock && x > LIST_LEFT && x + 21.0 + c.text_width(says, small) as f32 / k > end {
+            (x, y) = (LIST_LEFT, y + MAP_LEGEND);
+        }
+        let (ground, alpha, edge, _) = cap_colours(*tone);
+        let at = (p(x), p(y - 7.0), p(x + 14.0), p(y + 7.0));
+        c.round_rect(at, p(3.0), ground, ground, alpha, None);
+        c.round_rect(at, p(3.0), edge, edge, 0.9, Some(hair));
+        let wide = c.text_mid(px(x + 21.0), px(y), says, small, theme::LABEL, false) as f32 / k;
+        if g.dock { x += 21.0 + wide + 22.0 } else { y += MAP_LINE }
+    }
+    let said = font(16.0, true);
+    let ink = if map.waiting.is_some() { theme::AMBER } else { theme::CYAN };
+    let from = if g.dock { LIST_LEFT } else { g.about_left };
+    let lines = wrapped(c, &map.says, said, px(end - from));
+    let first = if g.dock { floor - 22.0 * lines.len() as f32 + 11.0 } else { under + MAP_WORDS };
+    for (n, line) in lines.iter().enumerate() {
+        c.text_mid(px(from), px(first + 22.0 * n as f32), line, said, ink, false);
+    }
+
+    // The key, and what it does where.
+    let (mut y, foot, end) = if g.dock { (y + 32.0, first - 20.0, end) } else { (under + MAP_WORDS, floor - 8.0, g.about_left - 30.0) };
+    let name = cut(c, &map.name, font(22.0, true), px(end - LIST_LEFT));
+    c.text_mid(px(LIST_LEFT), px(y), &name, font(22.0, true), theme::TEXT, false);
+    y += 29.0;
+    let (place_face, what_face) = (font(15.0, true), font(15.0, false));
+    for (place, what) in &map.lines {
+        let place = cut(c, place, place_face, px(MAP_PLACES - 10.0));
+        for (n, line) in wrapped(c, what, what_face, px(end - LIST_LEFT - MAP_PLACES)).iter().enumerate() {
+            if y > foot {
+                return;
+            }
+            if n == 0 {
+                c.text_mid(px(LIST_LEFT), px(y), &place, place_face, theme::CYAN, false);
+            }
+            c.text_mid(px(LIST_LEFT + MAP_PLACES), px(y), line, what_face, theme::TEXT, false);
+            y += MAP_LINE;
+        }
+    }
 }
 
 /// Whether a pixel is the box's ground (its dark gradient), which the game may show through.

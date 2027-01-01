@@ -13,6 +13,7 @@ mod bench_run;
 mod extra;
 mod file;
 mod keybinds;
+mod keymap;
 mod lighting;
 mod look;
 mod menu;

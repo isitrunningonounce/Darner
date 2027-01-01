@@ -55,7 +55,7 @@ pub fn typed(text: &str) {
 
 const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
-const REPEAT_AFTER: Duration = Duration::from_millis(350);
+pub(super) const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
 /// Upper bound on post-close / post-rebind input swallowing: long enough for
 /// a slow controller close chord (e.g. holding View+Menu for ~1 s so View does
@@ -627,6 +627,25 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         return true;
     }
 
+    // So does the picture of the keyboard while it waits for a new key, which may be the menu's own. (A pad's way to close the menu still does.)
+    if s.menu.open && super::look::key_map_waits(s) {
+        let pressed = held & !s.menu.held;
+        let ends = pressed & TOGGLE != 0 && raw_vks.is_empty();
+        if !ends {
+            let act = pressed | repeated(&mut s.menu, held, pressed, now);
+            s.menu.held = held;
+            let redraw = super::look::key_map_poll(s, act, raw_vks, &fresh_keys);
+            if !super::look::key_map_waits(s) {
+                // The key it took, or the Esc that ended it, does not also act in the menu.
+                s.menu.rebind_swallow = Some(Swallow::start(held, pad_buttons, raw_vks, now));
+            }
+            if redraw {
+                show(s);
+            }
+            return true;
+        }
+    }
+
     if s.menu.open
         && let Some(ref sw) = s.menu.rebind_swallow
     {
@@ -735,21 +754,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         }
         return block;
     }
-    let mut act = pressed;
-    match s.menu.repeat {
-        _ if pressed & DIRECTIONS != 0 => {
-            let d = pressed & DIRECTIONS;
-            s.menu.repeat = Some((d & d.wrapping_neg(), now + REPEAT_AFTER));
-            s.menu.repeats = 0;
-        }
-        Some((d, _)) if held & d == 0 => s.menu.repeat = None,
-        Some((d, at)) if now >= at => {
-            act |= d;
-            s.menu.repeat = Some((d, now + REPEAT_EVERY));
-            s.menu.repeats = s.menu.repeats.saturating_add(1);
-        }
-        _ => {}
-    }
+    let act = pressed | repeated(&mut s.menu, held, pressed, now);
     if act != 0 {
         // Up or down held long steps several rows a repeat, so a long list is crossed
         // in a few seconds whatever the frame rate (anth_iv, 12-17).
@@ -771,6 +776,25 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         if s.menu.open {show(s);}
     } else if s.menu.open && super::look::studio::animate(s,false) {show(s);}
     true
+}
+
+/// The direction that is held long enough to count again, if it is time.
+fn repeated(menu: &mut Menu, held: u32, pressed: u32, now: Instant) -> u32 {
+    match menu.repeat {
+        _ if pressed & DIRECTIONS != 0 => {
+            let d = pressed & DIRECTIONS;
+            menu.repeat = Some((d & d.wrapping_neg(), now + REPEAT_AFTER));
+            menu.repeats = 0;
+        }
+        Some((d, _)) if held & d == 0 => menu.repeat = None,
+        Some((d, at)) if now >= at => {
+            menu.repeat = Some((d, now + REPEAT_EVERY));
+            menu.repeats = menu.repeats.saturating_add(1);
+            return d;
+        }
+        _ => {}
+    }
+    0
 }
 
 /// Opens the menu as F1 does (the benchmark's results screen opens it when the player's
@@ -798,6 +822,7 @@ pub(super) fn close(s: &mut State) {
     s.menu.look.choosing = None;
     s.menu.look.editing = false;
     super::look::stop_finding(s);
+    super::look::close_key_map(s);
     // A bar menu left open would open again with the settings.
     s.menu.look.open = None;
     super::set_menu_open(false);

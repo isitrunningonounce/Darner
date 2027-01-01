@@ -1114,6 +1114,61 @@ pub(crate) fn add_control_key(row: &str, vk: u8) -> Result<(String, PathBuf), St
     Ok((joined(&keys), path))
 }
 
+/// The rows whose keys are in Darner's own files, with their keys: all of them, or with TrueKeys the hotkeys the window hears itself.
+pub(crate) fn rows_and_keys() -> Vec<(&'static str, Vec<String>)> {
+    let ours = |row: &str| if truekeys::on() { is_own_hotkey(row) } else { there_is(row) };
+    CONTROLS.iter().filter(|m| ours(m.key)).map(|m| (m.key, keys_of(m.key))).collect()
+}
+
+/// These keys with `one` and `two` (as [`vk_name`] has them) in each other's place; none if they have neither. (Of Shift, Ctrl and Alt the left or the
+/// right one alone counts as the key.)
+fn swapped(keys: &[String], one: &str, two: &str) -> Option<Vec<String>> {
+    let other = |key: &String| {
+        let name = parse_vk(key).map_or_else(|| key.clone(), |vk| vk_name(normalize_rebind_vk(vk)));
+        [(one, two), (two, one)].into_iter().find(|(from, _)| *from == name).map(|(_, to)| to.to_owned())
+    };
+    if !keys.iter().any(|key| other(key).is_some()) {
+        return None;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for key in keys.iter().map(|key| other(key).unwrap_or_else(|| key.clone())) {
+        if !out.contains(&key) {
+            out.push(key);
+        }
+    }
+    Some(out)
+}
+
+/// The keys of a line that is made of these rows.
+fn line_of_rows(rows: &[Vec<String>]) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for key in rows.iter().flatten() {
+        if !all.contains(key) {
+            all.push(key.clone());
+        }
+    }
+    all
+}
+
+/// The two keys in each other's place in all those rows.
+pub(crate) fn trade_keys(one: &str, two: &str) -> Result<(), String> {
+    let new: Vec<_> = rows_and_keys().into_iter().filter_map(|(row, keys)| Some((row, swapped(&keys, one, two)?))).collect();
+    for (row, keys) in new.iter().filter(|(row, _)| is_darners(row)) {
+        keep(row, &joined(keys))?;
+    }
+    // (Two rows of one line at once: one after the other, the first would take the second's key for its own.)
+    for (line, rows) in LINES.iter().filter(|(_, rows)| new.iter().any(|(row, _)| !is_darners(row) && rows.contains(row))) {
+        let now: Vec<_> = rows.iter().map(|row| new.iter().find(|(of, _)| of == row).map_or_else(|| keys_of(row), |(_, keys)| keys.clone())).collect();
+        if let (&&[_, second], [_, seconds]) = (rows, &now[..]) {
+            let mut known = SECOND.lock().unwrap_or_else(PoisonError::into_inner);
+            known.retain(|(of, _)| *of != second);
+            known.push((second, seconds.clone()));
+        }
+        mnk::set_binding_text(line, &joined(&line_of_rows(&now)))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn clear_control(row: &str) -> Result<PathBuf, String> {
     write(row, &[])
 }
@@ -1498,6 +1553,20 @@ mod tests {
         let own: Vec<_> = CONTROLS.iter().filter(|m| is_own_hotkey(m.key)).map(|m| m.key).collect();
         assert!(own.contains(&"show_menu") && own.contains(&"screenshot"), "{own:?}");
         assert!(own.iter().all(|row| !truekeys::there_is(row)), "{own:?}");
+    }
+
+    #[test]
+    fn two_keys_trade_places_in_a_row_and_in_a_line_of_two() {
+        let keys = |all: &[&str]| all.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
+        assert_eq!(swapped(&keys(&["F1", "F10"]), "F1", "F6"), Some(keys(&["F6", "F10"])));
+        assert_eq!(swapped(&keys(&["F1", "F6"]), "F1", "F6"), Some(keys(&["F6", "F1"])));
+        assert_eq!(swapped(&keys(&["F1"]), "F2", "F3"), None);
+        // The left Shift alone is Shift too.
+        assert_eq!(swapped(&keys(&["LShift", "Q"]), "Shift", "T"), Some(keys(&["T", "Q"])));
+        // A line of two rows that trade their keys has both still, and one that is on both rows once.
+        let [first, second] = [keys(&["Space"]), keys(&["Enter"])].map(|row| swapped(&row, "Space", "Enter").unwrap());
+        assert_eq!(line_of_rows(&[first, second]), keys(&["Enter", "Space"]));
+        assert_eq!(line_of_rows(&[keys(&["E", "Q"]), keys(&["Q"])]), keys(&["E", "Q"]));
     }
 
     #[test]

@@ -64,12 +64,12 @@ pub fn there_is(row: &str) -> bool {
 }
 
 /// A line's section, if it begins one, without what stands behind it (`[aim : -]`).
-fn section_of(line: &str) -> Option<String> {
+pub(super) fn section_of(line: &str) -> Option<String> {
     Some(line.trim().strip_prefix('[')?.split([']', ':']).next().unwrap_or("").trim().to_ascii_lowercase())
 }
 
 /// F13 to F24, which no keyboard has: they stand for something inside the file.
-fn is_inner(key: u16) -> bool {
+pub(super) fn is_inner(key: u16) -> bool {
     (0x7C..=0x87).contains(&key)
 }
 
@@ -186,9 +186,11 @@ fn saying(text: &str, pairs: &[(u16, u16)]) -> String {
 /// `text` with the row's key and `key` in each other's place; none if the row has that key already.
 pub(super) fn changed(text: &str, row: &str, key: u16) -> Result<Option<String>, String> {
     let now = key_in(text, row).ok_or("This is not in your truekeys.ini in the usual way: change it there.")?;
-    if now == key {
-        return Ok(None);
-    }
+    Ok((now != key).then(|| after_trade(text, now, key)))
+}
+
+/// `text` with the two keys in each other's place, which it says at its top.
+pub(super) fn after_trade(text: &str, now: u16, key: u16) -> String {
     let mut pairs = pairs(text);
     // (Back again: as if nothing had been.)
     if pairs.last().is_some_and(|&(one, two)| (one, two) == (now, key) || (two, one) == (now, key)) {
@@ -196,7 +198,7 @@ pub(super) fn changed(text: &str, row: &str, key: u16) -> Result<Option<String>,
     } else {
         pairs.push((now, key));
     }
-    Ok(Some(saying(&traded(text, now, key), &pairs)))
+    saying(&traded(text, now, key), &pairs)
 }
 
 /// The file as it would be had no key traded its place, and the pairs that did.
@@ -215,6 +217,12 @@ pub(super) fn own_names(text: String, pairs: &[(u16, u16)]) -> String {
         return text;
     }
     saying(&pairs.iter().fold(text, |text, &(one, two)| traded(&text, one, two)), pairs)
+}
+
+/// The usual keys of all rows.
+#[cfg(test)]
+pub(super) fn usual_keys() -> Vec<u16> {
+    ROWS.iter().filter_map(|(row, ..)| usual(row)).collect()
 }
 
 /// The usual key of a row.
