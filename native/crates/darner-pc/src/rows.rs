@@ -208,14 +208,14 @@ pub(crate) fn turn_vipt() {
     }
     render::vipt::off_for_now();
     set("vipt", "0");
-    crate::panels::brief("VIPT off");
+    crate::panels::brief("Path tracing off");
 }
 
 fn begin_vipt() {
     set("vipt", "1");
     render::vipt::owe();
     if !render::vipt::ready() {
-        crate::panels::brief("VIPT is starting: a few seconds, the first time a minute or more");
+        crate::panels::brief("Path tracing is starting: a few seconds, the first time a minute or more");
     }
 }
 

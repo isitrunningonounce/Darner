@@ -163,7 +163,7 @@ fn the_player_hears_what_came_of_the_key() {
     let nothing = String::new();
     assert_eq!((here.news(None, false), here.news(Some(&nothing), false)), (None, None));
     let missing = "it needs Ray Reconstruction: turn it on".to_owned();
-    assert_eq!(here.news(Some(&missing), false).unwrap(), format!("VIPT: {missing}"));
+    assert_eq!(here.news(Some(&missing), false).unwrap(), format!("Path tracing: {missing}"));
     assert!(here.news(None, true).is_some_and(|text| text.contains("refused")));
     here.gathered(2, Ok(()));
     assert_eq!(here.news(None, false).as_deref(), Some(WHOLE));

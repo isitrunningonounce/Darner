@@ -49,8 +49,8 @@ const IDLE: Duration = Duration::from_secs(10);
 const COMPARES: Duration = Duration::from_secs(60);
 
 /// What the player is told is seen.
-pub(crate) const WHOLE: &str = "VIPT on";
-pub(crate) const BOTH: &str = "Left: the game's light. Right: VIPT";
+pub(crate) const WHOLE: &str = "Path tracing on";
+pub(crate) const BOTH: &str = "Left: the game's light. Right: path tracing";
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|e| e.into_inner())
@@ -221,14 +221,14 @@ pub(crate) fn runs() -> bool {
 /// Use the queues actually installed at startup, including the original five-thread configuration.
 fn check_queue(one: bool, parallel: bool, split: bool) -> Result<(), &'static str> {
     if parallel {
-        return Err("set Asynchronous compute to Off in F1 and restart for VIPT");
+        return Err("set Asynchronous compute to Off in F1 and restart for path tracing");
     }
     if !one {
-        return Err("VIPT needs one queue. Set Asynchronous compute to Off in F1 and restart");
+        return Err("path tracing needs one queue. Set Asynchronous compute to Off in F1 and restart");
     }
     // What was done of a frame is known by the piece of its lists, and a split has two of them for one phase.
     if split {
-        return Err("turn off DARNER_PC_JOB_SPLIT and restart for VIPT");
+        return Err("turn off DARNER_PC_JOB_SPLIT and restart for path tracing");
     }
     Ok(())
 }
@@ -453,8 +453,8 @@ impl Here {
     /// What a key that turned it on came to. (None: that is not known yet.)
     fn news(&self, against: Option<&String>, refused: bool) -> Option<String> {
         match against {
-            Some(why) if !why.is_empty() => Some(format!("VIPT: {why}")),
-            _ if refused => Some("VIPT: the card or its driver refused it".into()),
+            Some(why) if !why.is_empty() => Some(format!("Path tracing: {why}")),
+            _ if refused => Some("Path tracing: the card or its driver refused it".into()),
             _ if self.ran.load(Relaxed) == 0 => None,
             _ => Some(if self.split() { BOTH } else { WHOLE }.into()),
         }
