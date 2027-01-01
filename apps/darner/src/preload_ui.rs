@@ -415,8 +415,9 @@ pub(crate) fn show(mut command: Command, look: &'static Look) -> Outcome {
     let reader = child.stdout.take().map(|out| {
         std::thread::spawn(move || {
             read_lines(out, file.as_deref(), |line| {
-                let _ = writeln!(std::io::stdout(), "{line}");
+                // (The window first: a console may take its time.)
                 note(line, &mut lock(&PROGRESS));
+                let _ = writeln!(std::io::stdout(), "{line}");
             });
             ENDED.store(true, Ordering::Relaxed);
         })

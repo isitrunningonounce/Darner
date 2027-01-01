@@ -8,6 +8,10 @@
 //! out of the file. Our `println!` and the tracing lines both go through
 //! Rust's standard streams, which ask Windows for the handle at every
 //! write, so both reach the pipe. `DARNER_PLAY_LOG=0` turns it off.
+//!
+//! While something is selected in a console window (one click into it is
+//! enough), Windows lets nobody write there. So the console is written by a
+//! thread of its own ([`beside`]), and nothing else ever waits for it.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -131,6 +135,16 @@ fn plain(text: &[u8]) -> Vec<u8> {
     out
 }
 
+/// So many pieces wait for a console that takes none. What comes then is in the log only.
+const WAITING: usize = 1024;
+
+/// A thread that hands `show` what is sent to it. Whoever sends with `try_send` never waits for it. `None`: there is no thread.
+fn beside(mut show: impl FnMut(Vec<u8>) + Send + 'static) -> Option<std::sync::mpsc::SyncSender<Vec<u8>>> {
+    let (to, from) = std::sync::mpsc::sync_channel::<Vec<u8>>(WAITING);
+    let work = move || from.into_iter().for_each(&mut show);
+    std::thread::Builder::new().name("darner-console".into()).spawn(work).ok().map(|_| to)
+}
+
 #[cfg(windows)]
 unsafe fn tee(file: std::fs::File) -> bool {
     use std::os::windows::io::FromRawHandle;
@@ -155,11 +169,32 @@ unsafe fn tee(file: std::fs::File) -> bool {
         let mut pipe = std::fs::File::from_raw_handle(read);
         let log = Arc::new(Mutex::new(file));
         let copy_to = Arc::clone(&log);
-        let started = std::thread::Builder::new().name("darner-play-log".into()).spawn(move || {
+        // Bytes of a UTF-8 sequence cut at a read's end, for the console.
+        let mut held: Vec<u8> = Vec::new();
+        let shown = is_console.then(|| beside(move |chunk| {
             let console = console_at as HANDLE;
+            held.extend_from_slice(&chunk);
+            let upto = match std::str::from_utf8(&held) {
+                Ok(_) => held.len(),
+                Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                Err(_) => held.len(),
+            };
+            let text = String::from_utf8_lossy(&held[..upto]);
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            let mut at = 0;
+            while at < wide.len() {
+                let mut wrote = 0u32;
+                let len = (wide.len() - at).min(8192) as u32;
+                // SAFETY: the console's handle, which stays open, and text that is there.
+                if unsafe { WriteConsoleW(console, wide[at..].as_ptr().cast(), len, &mut wrote, std::ptr::null()) } == 0 || wrote == 0 {
+                    break;
+                }
+                at += wrote as usize;
+            }
+            held.drain(..upto);
+        })).flatten();
+        let started = std::thread::Builder::new().name("darner-play-log".into()).spawn(move || {
             let mut buf = vec![0u8; 1 << 16];
-            // Bytes of a UTF-8 sequence cut at a read's end, for the console.
-            let mut held: Vec<u8> = Vec::new();
             let mut mask = darner_core::masked::Mask::new();
             loop {
                 let n = match pipe.read(&mut buf) {
@@ -172,28 +207,11 @@ unsafe fn tee(file: std::fs::File) -> bool {
                     let _ = file.write_all(&mask.next(&plain(chunk)));
                     let _ = file.flush();
                 }
-                if is_console {
-                    held.extend_from_slice(chunk);
-                    let upto = match std::str::from_utf8(&held) {
-                        Ok(_) => held.len(),
-                        Err(e) if e.error_len().is_none() => e.valid_up_to(),
-                        Err(_) => held.len(),
-                    };
-                    let text = String::from_utf8_lossy(&held[..upto]);
-                    let wide: Vec<u16> = text.encode_utf16().collect();
-                    let mut at = 0;
-                    while at < wide.len() {
-                        let mut wrote = 0u32;
-                        let len = (wide.len() - at).min(8192) as u32;
-                        if WriteConsoleW(console, wide[at..].as_ptr().cast(), len, &mut wrote, std::ptr::null()) == 0 || wrote == 0 {
-                            break;
-                        }
-                        at += wrote as usize;
-                    }
-                    held.drain(..upto);
-                } else if has_out {
+                if let Some(shown) = &shown {
+                    let _ = shown.try_send(chunk.to_vec());
+                } else if has_out && !is_console {
                     // A file or a pipe someone redirected the output to: the bytes as they came.
-                    let mut out = std::mem::ManuallyDrop::new(std::fs::File::from_raw_handle(console));
+                    let mut out = std::mem::ManuallyDrop::new(std::fs::File::from_raw_handle(console_at as HANDLE));
                     let _ = out.write_all(chunk);
                 }
             }
@@ -310,6 +328,26 @@ mod tests {
             std::fs::remove_file(path).unwrap();
             assert!(log.contains("the game is running already"), "{log:?}");
         }
+    }
+
+    /// A console with something selected takes nothing: who writes goes on, and what there was room for comes when it is let go.
+    #[test]
+    fn nobody_waits_for_a_console_that_stands_still() {
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        let (says, said) = std::sync::mpsc::channel();
+        let to = super::beside(move |chunk| {
+            let _ = held.recv();
+            let _ = says.send(chunk);
+        })
+        .unwrap();
+        let began = std::time::Instant::now();
+        let sent = (0..5000u32).filter(|n| to.try_send(n.to_le_bytes().to_vec()).is_ok()).count();
+        assert!(began.elapsed().as_secs() < 5 && (super::WAITING..=super::WAITING + 1).contains(&sent), "{sent}");
+        drop(let_go);
+        drop(to);
+        let all: Vec<Vec<u8>> = said.iter().collect();
+        assert_eq!(all.len(), sent);
+        assert!(all.iter().take(super::WAITING).enumerate().all(|(n, chunk)| chunk[..] == (n as u32).to_le_bytes()));
     }
 
     #[test]
