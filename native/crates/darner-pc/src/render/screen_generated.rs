@@ -740,9 +740,11 @@ impl State {
             Some((of, which, until)) if Arc::ptr_eq(&of, frame) && which == one => until,
             _ => self.draw(frame, one)?,
         };
+        let begins = Instant::now();
         self.chain.as_ref().ok_or("there is no window")?.present(true)?;
+        let took = begins.elapsed();
         if let Some(Some(even)) = &mut self.generated.even {
-            even.given(until);
+            even.given(until, took);
         }
         frames::given(one != One::Real);
         Ok(())

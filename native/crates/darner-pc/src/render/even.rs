@@ -30,6 +30,8 @@ pub(super) struct Even {
     gaps: Vec<f64>,
     /// How many of them the card was not through with when they were handed over.
     late: usize,
+    /// How long Windows and the driver kept each picture's present, in milliseconds.
+    kept: Vec<f64>,
     said: Instant,
 }
 
@@ -83,6 +85,7 @@ impl Even {
                 last: None,
                 gaps: Vec::new(),
                 late: 0,
+                kept: Vec::new(),
                 said: Instant::now(),
             };
             even.compares()?;
@@ -115,8 +118,9 @@ impl Even {
         self.waiting.push_back(Shown { place: i, until, given: None });
     }
 
-    /// The picture whose list has the signal `until` was handed to Windows now.
-    pub(super) fn given(&mut self, until: u64) {
+    /// The picture whose list has the signal `until` was handed to Windows now; its present `took` so long.
+    pub(super) fn given(&mut self, until: u64, took: Duration) {
+        self.kept.push(took.as_secs_f64() * 1000.0);
         let mut now = 0;
         // SAFETY: a plain question.
         unsafe { QueryPerformanceCounter(&mut now) };
@@ -149,9 +153,10 @@ impl Even {
         if self.said.elapsed() >= EVERY {
             self.said = Instant::now();
             if let Some(line) = said(&mut self.gaps) {
-                tracing::info!("frame generation: {line}; the card was not through with {} when their time came", self.late);
+                tracing::info!("frame generation: {line}; the card was not through with {} when their time came{}", self.late, kept(&self.kept));
             }
             self.gaps.clear();
+            self.kept.clear();
             self.late = 0;
             // (The clocks drift. If this fails the old moment stays.)
             if self.compares().is_ok() {
@@ -178,6 +183,14 @@ impl Even {
     }
 }
 
+/// What the presents themselves took. (A limit on the pictures that is not ours, of the driver or of a program beside the game, holds the presents. It
+/// counts the generated ones too: one of 30 left a player with 4x eight frames a second of the engine's, and nothing in the log said why.)
+fn kept(all: &[f64]) -> String {
+    let Some(longest) = all.iter().copied().reduce(f64::max) else { return String::new() };
+    let mean = all.iter().sum::<f64>() / all.len() as f64;
+    format!("; Windows and the driver kept each for {mean:.1} ms on the average, {longest:.1} at the longest")
+}
+
 /// None: too few to say.
 fn said(gaps: &mut [f64]) -> Option<String> {
     if gaps.len() < 20 {
@@ -198,6 +211,12 @@ fn said(gaps: &mut [f64]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presents_that_are_held_back_are_told_of() {
+        assert_eq!(kept(&[0.2, 30.0, 32.8]), "; Windows and the driver kept each for 21.0 ms on the average, 32.8 at the longest");
+        assert_eq!(kept(&[]), "");
+    }
 
     #[test]
     fn pairs_are_told_from_even_steps() {
