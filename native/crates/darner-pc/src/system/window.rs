@@ -569,6 +569,12 @@ pub(crate) fn handle() -> Option<usize> {
     ours().map(|window| window as usize)
 }
 
+/// Whether the game's window is minimized.
+pub(crate) fn minimized() -> bool {
+    // SAFETY: a plain question about a window.
+    ours().is_some_and(|window| unsafe { IsIconic(window) != 0 })
+}
+
 pub(crate) fn lives(window: usize) -> bool {
     // SAFETY: Windows takes any number for a window.
     unsafe { IsWindow(window as HWND) != 0 }

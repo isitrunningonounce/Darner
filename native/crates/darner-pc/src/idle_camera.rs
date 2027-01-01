@@ -110,6 +110,11 @@ fn tick() {
     }
 }
 
+/// Somebody plays: no cutscene, and the player is there. On the script thread only, where the cutscene question is hooked.
+pub(crate) fn played() -> bool {
+    !cutscene() && ped()
+}
+
 /// Why the keeper holds back: the player is in a menu, a cutscene plays, or there is no ped. `None`: the keeper may step.
 fn held_back(menu: bool, cutscene: bool, ped: bool) -> Option<&'static str> {
     if menu {

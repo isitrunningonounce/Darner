@@ -3,13 +3,14 @@
 //! A frame rate read before and after a change says little: the next street costs more than any change does. Here the change goes on and off by itself
 //! every few seconds, two turns beside each other are a pair, which of them is first is left to chance, and only the difference within a pair counts.
 //! After some pairs the log and a notice say what the change takes of a frame and how far that may be chance. "Nothing" changes nothing: what it says
-//! is how well this measures here.
+//! is how well this measures here. "All" goes through every one of them by itself, two minutes each, and ends with a list.
 //!
 //! Nobody has to touch the controls: the player takes a step too small to see now and then, so the title's idle camera does not come
-//! ([`crate::idle_camera`]). If it is up all the same, nothing is measured until it is gone.
+//! ([`crate::idle_camera`]). If it is up all the same, nothing is measured until it is gone. And the clock stands at nine in the morning
+//! ([`crate::compare_clock`]), so that the light is the same in every turn.
 //!
 //! Only what counts at once and makes none of the engine's pictures anew can be compared ([`SUBJECTS`]). Nothing of it is kept in a file: while F1 is
-//! open, when the game stands behind another window, and when the row is turned off, the option has the player's own value.
+//! open, when the game is minimized, and when the row is turned off, the option has the player's own value.
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::Thread;
@@ -63,11 +64,17 @@ static SUBJECTS: &[Subject] = &[
     setting("heat_haze", "Heat haze"),
 ];
 
-/// The values of the row, "off" first.
+/// The values of the row, "off" first, then all of them one after another.
 pub(crate) const CHOICES: &[&str] = &[
-    "0", "nothing", "fog_filter", "hair", "shade_behind_leaves", "distant_rt_shadows", "rt_dynamic_shadows", "water_light", "depth_of_field", "lens_flare",
+    "0", ALL, "nothing", "fog_filter", "hair", "shade_behind_leaves", "distant_rt_shadows", "rt_dynamic_shadows", "water_light", "depth_of_field", "lens_flare",
     "heat_haze",
 ];
+
+const ALL: &str = "all";
+/// The first of [`CHOICES`] that is one of [`SUBJECTS`].
+const FIRST: usize = 2;
+/// So many pairs each gets when all are compared in a row: about two minutes.
+const PAIRS_EACH: usize = 2 * PAIRS;
 
 /// Which of [`CHOICES`] is compared.
 static WHICH: AtomicUsize = AtomicUsize::new(0);
@@ -150,9 +157,69 @@ impl Subject {
     }
 }
 
-/// The world is there to be played, in front, and the camera is the player's.
+/// The world is there to be played and to be seen, and the camera is the player's. (A pad plays behind other windows too, so the game need not be in
+/// front; but minimized, or with a limit of its own there, its frames say nothing.)
 fn plays() -> bool {
-    crate::render::frames::world_drawn() && !crate::panels::open() && crate::panels::in_front() && !crate::idle_camera::is_up()
+    lacks().is_none()
+}
+
+fn lacks() -> Option<&'static str> {
+    lacking(
+        crate::render::frames::world_drawn(),
+        crate::panels::open(),
+        crate::system::window::minimized(),
+        crate::render::frames::limited_behind(),
+        crate::idle_camera::is_up(),
+        crate::compare_clock::settled(),
+    )
+}
+
+/// What keeps it from measuring, if anything does.
+fn lacking(world: bool, panel: bool, minimized: bool, limited: bool, idle: bool, settled: bool) -> Option<&'static str> {
+    [
+        (!world, "the game's world is not there yet"),
+        (panel, "a menu of Darner's is open"),
+        (minimized, "the game is minimized"),
+        (limited, "another window is in front, and the frame limit in the background holds"),
+        (idle, "the idle camera is up"),
+        (!settled, "the clock is set to 9:00 and the light settles"),
+    ]
+    .into_iter()
+    .find_map(|(is, why)| is.then_some(why))
+}
+
+/// What it waits for, and whether anybody has been told.
+#[derive(Default)]
+struct Waiting {
+    since: Option<(Option<&'static str>, Instant)>,
+    told: bool,
+}
+
+/// After so long a notice says it, too: nobody should wait for a result that does not come.
+const TELLS: Duration = Duration::from_secs(10);
+
+impl Waiting {
+    /// What the log hears now, and whether a notice says it: each once for a reason.
+    fn now(&mut self, why: Option<&'static str>, now: Instant) -> (bool, bool) {
+        let new = self.since.is_none_or(|(before, _)| before != why);
+        if new {
+            (self.since, self.told) = (Some((why, now)), false);
+        }
+        let tell = why.is_some() && !self.told && self.since.is_some_and(|(_, since)| now.saturating_duration_since(since) >= TELLS);
+        self.told |= tell;
+        (new, tell)
+    }
+
+    fn look(&mut self) {
+        let why = lacks();
+        let (new, tell) = self.now(why, Instant::now());
+        if new {
+            tracing::info!("compare: {}", why.map_or("measures".to_owned(), |why| format!("waits: {why}")));
+        }
+        if let Some(why) = why.filter(|_| tell) {
+            crate::panels::notice("Compare a change", format!("Nothing is measured yet: {why}"));
+        }
+    }
 }
 
 fn run() {
@@ -160,35 +227,123 @@ fn run() {
     let mut chance = clock ^ u64::from(std::process::id()) << 40 | 1;
     loop {
         let which = WHICH.load(Relaxed);
-        let Some(subject) = which.checked_sub(1).and_then(|i| SUBJECTS.get(i)) else {
+        let still = || WHICH.load(Relaxed) == which;
+        if CHOICES[which] == ALL {
+            all(&still, &mut chance);
+            continue;
+        }
+        let Some(subject) = which.checked_sub(FIRST).and_then(|i| SUBJECTS.get(i)) else {
             std::thread::park();
             continue;
         };
         tracing::info!("compare: {} goes on and off by itself every {:.1} seconds while you play", subject.name, TURN.as_secs_f64());
-        compare(subject, &|| WHICH.load(Relaxed) == which, &mut chance);
+        let said = |pairs: &[[f64; 2]]| {
+            if pairs.len().is_multiple_of(PAIRS) {
+                report(subject, pairs);
+            }
+        };
+        match compare(subject, usize::MAX, &still, &said, &mut chance) {
+            Ok(pairs) if pairs.len() > 2 && !pairs.len().is_multiple_of(PAIRS) => {
+                tracing::info!("compare: {}", Said::of(&pairs).line(subject.name, crate::render::frames::most()));
+            }
+            Ok(_) => {}
+            Err(why) => gives_up(subject, &why),
+        }
     }
 }
 
-/// Until the player chooses something else.
-fn compare(subject: &Subject, still: &dyn Fn() -> bool, chance: &mut u64) {
+/// Each of [`SUBJECTS`] for [`PAIRS_EACH`], one after another, and what came of it; then the row is off.
+fn all(still: &dyn Fn() -> bool, chance: &mut u64) {
+    let minutes = (SUBJECTS.len() * PAIRS_EACH) as f64 * 2.0 * TURN.as_secs_f64() / 60.0;
+    tracing::info!("compare: all {} one after another, {PAIRS_EACH} pairs each: about {minutes:.0} minutes", SUBJECTS.len());
+    crate::panels::notice("Compare a change", format!("{} tests in a row, about {minutes:.0} minutes. Leave the game running", SUBJECTS.len()));
+    let mut came: Vec<(&str, Result<Said, String>)> = Vec::new();
+    for (i, subject) in SUBJECTS.iter().enumerate() {
+        tracing::info!("compare: {} of {}: {}", i + 1, SUBJECTS.len(), subject.name);
+        let most = crate::render::frames::most();
+        let said = compare(subject, PAIRS_EACH, still, &|_| {}, chance).map(|pairs| Said::of(&pairs));
+        let whole = still();
+        // (Stopped in the middle: what there is of it is still worth a line.)
+        if !whole && said.as_ref().is_ok_and(|said| said.pairs < 3) {
+            break;
+        }
+        let text = match &said {
+            Ok(said) => {
+                tracing::info!("compare: {}", said.line(subject.name, most));
+                said.short(most)
+            }
+            Err(why) => {
+                tracing::warn!("compare: {} can't be compared: {why}", subject.name);
+                format!("It can't be compared: {why}")
+            }
+        };
+        came.push((subject.name, said));
+        if !whole {
+            break;
+        }
+        crate::panels::notice(format!("Compare {} of {}: {}", i + 1, SUBJECTS.len(), subject.name), text);
+    }
+    if came.is_empty() {
+        return;
+    }
+    tracing::info!("compare: {} of {} tests are done, the dearest first:", came.len(), SUBJECTS.len());
+    for line in table(&came) {
+        tracing::info!("compare:   {line}");
+    }
+    if still() {
+        WHICH.store(0, Relaxed);
+        rows::compare_ended();
+        crate::panels::lasting_notice("Compare a change: all tests are done", dearest(&came));
+    }
+}
+
+/// A line for each, the dearest first and what could not be compared last.
+fn table(came: &[(&str, Result<Said, String>)]) -> Vec<String> {
+    let mut of: Vec<_> = came.iter().collect();
+    of.sort_by(|a, b| {
+        let more = |one: &(&str, Result<Said, String>)| one.1.as_ref().map_or(f64::NEG_INFINITY, |said| said.more);
+        more(b).total_cmp(&more(a))
+    });
+    of.iter()
+        .map(|(name, said)| match said {
+            Ok(said) => {
+                let sure = if said.settled() { "" } else { " (no difference found)" };
+                format!("{name}: {:+.2} ms a frame, give or take {:.2}{sure}", said.more, said.chance)
+            }
+            Err(why) => format!("{name}: not compared: {why}"),
+        })
+        .collect()
+}
+
+/// What the last notice says: the three that cost the most, if any does for certain.
+fn dearest(came: &[(&str, Result<Said, String>)]) -> String {
+    let mut cost: Vec<(&str, f64)> =
+        came.iter().filter_map(|(name, said)| Some((*name, said.as_ref().ok().filter(|said| said.settled() && said.more > 0.0)?.more))).collect();
+    cost.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if cost.is_empty() {
+        return "None of them costs time that can be told from chance. The log has every result".into();
+    }
+    let list: Vec<String> = cost.iter().take(3).map(|(name, ms)| format!("{name} {ms:.2} ms")).collect();
+    format!("Costs the most: {}. The log has every result", list.join(", "))
+}
+
+/// Until there are `most` pairs or the player chooses something else. `said` hears of every new one.
+fn compare(subject: &Subject, most: usize, still: &dyn Fn() -> bool, said: &dyn Fn(&[[f64; 2]]), chance: &mut u64) -> Result<Vec<[f64; 2]>, String> {
     let mut pairs: Vec<[f64; 2]> = Vec::new();
-    while still() {
+    let mut waiting = Waiting::default();
+    while still() && pairs.len() < most {
+        waiting.look();
         if !plays() {
             std::thread::sleep(4 * LOOKS);
             continue;
         }
-        let own = match subject.own() {
-            Ok(own) => own,
-            Err(why) => return gives_up(subject, &why),
-        };
+        let own = subject.own()?;
         let mut failed = None;
-        while still() && plays() {
-            match pair(subject, still, chance) {
+        while still() && plays() && pairs.len() < most {
+            match pair(subject, &|| still() && plays(), chance) {
                 Ok(Some(pair)) => {
                     pairs.push(pair);
-                    if pairs.len().is_multiple_of(PAIRS) {
-                        report(subject, &pairs);
-                    }
+                    said(&pairs);
                 }
                 Ok(None) => {}
                 Err(why) => {
@@ -199,12 +354,10 @@ fn compare(subject: &Subject, still: &dyn Fn() -> bool, chance: &mut u64) {
         }
         subject.give_back(own);
         if let Some(why) = failed {
-            return gives_up(subject, &why);
+            return Err(why);
         }
     }
-    if pairs.len() > 2 && !pairs.len().is_multiple_of(PAIRS) {
-        tracing::info!("compare: {}", Said::of(&pairs).line(subject.name, crate::render::frames::most()));
-    }
+    Ok(pairs)
 }
 
 fn gives_up(subject: &Subject, why: &str) {
@@ -237,7 +390,13 @@ fn pair(subject: &Subject, still: &dyn Fn() -> bool, chance: &mut u64) -> Result
         let whole = waits(TURN - SETTLES, still);
         COUNTS.store(false, Relaxed);
         let (took, draws) = take();
-        let Some(mean) = middle(took, draws).filter(|_| whole) else { return Ok(None) };
+        let (frames, longest) = (took.len(), took.iter().copied().fold(0.0, f64::max));
+        let Some(mean) = middle(took, draws).filter(|_| whole) else {
+            if whole {
+                tracing::info!("compare: a turn that says nothing: {frames} frames, the longest {longest:.0} ms, {} draws a frame", draws / frames.max(1) as u64);
+            }
+            return Ok(None);
+        };
         pair[usize::from(!on)] = mean;
     }
     Ok(Some(pair))
@@ -247,7 +406,7 @@ fn pair(subject: &Subject, still: &dyn Fn() -> bool, chance: &mut u64) -> Result
 fn waits(time: Duration, still: &dyn Fn() -> bool) -> bool {
     let until = Instant::now() + time;
     while Instant::now() < until {
-        if !still() || !plays() {
+        if !still() {
             return false;
         }
         std::thread::sleep(LOOKS);
@@ -326,10 +485,68 @@ fn student(of: usize) -> f64 {
 mod tests {
     use super::*;
 
+    /// A pair from beginning to end, with frames as the window shows them.
+    #[test]
+    fn a_pair_is_measured_from_frames_that_are_shown() {
+        static ENDS: AtomicBool = AtomicBool::new(false);
+        let shows = std::thread::spawn(|| {
+            let mut drawn = 0;
+            while !ENDS.load(Relaxed) {
+                drawn += 7000;
+                frame(Duration::from_millis(25), drawn);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let mut chance = 7;
+        let measured = pair(&SUBJECTS[0], &|| true, &mut chance);
+        let left = pair(&SUBJECTS[0], &|| false, &mut chance);
+        ENDS.store(true, Relaxed);
+        shows.join().unwrap();
+        let [on, off] = measured.unwrap().expect("both turns count");
+        assert!((on - 25.0).abs() < 0.01 && (off - 25.0).abs() < 0.01, "{on} {off}");
+        assert!(left.unwrap().is_none(), "it ends with what ends it");
+    }
+
+    #[test]
+    fn each_reason_is_said_once_and_shown_after_a_while() {
+        let (mut waiting, start) = (Waiting::default(), Instant::now());
+        let after = |s| start + Duration::from_secs(s);
+        assert_eq!(waiting.now(Some("a"), start), (true, false));
+        assert_eq!(waiting.now(Some("a"), after(9)), (false, false));
+        assert_eq!(waiting.now(Some("a"), after(10)), (false, true));
+        assert_eq!(waiting.now(Some("a"), after(60)), (false, false));
+        assert_eq!(waiting.now(None, after(61)), (true, false));
+        assert_eq!(waiting.now(None, after(99)), (false, false));
+        assert_eq!(waiting.now(Some("a"), after(100)), (true, false));
+    }
+
+    #[test]
+    fn after_all_of_them_the_dearest_comes_first() {
+        let said = |on: f64| Ok(Said::of(&[[on, 20.0], [on + 0.01, 20.0], [on, 20.01], [on, 20.0]]));
+        let came = [("Nothing", said(20.0)), ("A", said(20.5)), ("B", Err("gone".to_owned())), ("C", said(21.5)), ("D", said(19.0))];
+        let lines = table(&came);
+        assert_eq!(lines.iter().map(|l| l.split(':').next().unwrap()).collect::<Vec<_>>(), ["C", "A", "Nothing", "D", "B"]);
+        assert!(lines[2].contains("no difference") && lines[4].contains("gone") && lines[0].contains("+1.5"), "{lines:?}");
+        assert!(dearest(&came).starts_with("Costs the most: C 1.50 ms, A 0.50 ms."), "{}", dearest(&came));
+        assert!(dearest(&came[..1]).starts_with("None"));
+    }
+
+    #[test]
+    fn it_says_what_it_waits_for() {
+        assert_eq!(lacking(true, false, false, false, false, true), None);
+        assert!(lacking(false, true, false, false, false, true).unwrap().contains("world"));
+        assert!(lacking(true, true, false, false, false, true).unwrap().contains("menu"));
+        assert!(lacking(true, false, true, false, false, true).unwrap().contains("minimized"));
+        assert!(lacking(true, false, false, true, false, true).unwrap().contains("limit"));
+        assert!(lacking(true, false, false, false, true, true).unwrap().contains("camera"));
+        assert!(lacking(true, false, false, false, false, false).unwrap().contains("9:00"));
+    }
+
     #[test]
     fn every_choice_has_its_subject_and_is_one_that_counts_at_once() {
         assert_eq!(CHOICES[0], "0");
-        assert_eq!(CHOICES[1..], SUBJECTS.iter().map(|s| s.key).collect::<Vec<_>>()[..]);
+        assert_eq!((CHOICES[1], FIRST), (ALL, 2));
+        assert_eq!(CHOICES[FIRST..], SUBJECTS.iter().map(|s| s.key).collect::<Vec<_>>()[..]);
         for s in SUBJECTS {
             match s.of {
                 Of::Nothing => {}

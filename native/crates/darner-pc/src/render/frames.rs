@@ -95,6 +95,11 @@ pub fn now() -> u64 {
     BEGUN.load(Relaxed)
 }
 
+/// Another window is in front, and the player's limit for that holds.
+pub(crate) fn limited_behind() -> bool {
+    super::behind::most().is_some()
+}
+
 /// The world has been drawn: the game is past its menus.
 pub fn world_drawn() -> bool {
     IN_THE_WORLD.load(Relaxed)

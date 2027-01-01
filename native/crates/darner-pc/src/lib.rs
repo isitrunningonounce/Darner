@@ -22,6 +22,7 @@ mod achievements;
 mod advice;
 mod bug_bundle;
 mod compare;
+mod compare_clock;
 #[cfg(feature = "bench-remote")]
 mod bench_remote;
 pub mod d3d;

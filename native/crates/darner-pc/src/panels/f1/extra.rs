@@ -754,6 +754,7 @@ pub(super) const STARTS: &[Start] = &[
         store: Store::Menu,
         values: &[
             ("0", "menu.choice.off"),
+            ("all", "look.compare.all"),
             ("nothing", "look.compare.nothing"),
             ("fog_filter", "look.start.fog_filter.label"),
             ("hair", "look.start.hair.label"),

@@ -231,6 +231,7 @@ fn set_up() -> Result<Option<usize>, String> {
         scripthook::install(title::BUILD, base);
         trainer::install(base);
         idle_camera::install();
+        crate::compare_clock::install();
         impulse::install();
         #[cfg(feature = "bench-remote")]
         crate::bench_remote::scripts_hooked();

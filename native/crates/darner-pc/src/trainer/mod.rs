@@ -1849,6 +1849,8 @@ fn apply(key: &str, c: &Ctx, first: bool, slow: bool, on: u128) {
             }
         }
         // Every update: the title's clock runs far faster than the PC's.
+        // (While something is compared, the clock stands: `crate::compare_clock`.)
+        "sync_clock" if crate::compare_clock::holds() => {}
         "sync_clock" => {
             let (h, m, s) = pc_clock();
             call(N::SetClockTime, &[h, m, s, 0]);
