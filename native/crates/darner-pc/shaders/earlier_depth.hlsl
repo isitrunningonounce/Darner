@@ -67,6 +67,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     depth_out[id.xy] = still ? was_depth : depth;
     vectors_out[id.xy] = vector_here;
     float2 moved = moves(vector_here);
+    // A shadow lies on the ground, a guard rail beside the car does not: one over the distance, which the depth is, is even over a plane, and over the
+    // ground it grows downwards alone.
+    int2 last = int2(size) - 1, here = int2(id.xy);
+    float2 slope = float2(depth_in.Load(int3(min(here.x + 4, last.x), here.y, 0)) - depth_in.Load(int3(max(here.x - 4, 0), here.y, 0)),
+                          depth_in.Load(int3(here.x, min(here.y + 4, last.y), 0)) - depth_in.Load(int3(here.x, max(here.y - 4, 0), 0)));
+    if (slope.y <= 0 || abs(slope.x) > 0.35 * slope.y)
+        return;
     if (!still || shown.x == 0 || length(moved) < 2)
         return;
     // (What was not on the picture before cannot be compared with it.)
@@ -99,7 +106,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float road = max(differs(uv, moved), (ends || lands ? 0.64 : 0.1) * max(both.x, next) / 4);
     // What drives is above its shadow, or, where that is wider or falls to a side, above and beside it: up to a fifth of the picture.
     // The way up first, then further and further to both sides; what fits best counts.
-    static const float LEANS[5] = { 0, -0.6, 0.6, -1.5, 1.5 };
+    static const float LEANS[5] = { 0, -0.5, 0.5, -1, 1 };
     float best = 0.4 * road;
     for (int l = 0; l < 5; l++) {
         for (int i = 1; i <= 20; i++) {
@@ -109,6 +116,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             float there = depth_in.Load(int3(up * float2(size), 0)), unused;
             if (stands_still(up, there, unused))
                 continue;
+            // (What is much nearer or further away throws no shadow here.)
+            if (there < depth * 0.4 || there > depth * 1.6)
+                break;
             float2 its = raw(up);
             float fits = differs(uv, moves(its));
             if (fits < best) {

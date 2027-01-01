@@ -421,6 +421,8 @@ struct Street {
     rim: f32,
     wide: f32,
     light: Light,
+    /// A guard rail stands beside the car, 1.8 m to the left.
+    rail: bool,
 }
 
 /// What lights the street.
@@ -487,6 +489,11 @@ impl Street {
                 return (0.75, far, true);
             }
             post += 10.0;
+        }
+        let rail = if self.rail && side < -0.001 { (-1.8 - eye[0]) / side } else { f32::MAX };
+        if rail < ground && rail < 100.0 && (0.4..0.9).contains(&(HIGH + up * rail)) {
+            let (w, h) = (rail * on + eye[1], HIGH + up * rail);
+            return (if (w * 1.3 + 100.0).fract() < 0.4 { 0.25 } else { 0.7 } + 0.2 * (noise(w * 7.0, h * 20.0) - 0.5), rail, true);
         }
         if wall < ground && wall < 300.0 && HIGH + up * wall < 9.0 {
             let (w, h) = (wall * on + eye[1], HIGH + up * wall);
@@ -602,7 +609,7 @@ fn a_shadow_wider_than_its_car_goes_with_it_and_a_stain_does_not() {
 /// How much of a wide shadow beside the car, and of the road further out, gets another movement than the road's, over some frames.
 fn go_with_the_car(gpu: &Gpu, step: f32, light: Light) -> [f32; 2] {
     const SIZE: [u32; 2] = [640, 360];
-    let street = Street { step, turn: 0.0, rim: 0.0, wide: 1.5, light };
+    let street = Street { step, turn: 0.0, rim: 0.0, wide: 1.5, light, rail: false };
     let copies = copies(gpu, SIZE);
     let picture = generate::texture(&gpu.device, &plain(SIZE, DXGI_FORMAT_R10G10B10A2_UNORM, D3D12_RESOURCE_FLAG_NONE)).unwrap();
     let said = Said { render: SIZE, vectors_size: SIZE, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
@@ -634,6 +641,41 @@ fn go_with_the_car(gpu: &Gpu, step: f32, light: Light) -> [f32; 2] {
     all.map(|[others, of]| others / of)
 }
 
+/// A guard rail beside the car is no shadow, whatever its light is like, and its movement is its own.
+#[test]
+fn a_rail_beside_the_car_does_not_go_with_it() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [640, 360];
+    let copies = copies(&gpu, SIZE);
+    let picture = generate::texture(&gpu.device, &plain(SIZE, DXGI_FORMAT_R10G10B10A2_UNORM, D3D12_RESOURCE_FLAG_NONE)).unwrap();
+    let said = Said { render: SIZE, vectors_size: SIZE, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
+    for step in [0.5, 1.0, 2.0] {
+        let street = Street { step, turn: 0.0, rim: 0.0, wide: 1.1, light: Light::Day, rail: true };
+        let mut distances = Distances::default();
+        let (mut others, mut of) = (0, 0);
+        for n in 1..9 {
+            let moved = street.give(&gpu, n as f32, SIZE, &copies, &picture);
+            let to = distance_words(&said, &street.view(n as f32), &street.view(n as f32 - 1.0)).unwrap();
+            let mut made = Err(String::new());
+            gpu.run(|list| {
+                made = distances.record(list, &copies, &picture, &to, SIZE, None);
+                distances.keep(list, &picture).unwrap();
+            });
+            let got = words(&gpu, &made.unwrap()[1], DXGI_FORMAT_R16G16_FLOAT, SIZE);
+            let bare = Street { rail: false, ..street };
+            for (i, (x, y)) in places(SIZE).enumerate() {
+                let eye = street.eye(n as f32);
+                if n > 1 && street.sees(eye, x, y).1 != bare.sees(eye, x, y).1 {
+                    of += 1;
+                    others += i32::from(got[i] != moved[i]);
+                }
+            }
+        }
+        println!("{step} m a frame: {others} of the rail's {of} places go with the car");
+        assert!(of > 10_000 && others * 200 < of, "{step} m: {others} of {of}");
+    }
+}
+
 /// How much of its light a place half way to a corner has left, and one in it, by what is known of the rim.
 fn left_of_light(gpu: &Gpu, rim: &Rim) -> [f32; 2] {
     if rim.anew {
@@ -650,7 +692,7 @@ fn left_of_light(gpu: &Gpu, rim: &Rim) -> [f32; 2] {
 fn the_darker_rim_is_measured_and_taken_out_and_laid_back() {
     let Some(gpu) = Gpu::get() else { return };
     const SIZE: [u32; 2] = [640, 360];
-    let street = Street { step: 1.0, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day };
+    let street = Street { step: 1.0, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day, rail: false };
     let copies = copies(&gpu, SIZE);
     let texture = |flags| generate::texture(&gpu.device, &plain(SIZE, FINER, flags)).unwrap();
     let (picture, back) = (texture(D3D12_RESOURCE_FLAG_NONE), texture(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
@@ -692,6 +734,63 @@ fn the_darker_rim_is_measured_and_taken_out_and_laid_back() {
     assert!(complaints.is_empty(), "{}", complaints.join(" | "));
 }
 
+/// At speed the title darkens its corners to about a tenth.
+#[test]
+fn a_rim_as_dark_as_at_speed_is_measured() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [640, 360];
+    let street = Street { step: 1.0, turn: 0.0, rim: 0.88, wide: 1.1, light: Light::Day, rail: false };
+    let (distances, rim) = (&mut Distances::default(), &mut Rim::default());
+    (0..40).for_each(|n| look(&gpu, &street, n, SIZE, distances, rim));
+    let [half_way, corner] = left_of_light(&gpu, rim);
+    println!("half way to a corner {half_way:.3} of the light (truly 0.56), in it {corner:.3} (0.12)");
+    assert!((half_way - 0.56).abs() < 0.08 && corner < 0.25, "{half_way} {corner}");
+}
+
+/// One more picture of a drive is looked at.
+fn look(gpu: &Gpu, street: &Street, n: i32, size: [u32; 2], distances: &mut Distances, rim: &mut Rim) {
+    let copies = copies(gpu, size);
+    let picture = generate::texture(&gpu.device, &plain(size, FINER, D3D12_RESOURCE_FLAG_NONE)).unwrap();
+    let said = Said { render: size, vectors_size: size, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
+    street.give(gpu, n as f32, size, &copies, &picture);
+    let to = distance_words(&said, &street.view(n as f32), &street.view(n as f32 - 1.0)).unwrap();
+    gpu.run(|list| {
+        distances.record(list, &copies, &picture, &to, size, Some(&mut *rim)).unwrap();
+        distances.keep(list, &picture).unwrap();
+    });
+}
+
+/// While more and more of the rim is known, it is taken out of two pictures by two curves. What is made half way between them has the light of both all
+/// the same.
+#[test]
+fn a_picture_between_two_has_their_light_while_the_rim_is_being_learnt() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [640, 360];
+    let street = Street { step: 1.0, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day, rail: false };
+    let texture = || generate::texture(&gpu.device, &plain(SIZE, FINER, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)).unwrap();
+    let (given, between, back) = (texture(), texture(), texture());
+    const GREY: u32 = 800;
+    fill(&gpu, &given, FINER, SIZE, &vec![GREY * 0x10_0401 | 3 << 30; (SIZE[0] * SIZE[1]) as usize]);
+    let (distances, rim) = (&mut Distances::default(), &mut Rim::default());
+    let mut last: Option<Vec<u32>> = None;
+    let mut worst = 0;
+    for n in 0..12 {
+        look(&gpu, &street, n, SIZE, distances, rim);
+        let [without, _] = rim.plain(&gpu.device, SIZE).unwrap();
+        gpu.run(|list| rim.lay(&gpu.device, list, (&given, FINER), (&without, FINER), SIZE, false));
+        let now = words(&gpu, &without, FINER, SIZE);
+        if let Some(last) = last.replace(now.clone()) {
+            let half_way: Vec<u32> = now.iter().zip(&last).map(|(a, b)| ((a & 1023) + (b & 1023)).div_ceil(2) * 0x10_0401 | 3 << 30).collect();
+            fill(&gpu, &between, FINER, SIZE, &half_way);
+            gpu.run(|list| rim.lay(&gpu.device, list, (&between, FINER), (&back, FINER), SIZE, true));
+            worst = words(&gpu, &back, FINER, SIZE).iter().map(|v| (v & 1023).abs_diff(GREY)).max().unwrap().max(worst);
+        }
+    }
+    println!("at most {worst} of {GREY} off");
+    assert!(left_of_light(&gpu, rim)[1] < 0.9, "nothing was learnt");
+    assert!(worst * 100 < GREY, "{worst} of {GREY} off");
+}
+
 /// Where the pictures do not say what the rim is, there is soon none for us, and never a stronger one than there is.
 #[test]
 fn a_rim_that_cannot_be_told_is_forgotten() {
@@ -700,11 +799,11 @@ fn a_rim_that_cannot_be_told_is_forgotten() {
     let copies = copies(&gpu, SIZE);
     let picture = generate::texture(&gpu.device, &plain(SIZE, FINER, D3D12_RESOURCE_FLAG_NONE)).unwrap();
     let said = Said { render: SIZE, vectors_size: SIZE, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
-    let day = Street { step: 1.0, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day };
+    let day = Street { step: 1.0, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day, rail: false };
     // By day for 30 pictures, then 25 of something else: what its light is multiplied by, by its number.
     let bright = |_: i32| 1.0f32;
     let ways: [(&str, Street, &dyn Fn(i32) -> f32, f32); 6] = [
-        ("a fade to black", day, &|k| (1.0 - k as f32 / 15.0).max(0.0), 0.97),
+        ("a fade to black", day, &|k| (1.0 - k as f32 / 15.0).max(0.0), 0.9),
         ("light that comes back", day, &|k| 0.3 + 0.7 * (k as f32 / 20.0).min(1.0), 0.0),
         ("it stands still", Street { step: 0.0, ..day }, &bright, 0.97),
         ("night, lights of its own", Street { light: Light::Own, rim: 0.0, ..day }, &bright, 0.9),
@@ -754,7 +853,7 @@ fn the_library_leaves_no_trail_and_no_frame_of_light() {
     let said = Said { render: SIZE, vectors_size: SIZE, planes: PLANES, fov: DEGREES.to_radians(), ..generate::tests::SAID_LARGE };
     let mut wrong = Vec::new();
     for (step, turn, light) in [(1.0, 0.0, Light::Day), (2.5, 0.0, Light::Day), (1.5, 1.5, Light::Day), (1.0, 0.0, Light::Lamps)] {
-        let street = Street { step, turn, rim: 0.45, wide: 1.1, light };
+        let street = Street { step, turn, rim: 0.45, wide: 1.1, light, rail: false };
         let made = Generation::of(library, &gpu.device, For { size: SIZE, format: FINER, render: SIZE }, marks(&said, FINER, false)).unwrap();
         // Behind the car, at the sides, and on the road beside the car: what is off, of 255; how many places are by more than 20; how many there are.
         let mut sums = [[0f64; 3]; 3];
@@ -810,7 +909,7 @@ fn what_the_shadow_and_the_rim_cost() {
     // SAFETY: a plain question.
     let rate = unsafe { gpu.queue.GetTimestampFrequency() }.unwrap() as f64;
     for (name, step) in [("standing still", 0.0), ("1 m a frame", 1.0), ("2.5 m a frame", 2.5)] {
-        let street = Street { step, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day };
+        let street = Street { step, turn: 0.0, rim: 0.45, wide: 1.1, light: Light::Day, rail: false };
         let (mut distances, mut rim) = (Distances::default(), Rim::default());
         let to = distance_words(&said, &street.view(2.0), &street.view(1.0)).unwrap();
         street.give(&gpu, 2.0, RENDER, &copies, &small);

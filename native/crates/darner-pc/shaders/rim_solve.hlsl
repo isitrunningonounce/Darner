@@ -1,5 +1,5 @@
 // One curve through what the places of rim_measure.hlsl say: the logarithm of the light at the distance d from the middle (half the square of it,
-// 1 in the corners) is a * d + b * d * d. Places that do not fit it count for little, and it follows slowly.
+// 1 in the corners) is a * d + b * d * d. Places that do not fit it count for little, and it follows slowly. Behind it is the curve before it.
 // Compiled: dxc -T cs_6_0 -E main -Fo rim_solve.dxil rim_solve.hlsl
 cbuffer Frame : register(b0) {
     // Whether what there was counts for nothing.
@@ -76,9 +76,15 @@ void main(uint lane : SV_GroupIndex) {
     if (lane != 0)
         return;
     float4 old = anew ? 0 : last.Load(int3(0, 0, 0));
+    // While all of it gets lighter or darker, parts of it do so sooner than others, which looks like a rim: what is known stays.
+    if (abs(level) > 0.02) {
+        curve[uint2(0, 0)] = old.xyxy;
+        return;
+    }
     // Darker towards the rim all the way, never by more than a rim is, and most places say so. If not, nothing is known, and what was is soon forgotten:
     // it was measured in another light. (Slowly from nothing and back to it: the library takes a picture that is suddenly darker for another scene, and
     // makes nothing of it for some frames.)
-    bool sane = many > 40 && many > 0.6 * all && sure > 10 && abs(level) < 0.15 && fit.x + fit.y < 0.02 && fit.x + fit.y > -1.6 && fit.x < 0.1 && fit.x + 2 * fit.y < 0.1;
-    curve[uint2(0, 0)] = float4(lerp(old.xy, sane ? fit : 0, sane ? 0.1 : 0.2), 0, 0);
+    bool sane = many > 40 && many > 0.4 * all && sure > 10 && abs(level) < 0.15 && fit.x + fit.y < 0.02 && fit.x + fit.y > -3.5 && fit.x < 0.1 && fit.x + 2 * fit.y < 0.1;
+    // (At speed the corners have a tenth of the light. What few places say counts for less.)
+    curve[uint2(0, 0)] = float4(lerp(old.xy, sane ? fit : 0, sane ? 0.1 * saturate((many - 40) / 100) : 0.2), old.xy);
 }
