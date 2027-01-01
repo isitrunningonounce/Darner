@@ -49,11 +49,26 @@ pub(super) use skin::guide as skin;
 pub(super) static MEASURES: Mutex<()> = Mutex::new(());
 
 static ASKED: AtomicBool = AtomicBool::new(false);
+/// What makes it [`ASKED`]: the player's own choice, and path tracing, which has it on with itself.
+static CHOSEN: AtomicBool = AtomicBool::new(false);
+static NEEDED: AtomicBool = AtomicBool::new(false);
 static THERE: AtomicBool = AtomicBool::new(false);
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 
 /// The player wants it, or not any more.
 pub(crate) fn ask(on: bool) {
+    CHOSEN.store(on, Relaxed);
+    settle();
+}
+
+/// Path tracing needs it, or not any more: then it is as the player chose.
+pub(super) fn need(on: bool) {
+    NEEDED.store(on, Relaxed);
+    settle();
+}
+
+fn settle() {
+    let on = CHOSEN.load(Relaxed) || NEEDED.load(Relaxed);
     if ASKED.swap(on, Relaxed) != on {
         // (How it went the last time it was on says nothing of this time.)
         *held(&LAST) = None;

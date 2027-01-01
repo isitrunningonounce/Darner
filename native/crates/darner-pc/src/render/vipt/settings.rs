@@ -49,9 +49,25 @@ static FOR_NOW: AtomicBool = AtomicBool::new(false);
 /// A key turned it on, and the player has not been told yet what came of it.
 static OWED: AtomicBool = AtomicBool::new(false);
 
-/// The player wants it, or not.
+/// It was on when the game started: what it cannot run beside stays off in this run.
+static HOLDS: AtomicBool = AtomicBool::new(false);
+
+/// At the start, before the engine's queues and phases are set up. It needs one queue and whole phases, so with it on the engine's compute queue
+/// and the split of the lighting stay off, whatever is chosen for them. What is chosen is not touched: it counts again at a start without this.
+pub(crate) fn begins(on: bool) {
+    if !HOLDS.swap(on, Relaxed) && on {
+        tracing::info!("VIPT: on at the start, so asynchronous compute and the split of the lighting stay off in this run");
+    }
+}
+
+pub(crate) fn holds() -> bool {
+    HOLDS.load(Relaxed)
+}
+
+/// The player wants it, or not. Ray Reconstruction, which it cannot do without, is on with it. (While its key has it off, to compare, that stays.)
 pub(crate) fn ask(on: bool) {
     FOR_NOW.store(KEY.swap(false, Relaxed) && !on, Relaxed);
+    super::rr::need(on || is_off_for_now());
     OWED.fetch_and(on, Relaxed);
     if ON.swap(on, Relaxed) != on {
         tracing::info!("VIPT: {}", if on { "asked for" } else { "off" });

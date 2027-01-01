@@ -5,6 +5,9 @@
 //! After some pairs the log and a notice say what the change takes of a frame and how far that may be chance. "Nothing" changes nothing: what it says
 //! is how well this measures here.
 //!
+//! Nobody has to touch the controls: the player takes a step too small to see now and then, so the title's idle camera does not come
+//! ([`crate::idle_camera`]). If it is up all the same, nothing is measured until it is gone.
+//!
 //! Only what counts at once and makes none of the engine's pictures anew can be compared ([`SUBJECTS`]). Nothing of it is kept in a file: while F1 is
 //! open, when the game stands behind another window, and when the row is turned off, the option has the player's own value.
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -89,6 +92,11 @@ pub(crate) fn choose(choice: &str) -> bool {
     true
 }
 
+/// Something is compared: the idle camera is kept away meanwhile ([`crate::idle_camera`]).
+pub(crate) fn runs() -> bool {
+    WHICH.load(Relaxed) > 0
+}
+
 /// The window has shown a frame that took so long; `drawn`: all draws since the start.
 pub(crate) fn frame(took: Duration, drawn: u64) {
     static BEFORE: AtomicU64 = AtomicU64::new(0);
@@ -142,9 +150,9 @@ impl Subject {
     }
 }
 
-/// The world is there to be played, in front.
+/// The world is there to be played, in front, and the camera is the player's.
 fn plays() -> bool {
-    crate::render::frames::world_drawn() && !crate::panels::open() && crate::panels::in_front()
+    crate::render::frames::world_drawn() && !crate::panels::open() && crate::panels::in_front() && !crate::idle_camera::is_up()
 }
 
 fn run() {

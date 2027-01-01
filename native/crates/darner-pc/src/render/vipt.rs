@@ -34,7 +34,7 @@ pub(in crate::render) mod settings;
 mod world;
 
 pub(in crate::render) use tracer::Tracer;
-pub(crate) use settings::{ask, ask_profile, ask_shadows, ask_split, off_for_now, on, owe, seen, split};
+pub(crate) use settings::{ask, ask_profile, ask_shadows, ask_split, begins, holds, off_for_now, on, owe, seen, split};
 use settings::{PROFILES, Profile};
 
 /// So many frames may lie between what one list of the engine's says and another uses: those of two frames are recorded side by side.
@@ -220,17 +220,24 @@ pub(crate) fn runs() -> bool {
 /// These passes share one buffer. A UAV barrier orders work on its own queue only.
 /// Use the queues actually installed at startup, including the original five-thread configuration.
 fn check_queue(one: bool, parallel: bool, split: bool) -> Result<(), &'static str> {
+    // (With it on at the start, all three are as it needs them: [`settings::begins`].)
     if parallel {
-        return Err("set Asynchronous compute to Off in F1 and restart for path tracing");
+        return Err("restart the game. Path tracing then turns Asynchronous compute off by itself");
     }
     if !one {
-        return Err("path tracing needs one queue. Set Asynchronous compute to Off in F1 and restart");
+        return Err("path tracing needs one queue. Restart the game: it then turns Asynchronous compute off by itself");
     }
     // What was done of a frame is known by the piece of its lists, and a split has two of them for one phase.
     if split {
-        return Err("turn off DARNER_PC_JOB_SPLIT and restart for path tracing");
+        return Err("restart the game. Path tracing then turns Split lighting work off by itself");
     }
     Ok(())
+}
+
+/// It is wanted, and only the next start can make room for it.
+pub(crate) fn needs_start() -> bool {
+    use crate::engine::threads;
+    settings::on() && !holds() && check_queue(threads::one_queue(), threads::parallel_compute(), crate::engine::splits::active()).is_err()
 }
 
 /// What it does now, for the menu.

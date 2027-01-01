@@ -14,7 +14,7 @@ fn facts() -> Facts {
         size: [2560, 1440],
         model: "Xbox Series X",
         build: "v2026.12.23.01",
-        made: Made { output: [2560, 1440], upscaler: Some(("DLSS", [1704, 960])), hdr: true, reflex: 1, rays: true, reconstruction: State::Off, fsr_version: None, fg_version: None, antilag2: None },
+        made: Made { output: [2560, 1440], upscaler: Some(("DLSS", [1704, 960])), neural: false, hdr: true, reflex: 1, rays: true, paths: None, reconstruction: State::Off, fsr_version: None, fg_version: None, antilag2: None },
         each: Some(Each { draws: 5312.0, late: 0.0, held }),
         reflex: Some(37.4),
         pipelines: 8421,
@@ -42,6 +42,23 @@ fn fsr_says_its_versions_and_the_others_none() {
     facts.made.upscaler = Some(("FSR", [1704, 960]));
     facts.made.fg_version = Some("3.1.6".to_owned());
     assert_eq!((facts.upscaler(), facts.generation().is_some()), ("FSR 4.1.2".to_owned(), true));
+}
+
+#[test]
+fn dlss_5_is_named_while_it_works() {
+    let mut facts = facts();
+    facts.made.neural = true;
+    assert_eq!(facts.upscaler(), "DLSS 5");
+    facts.made.reconstruction = State::Makes;
+    let look = Look::default();
+    for rows in [facts.stats(&look).rows, facts.glance(&look).rows] {
+        assert!(values(&rows).contains(&("Upscaler", "DLSS 5 + RR")));
+    }
+    // Beside another upscaler, or none, both are named.
+    facts.made.upscaler = Some(("XeSS", [1704, 960]));
+    assert_eq!(facts.upscaler(), "XeSS + DLSS 5");
+    facts.made.upscaler = None;
+    assert_eq!(facts.upscaler(), "Title's own + DLSS 5");
 }
 
 #[test]
@@ -98,6 +115,26 @@ fn the_upscaler_s_line_says_what_ray_reconstruction_does() {
         assert_eq!(line(state, dlss), (want.0.to_owned(), want.1));
     }
     assert_eq!(line(State::Not("DLSS is not the upscaler".into()), None), ("Title's own, no RR".to_owned(), true));
+}
+
+#[test]
+fn the_rays_line_says_what_path_tracing_does() {
+    let mut facts = facts();
+    let mut lines = |rays, paths| {
+        (facts.made.rays, facts.made.paths) = (rays, paths);
+        let look = Look::default();
+        [facts.stats(&look).rows, facts.glance(&look).rows].map(|rows| {
+            rows.iter().find_map(|r| if let Row::Metric { label: "Ray tracing", value, colour, .. } = r { Some((value.clone(), *colour == theme::AMBER)) } else { None })
+        })
+    };
+    let said = |value: &str, waits| Some((value.to_owned(), waits));
+    // (The medium panel has the line with path tracing alone.)
+    assert_eq!(lines(true, None), [said("Hardware (DXR)", false), None]);
+    assert_eq!(lines(false, None), [said("Off", false), None]);
+    for (rays, paths, want) in [(true, true, ("Hardware (DXR) + PT", false)), (true, false, ("Hardware (DXR) + PT waits", true)), (false, false, ("Off + PT waits", true))] {
+        let want = said(want.0, want.1);
+        assert_eq!(lines(rays, Some(paths)), [want.clone(), want]);
+    }
 }
 
 #[test]

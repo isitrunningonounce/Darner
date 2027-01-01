@@ -534,8 +534,11 @@ pub(crate) fn no_async_compute() -> bool {
     async_compute() == Some(false)
 }
 
-/// What the player chose for them, if anything.
+/// What the player chose for them, if anything; off while path tracing holds them so.
 pub(crate) fn async_compute() -> Option<bool> {
+    if crate::render::vipt::holds() {
+        return Some(false);
+    }
     state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == "async_compute_enabled")?.value()).map(|v| v != 0.0)
 }
 

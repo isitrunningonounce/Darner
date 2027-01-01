@@ -988,9 +988,10 @@ of the line of counts and the engine's light stays.
 `render/vipt.rs`, F1 > Picture > "VIPT — Experimental", off by default. It is a hybrid: the engine draws its surfaces and shades the picture at the end as ever, but the light
 that falls on each pixel, what each mirrors, the light of lamps and the sun's shade come from paths of ours. Those go through the structures the engine builds for its own rays
 ("Structures for rays"), with its materials, textures, lamps, sun and sky. NVIDIA's Ray Reconstruction makes a picture of it, so it runs only with DLSS, Ray Reconstruction and ray tracing on.
-It turns none of them on by itself.
+It turns Ray Reconstruction on with itself (`rr::need`; the player's choice for it is kept), the other two not.
 
-* **Queues.** The passes share one buffer on the graphics queue. With parallel compute active, or asynchronous compute on the original recording threads,
+* **Queues.** The passes share one buffer on the graphics queue. A start with VIPT on leaves asynchronous compute, parallel compute and the split phases off
+  (`vipt::begins`). Turned on later, with parallel compute active, or asynchronous compute on the original recording threads,
   VIPT leaves the engine's light in place and gives the reason in F1 before making its pipelines. CPU recording offload is separate. Its queued bindings are
   flushed before VIPT issues direct commands. In comparison the divider is an interface panel, outside the lighting and Ray Reconstruction histories.
 * **Where it stands.** `vipt/record.rs` is a part of the recorder. Before some of the engine's dispatches ours take over what was bound for them (materials, lamps, sky, surfaces); at the

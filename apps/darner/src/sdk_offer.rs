@@ -554,8 +554,8 @@ pub(crate) fn at_start(exe: &Path) {
     if plan.dlss {
         let model = darner_gpu::dlss::model_folder().map(PathBuf::from);
         let streamline_found = !plan.streamline || darner_gpu::slfg::find_runtime().is_ok();
-        // Ray Reconstruction asked (`DARNER_RR=1` or F1's row): its own model too.
-        let rr = crate::native::is_on(option(settings, "DARNER_RR", "ray_reconstruction").as_deref(), None);
+        // Ray Reconstruction asked (`DARNER_RR=1` or F1's row), or path tracing, which needs it: its own model too.
+        let rr = crate::native::is_on(option(settings, "DARNER_RR", "ray_reconstruction").as_deref(), None) || crate::native::traces_paths(settings);
         if nvidia_missing(model.as_deref(), plan.dlssg, streamline_found, rr) {
             offer(Kind::Nvidia, plan.dlss_picked, None);
         }

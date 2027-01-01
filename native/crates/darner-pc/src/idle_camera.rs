@@ -4,7 +4,8 @@
 //! `DARNER_SCENE`.
 //!
 //! Off by default: the idle camera is the title's own behaviour for an idle
-//! player. `DARNER_IDLE_CAMERA=1` (or `on`) turns it on.
+//! player. `DARNER_IDLE_CAMERA=1` (or `on`) turns it on, and so does "Compare a change" in F1 while it
+//! measures ([`crate::compare`]): a camera that wanders off shows another picture in every turn.
 //!
 //! The keeper holds back while the player is in a menu, a cutscene, without a
 //! ped, or while a scene of ours runs (two steppers would add up).
@@ -55,11 +56,14 @@ fn wanted() -> bool {
     })
 }
 
-/// After [`scripthook::install`]; the keeper runs only when wanted.
+/// Whether the title's idle camera is up, as far as the keeper sees: it looks only while it runs.
+pub(crate) fn is_up() -> bool {
+    IDLE.load(Ordering::Relaxed)
+}
+
+/// After [`scripthook::install`]; the keeper runs only when wanted, or while something is compared.
 pub(crate) fn install() {
-    if !wanted() {
-        return;
-    }
+    _ = wanted();
     if !scripthook::check(&NATIVES) {
         tracing::warn!("idle camera keeper: the script update is not hooked or a script function is not where it should be; no stepping");
         return;
@@ -69,11 +73,17 @@ pub(crate) fn install() {
         return;
     }
     scripthook::each_update(tick);
-    tracing::info!("idle camera keeper: the player steps without a scene");
+    if wanted() {
+        tracing::info!("idle camera keeper: the player steps without a scene");
+    }
 }
 
 /// One script update: once per frame, never inside a scene, menu, cutscene or without a ped.
 fn tick() {
+    if !wanted() && !crate::compare::runs() {
+        IDLE.store(false, Ordering::Relaxed);
+        return;
+    }
     if crate::scene::running() {
         held("scene");
         return;

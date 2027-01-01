@@ -6,7 +6,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::core::Interface;
 
 use super::slow::{self, KINDS};
-use super::{antilag, card, frames, fsr, handles, hdr, hooks, reflex, rr, upscaler};
+use super::{antilag, card, frames, fsr, handles, hdr, hooks, neural, reflex, rr, upscaler};
 
 /// Counted since the start.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -32,10 +32,14 @@ pub(crate) struct Made {
     pub(crate) output: [u32; 2],
     /// The upscaler in the place of the engine's own and the size the engine draws in for it.
     pub(crate) upscaler: Option<(&'static str, [u32; 2])>,
+    /// DLSS 5 works on the pictures.
+    pub(crate) neural: bool,
     pub(crate) hdr: bool,
     /// 0: off, 1: on, 2: with the card at its highest clock, 3: it rests for XeSS's own ([`reflex::RESTING`]).
     pub(crate) reflex: u8,
     pub(crate) rays: bool,
+    /// Path tracing: nothing while it is off, else whether the light is its own now.
+    pub(crate) paths: Option<bool>,
     pub(crate) reconstruction: rr::State,
     pub(crate) fsr_version: Option<String>,
     pub(crate) fg_version: Option<String>,
@@ -61,9 +65,11 @@ pub(crate) fn made(window: [u32; 2]) -> Made {
     Made {
         output,
         upscaler: upscaler::draws_for(output),
+        neural: neural::works(),
         hdr: hdr::on(),
         reflex: reflex::now(),
         rays: hooks::rays(),
+        paths: super::vipt::on().then(super::vipt::runs),
         reconstruction: rr::state(),
         fsr_version: fsr::active_version(),
         fg_version: fsr::active_fg_version(),

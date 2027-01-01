@@ -445,10 +445,16 @@ fn make(game: &Path, folder: &Path, build: &str, job: &prepare::Job) -> Result<b
 }
 
 /// Whether the native program will take the raw forms of the programs behind the reflections: Ray Reconstruction and raw reflections are both on, by the
-/// environment or in the settings. (Its menu keeps them there.)
+/// environment or in the settings. (Its menu keeps them there.) Path tracing has Ray Reconstruction on with itself.
 fn wants_raw(settings: Option<&Path>, asked: impl Fn(&str) -> Option<String>) -> bool {
     let kept = |key: &str| settings.and_then(|s| darner_hle::settings::layer_value(s, key));
-    [("ray_reconstruction", "DARNER_RR"), ("rr_raw", "DARNER_RR_RAW")].iter().all(|(key, var)| is_on(asked(var).as_deref(), kept(key).as_deref()))
+    let wants = |key, var| is_on(asked(var).as_deref(), kept(key).as_deref());
+    (wants("ray_reconstruction", "DARNER_RR") || traces_paths(settings)) && wants("rr_raw", "DARNER_RR_RAW")
+}
+
+/// Whether path tracing is on in the menu's own file.
+pub(crate) fn traces_paths(settings: Option<&Path>) -> bool {
+    settings.and_then(|s| darner_hle::settings::menu_value(s, "vipt")).is_some_and(|v| v.trim() == "1")
 }
 
 /// How the native program has the raw forms made if it finds them missing (`render/rr/made.rs` there): this program, the game's and what they are made
@@ -706,6 +712,9 @@ mod tests {
         assert!(!wants("ray_reconstruction = on\nrr_raw = off\n", &[]) && !wants("ray_reconstruction = off\nrr_raw = on\n", &[]));
         assert!(!wants("ray_reconstruction = default\nrr_raw = on\n", &[]) && !wants("rr_raw = on\n", &[]));
         assert!(wants("rr_raw = on\n", &[("DARNER_RR", "1")]) && !wants("ray_reconstruction = on\nrr_raw = on\n", &[("DARNER_RR_RAW", "0")]));
+        // Path tracing has it on with itself.
+        std::fs::write(settings.with_file_name("menu_style.ini"), "vipt = 1\n").unwrap();
+        assert!(wants("ray_reconstruction = off\nrr_raw = on\n", &[]) && !wants("rr_raw = off\n", &[]));
         std::fs::write(settings.with_file_name("menu_style.ini"), "ray_reconstruction = 1\nrr_raw = 1\n").unwrap();
         assert!(!wants("", &[]) && !wants_raw(None, |_| None));
     }

@@ -277,7 +277,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.upscaler", &["+dlss_preset", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance", "car_detail_distance"]),
             ("look.section.world", &["crowd_density", "traffic_density"]),
-            ("look.section.ray_tracing", &["+ray_tracing", "+ray_reconstruction", "+rr_preset", "+rr_raw", "+vipt", "+vipt_profile", "+vipt_shadows", "+vipt_split", "+water_filter", "reflection_quality", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
+            ("look.section.ray_tracing", &["+ray_tracing", "+ray_reconstruction", "+rr_preset", "+rr_raw", "async_compute_enabled", "+job_split", "+vipt", "+vipt_profile", "+vipt_shadows", "+vipt_split", "+water_filter", "reflection_quality", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
         ],
     ),
     (
@@ -485,7 +485,6 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 "look.section.renderer",
                 &[
                     "+early_depth",
-                    "+job_split",
                     "+relay",
                     "+card_steps",
                     "+placed_fills",
@@ -1315,7 +1314,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                         // (NVIDIA's file for it is the player's to fetch. Without it the row does nothing.)
                         &&(s.opts[o].def.key!="frame_warp"||crate::render::warp::there()),
                     Item::Start(n)=>matches!(super::extra::STARTS[n].key,
-                        "picture_preset"|"aspect_ratio"|"ultrawide"|"ultrawide_scale"|"ray_tracing"|"ray_reconstruction"|"vipt"|"vipt_profile"|"vipt_shadows"|"vipt_split"|"sharpener"|"shadow_lift"
+                        "picture_preset"|"aspect_ratio"|"ultrawide"|"ultrawide_scale"|"ray_tracing"|"ray_reconstruction"|"job_split"|"vipt"|"vipt_profile"|"vipt_shadows"|"vipt_split"|"sharpener"|"shadow_lift"
                         // The menu's own layout: never only in Expert, or a column with its
                         // switch out of reach leaves no way back (anth_iv, 12-17).
                         |"menu_layout"|"menu_scale"|"menu_graphs")
@@ -3706,7 +3705,7 @@ fn view(s: &State) -> View {
                     let at = here.unwrap_or_else(|| super::extra::shown(s, i));
                     let fixed = super::extra::fixed(i);
                     let values: Vec<String> = o.values.iter().map(|v| super::picture::value_name(o.key, v.0, v.1)).collect();
-                    let pending = super::extra::fast_sim_pending(s, i);
+                    let pending = super::extra::fast_sim_pending(s, i) || o.key == "vipt" && crate::render::vipt::needs_start();
                     pending_any |= pending;
                     let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
                     Line::Row {
@@ -4051,6 +4050,9 @@ fn view(s: &State) -> View {
             if matches!(o.key, "vipt" | "vipt_profile" | "vipt_shadows" | "vipt_split") {
                 notes.push(format!("\t{}", crate::render::vipt::status()));
             }
+            if matches!(o.key, "vipt" | "ray_reconstruction" | "job_split") && by_path_tracing() {
+                notes.push(path_tracing_note(s));
+            }
             if o.key == "rr_raw" {
                 notes.push(format!("\t{}", crate::render::rr::raw_status()));
             }
@@ -4126,6 +4128,9 @@ fn view(s: &State) -> View {
             {
                 notes.push(crate::panels::f1::base::core::i18n::format("look.fsr_version", &[&version]));
             }
+            if opt.def.key == "async_compute_enabled" && by_path_tracing() {
+                notes.push(path_tracing_note(s));
+            }
             if let Some(own) = kept_from_draw_distance(s, opt.def.key) {
                 notes.push(crate::panels::f1::base::core::i18n::format("look.draw_distance.kept", &[&own]));
             }
@@ -4182,7 +4187,7 @@ fn view(s: &State) -> View {
         notes = vec![why.to_owned()];
     }
     // An untested option of the title's: its effect here is not known.
-    if matches!(subject, Some(Item::Opt(o)) if s.opts[o].def.page == Page::Untested) {
+    if matches!(subject, Some(Item::Opt(o)) if untested(s.opts[o].def)) {
         notes.push(format!("\t{}", t("menu.page_about.untested")));
     }
     let foot_note = match &s.menu.note {
@@ -4206,7 +4211,7 @@ fn view(s: &State) -> View {
             row.push((upper(t(home.name), chinese), dmenu::Mark::Quiet));
         }
         match item {
-            Item::Opt(o) if s.opts[o].def.page == Page::Untested => row.push((upper(t("look.tag.untested"), chinese), dmenu::Mark::Quiet)),
+            Item::Opt(o) if untested(s.opts[o].def) => row.push((upper(t("look.tag.untested"), chinese), dmenu::Mark::Quiet)),
             // (Why is said below the row once it is picked.)
             Item::Opt(o) if s.opts[o].def.key == "frame_generation" && s.live && crate::render::generate::is_missing() => {
                 let tag = if crate::render::generate::waits_for_start() { "look.tag.restart" } else { "look.tag.no_frames" };
@@ -4539,7 +4544,26 @@ pub(super) fn simple(key: &str) -> bool {
         key,
         "resolution" | "frame_rate" | "frame_generation" | "frame_generator" | "reflex" | "frame_warp"
             | "upscaler" | "upscaler_mode" | "upscaler_sharpening" | "texture_detail" | "sharper_textures" | "motion_blur" | "exposure" | "color_temperature" | "gamma" | "reflection_quality" | "scaling_mode"
+            // (Right above "Path tracing", which needs it off.)
+            | "async_compute_enabled"
     )
+}
+
+/// Whether path tracing has a say in what other rows come to: it is on, or was at the start.
+fn by_path_tracing() -> bool {
+    crate::render::vipt::on() || crate::render::vipt::holds()
+}
+
+/// What path tracing turns on and off with itself, and that the player's own choices come back.
+fn path_tracing_note(s: &State) -> String {
+    let word = |key| super::extra::words(key, "label");
+    let compute = s.opts.iter().find(|o| o.def.key == "async_compute_enabled").map_or("Asynchronous compute", |o| menu::setting_label(o.def));
+    crate::panels::f1::base::core::i18n::format("look.vipt.holds", &[&word("vipt"), &word("ray_reconstruction"), &compute, &word("job_split")])
+}
+
+/// Whether nobody knows what the option does here. (What "Asynchronous compute" does is known: `engine/parallel.rs`.)
+fn untested(def: &crate::panels::f1::base::settings::Setting) -> bool {
+    def.page == Page::Untested && def.key != "async_compute_enabled"
 }
 
 /// Whether the option does nothing as the others stand.

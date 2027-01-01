@@ -1926,12 +1926,13 @@ pub(super) fn after_run_phases() {
     flush_pending_wakes();
 }
 
-/// Whether the player turned the split on (F1 > Advanced, or `DARNER_PC_JOB_SPLIT=1`). Off unless asked for, and nothing here is placed without it.
+/// Whether the player turned the split on (F1, above "Path tracing", or `DARNER_PC_JOB_SPLIT=1`). Off unless asked for, and nothing here is placed without it.
 pub(super) fn wanted() -> bool {
     static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *WANTED.get_or_init(|| {
         let on = |name: &str| std::env::var(name).ok().map(|v| v.trim() == "1");
-        let wanted = on("DARNER_PC_JOB_SPLIT") == Some(true) && std::env::var("DARNER_PC_JOB_ORDER").map_or(true, |v| v.trim() != "0");
+        // (Path tracing needs whole phases.)
+        let wanted = on("DARNER_PC_JOB_SPLIT") == Some(true) && !crate::render::vipt::holds() && std::env::var("DARNER_PC_JOB_ORDER").map_or(true, |v| v.trim() != "0");
         tracing::info!("subrender splits: {}", if wanted { "asked for" } else { "off" });
         wanted
     })

@@ -131,12 +131,27 @@ fn what_vipt_s_key_turned_off_is_still_kept() {
     let mut s = State { file: file::File::parse(""), path: folder.join("settings.ini"), opts: Vec::new(), menu: menu::Menu::default(), live: true };
     let vipt = extra::start("vipt").unwrap();
     let stands = |s: &State| (menu_value(&s.path, "vipt"), extra::current(s, vipt), extra::keeps_other(s, vipt, 0));
+    // Ray Reconstruction is on with it, also while its key has it off to compare, and then as it was chosen.
+    let reconstructs = || crate::render::rr::state() != crate::render::rr::State::Off;
+    // At a start with it the engine's second queue and the split phases stay off, whatever is chosen for them.
+    let held_at_start = |s: &State| {
+        base::begin::rows(&s.path);
+        (crate::render::vipt::holds(), crate::settings::no_async_compute())
+    };
+    assert!(!reconstructs() && held_at_start(&s) == (false, false));
     extra::set(&mut s, vipt, 1);
     assert_eq!(stands(&s), (Some("1".into()), 1, true));
+    assert!(reconstructs() && held_at_start(&s) == (true, true));
     crate::rows::turn_vipt();
     assert_eq!(stands(&s), (Some("1".into()), 0, true));
+    assert!(reconstructs());
     extra::set(&mut s, vipt, 0);
     assert_eq!(stands(&s), (None, 0, false));
+    assert!(!reconstructs() && held_at_start(&s) == (false, false));
+    crate::render::rr::ask(true);
+    extra::set(&mut s, vipt, 1);
+    extra::set(&mut s, vipt, 0);
+    assert!(reconstructs(), "the player's own choice stays");
     let shadows = extra::start("vipt_shadows").unwrap();
     assert_eq!(extra::current(&s, shadows), 0);
     extra::set(&mut s, shadows, 1);

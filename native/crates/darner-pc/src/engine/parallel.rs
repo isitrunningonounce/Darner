@@ -196,7 +196,9 @@ larp_word_mark_r9:
 pub(super) fn asked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let said = said(std::env::var("DARNER_PARALLEL_COMPUTE").ok().as_deref(), crate::settings::async_compute());
+        // (Path tracing needs one queue, whatever the variable says.)
+        let variable = std::env::var("DARNER_PARALLEL_COMPUTE").ok().filter(|_| !crate::render::vipt::holds());
+        let said = said(variable.as_deref(), crate::settings::async_compute());
         let fits = crate::render::card_is_nvidias() && crate::render::rays();
         let on = is_for(said, fits, crate::render::limit::of(crate::render::card_memory()));
         if !on && said == Some(true) {

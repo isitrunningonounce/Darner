@@ -176,7 +176,7 @@ fn the_player_hears_what_came_of_the_key() {
 #[test]
 fn the_shared_world_stays_off_a_second_queue() {
     assert!(check_queue(true, false, false).is_ok());
-    assert!(check_queue(true, false, true).unwrap_err().contains("JOB_SPLIT"));
+    assert!(check_queue(true, false, true).unwrap_err().contains("Split lighting work"));
     let here = Here::new();
     for (parallel, hint) in [(true, "Asynchronous compute"), (false, "one queue")] {
         let why = check_queue(false, parallel, false).unwrap_err().to_owned();

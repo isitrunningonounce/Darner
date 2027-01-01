@@ -89,7 +89,9 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Ray Reconstruction (DLSS) | menu `ray_reconstruction` | works; says what it does now, or why nothing |
 | Ray Reconstruction preset | menu `rr_preset` | works |
 | Raw reflections (Beer RR) | menu `rr_raw` | works, from the next start, with Ray Reconstruction on; says what becomes of it now. The start before it, or a start that finds it missing (`render/rr/made.rs`), makes `render.raw.pack` (the raw forms of the programs behind the reflections and the light), beside `render.pack`, which stays as it is |
-| Path tracing | menu `vipt` | works (`rows::set`, at once), off by default: path traced light (`render/vipt.rs`, "Light by paths" in PC_RENDER.md). It turns nothing else on; the row says whether the light is its own now, or what is missing |
+| Asynchronous compute | `async_compute_enabled` | with more than the engine's own recording threads, as it is by default, it counts on NVIDIA cards with ray tracing on (`engine/parallel.rs`): on by default with more than 8 GB, `on` for smaller ones too, `off` for none. On other cards the switch is held off then (`engine/threads.rs`). With the engine's own five, `off` holds the same switch off from the next start (the engine's setting of that name stops nothing) |
+| Split lighting work (experimental) | menu `job_split` | works from the next start, off by default: `DARNER_PC_JOB_SPLIT` (`engine/splits.rs`); off in a run that starts with path tracing on |
+| Path tracing | menu `vipt` | works (`rows::set`, at once), off by default: path traced light (`render/vipt.rs`, "Light by paths" in PC_RENDER.md). While it is on, Ray Reconstruction is on with it, and a start with it leaves asynchronous compute and the split of the lighting off; the choices kept for the three are not touched and count again without it. DLSS and ray tracing stay the player's; the row says whether the light is its own now, or what is missing |
 | Path tracing profile | menu `vipt_profile` | works (`rows::set`, at once): `normal` by default, `light`, `high`, `max` |
 | Path tracing sun shadows | menu `vipt_shadows` | works (`rows::set`, at once), on by default: the sun's shadows by rays of VIPT's own; off, the game's stay |
 | Path tracing: compare | menu `vipt_split` | works (`rows::set`, at once), off by default: the left half of the picture keeps the game's light. End turns VIPT off and on, Shift + End this row (and VIPT on, if it is off) (`panels::for_vipt`), once it has been on since the start and while the player has End for nothing else |
@@ -111,7 +113,6 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Particle quality | `particle_quality` | works |
 | Subsurface scattering | `subsurface_scatter_quality` | works |
 | Tessellation | `tessellation` | works |
-| Asynchronous compute | `async_compute_enabled` | with more than the engine's own recording threads, as it is by default, it counts on NVIDIA cards with ray tracing on (`engine/parallel.rs`): on by default with more than 8 GB, `on` for smaller ones too, `off` for none. On other cards the switch is held off then (`engine/threads.rs`). With the engine's own five, `off` holds the same switch off from the next start (the engine's setting of that name stops nothing) |
 | Light through thin surfaces | `alpha_transmission` | works |
 | Ray-tracing structure quality | `bvh_quality` | works |
 | Damage models | `damage_models_enabled` | works |
@@ -364,7 +365,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | WHAT LIMITS FPS (F2) | menu `what_limits_fps` | works (`rows::set`, at once): `DARNER_WHAT_LIMITS_FPS`, F2, `panels/limits.rs`; the box is at the top in the middle, or in a corner where the figures would lie under it |
-| Compare a change | menu `compare`, not kept | works (`rows::set`, at once): `compare.rs`; one option goes on and off every 4.5 seconds, which of two turns is first is left to chance, and after six pairs (about a minute) a notice and the log say what it takes of a frame, give or take. Only options that count at once and make none of the engine's pictures anew. "Nothing" shows how exact it is |
+| Compare a change | menu `compare`, not kept | works (`rows::set`, at once): `compare.rs`; one option goes on and off every 4.5 seconds, which of two turns is first is left to chance, and after six pairs (about a minute) a notice and the log say what it takes of a frame, give or take. Only options that count at once and make none of the engine's pictures anew. "Nothing" shows how exact it is. The title's idle camera is kept away meanwhile (`idle_camera.rs`) |
 | FPS AT THE TOP (F4) | menu `fps_line` | works |
 | FPS AND STATS POSITION | menu `panel_corner` | works for the F9 panel (`panel_side`, two corners); nat-f3 for F3 |
 | Start-up advice | menu `advisor` | works (`rows::set`, next start): `DARNER_ADVISOR=0` for none. Memory below its rated speed, and the driver's small room for shaders |

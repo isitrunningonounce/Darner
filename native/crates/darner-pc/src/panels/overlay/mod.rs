@@ -200,6 +200,19 @@ fn reconstruction(state: &State, name: &str) -> (String, bool) {
     }
 }
 
+/// What traces rays, with path tracing behind it while that is on.
+fn rays(made: &render::figures::Made) -> Row {
+    let name = t(if made.rays { "perf.ray_tracing.hardware" } else { "perf.off" });
+    let label = t("perf.ray_tracing");
+    match made.paths {
+        Some(true) => strong(label, format!("{name} + PT"), theme::PINK),
+        // (The menu says what for.)
+        Some(false) => metric(label, tf("panel.pt_waits", &[&name]), theme::AMBER),
+        None if made.rays => strong(label, name.into(), theme::PINK),
+        None => metric(label, name.into(), theme::MUTED),
+    }
+}
+
 fn warmth(heat: temps::Heat) -> Colour {
     match heat {
         temps::Heat::Waiting => theme::MUTED,
@@ -260,6 +273,7 @@ impl Facts {
             let name = self.upscaler();
             let (upscaler, missing) = reconstruction(&self.made.reconstruction, &name);
             let mut rows = vec![metric(t("perf.upscaler"), upscaler, if missing { theme::AMBER } else { theme::CYAN }), metric(t("perf.output"), format!("{w} \u{d7} {h}"), theme::TEXT)];
+            rows.extend(self.made.paths.map(|_| rays(&self.made)));
             rows.extend(self.generation());
             // (While some are being made, stutter and missing things come from that.)
             rows.extend((n.waiting > 0).then(|| metric(t("perf.shaders"), tf("panel.queued", &[&n.waiting]), theme::AMBER)));
@@ -272,8 +286,17 @@ impl Facts {
         Stats { rows: parts.join(&Row::Divider), ..Stats::default() }
     }
 
-    /// What enlarges the picture; FSR with the version its library says it runs.
+    /// What enlarges the picture, FSR with the version its library says it runs; and DLSS 5 while that works on the picture.
     fn upscaler(&self) -> String {
+        let name = self.enlarger();
+        match (self.made.neural, name.as_str()) {
+            (true, "DLSS") => "DLSS 5".into(),
+            (true, _) => name + " + DLSS 5",
+            (false, _) => name,
+        }
+    }
+
+    fn enlarger(&self) -> String {
         match (self.made.upscaler, &self.made.fsr_version) {
             (Some(("FSR", _)), Some(version)) => format!("FSR {version}"),
             (Some((name, _)), _) => name.to_owned(),
@@ -331,11 +354,7 @@ impl Facts {
                     metric(t("perf.reflex"), reflex.into(), on(self.made.reflex > 0))
                 }
             });
-            rows.push(if self.made.rays {
-                strong(t("perf.ray_tracing"), t("perf.ray_tracing.hardware").into(), theme::PINK)
-            } else {
-                metric(t("perf.ray_tracing"), t("perf.off").into(), theme::MUTED)
-            });
+            rows.push(rays(&self.made));
             parts.push(rows);
         }
         if look.has(Part::Gpu) {

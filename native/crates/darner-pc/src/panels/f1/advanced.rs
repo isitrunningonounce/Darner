@@ -41,7 +41,7 @@ pub(super) const WAITING: &[&str] = &[
     "bake_flush_narrow",
 ];
 
-/// The tab's rows that work, each handed to the next start as its variable.
+/// The tab's rows that work, each handed to the next start as its variable. (`job_split` stands above "Path tracing", which needs it off.)
 pub(super) const WORKING: &[&str] =
     &["dlc_owned", "early_depth", "job_split", "card_buffers_min_kb", "recording_threads", "rain_range", "record_guard", "skip_title_asserts"];
 

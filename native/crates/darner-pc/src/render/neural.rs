@@ -131,6 +131,11 @@ pub(super) fn on_now() -> Option<String> {
     (ASKED.load(Relaxed) && WORKED.load(Relaxed)).then(|| format!("on, {passes} passes, {way}"))
 }
 
+/// Whether it works on the pictures now, for the panel: on, seen to work since, and not refused.
+pub(super) fn works() -> bool {
+    ASKED.load(Relaxed) && WORKED.load(Relaxed) && !NO_USE.load(Relaxed)
+}
+
 /// The driver's part of NGX, whether or not that has an upscaler for this card, and its function that says what it can do.
 static CORE: OnceLock<(Ngx, GetParams)> = OnceLock::new();
 
