@@ -288,6 +288,14 @@ impl Toggle {
         key && !(live && self.away)
     }
 
+    /// The key turned out to be a part of Alt + F4: the meter is as it was before it went down, and the key counts again once it has been up. ([darner])
+    pub fn no_tap(&mut self) {
+        if self.down_at.take().is_some() {
+            self.latched = self.was_latched;
+        }
+        self.away = true;
+    }
+
     /// One tick: `key` held now, `live` (in game, focused, no menu), `dy` the mouse counts taken
     /// this tick. Returns whether the meter is open (has the mouse, is on screen).
     pub fn step(&mut self, key: bool, live: bool, now: u64, dy: i32) -> bool {
@@ -785,6 +793,30 @@ mod tests {
         assert!(!step(false, true, 8100));
         assert!(step(true, true, 8200));
         assert!(step(false, true, 8300));
+    }
+
+    #[test]
+    fn the_alt_of_alt_and_f4_opens_nothing_and_closes_nothing() {
+        for open in [false, true] {
+            let mut t = Toggle::default();
+            t.set(open);
+            let mut step = |key, f4, now| {
+                if key && f4 {
+                    t.no_tap();
+                }
+                let key = t.fresh(key, true);
+                t.step(key, true, now, 0)
+            };
+            assert!(step(true, false, 0));
+            assert_eq!(step(true, true, 60), open);
+            // F4 goes up first, then Alt: together as short as a tap.
+            assert_eq!(step(true, false, 120), open);
+            assert_eq!(step(false, false, 150), open);
+            assert_eq!(step(false, false, 1000), open);
+            // The next tap is one again.
+            assert!(step(true, false, 2000));
+            assert_eq!(step(false, false, 2100), !open);
+        }
     }
 
     #[test]

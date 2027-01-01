@@ -3325,6 +3325,10 @@ mod game {
         }
         let pressure_key = pressure_live
             && k.cfg.pressure_key.is_some_and(|p| held.contains(&p) || (focus.is_some() && crate::confine::key_down(p)));
+        // ([darner] Alt + F4 ends the game, or has it ask: that Alt is no tap.)
+        if pressure_key && matches!(k.cfg.pressure_key, Some(0x12 | 0xA4 | 0xA5)) && (held.contains(&0x73) || (focus.is_some() && crate::confine::key_down(0x73))) {
+            k.pressure_toggle.no_tap();
+        }
         let pressure_key = k.pressure_toggle.fresh(pressure_key, pressure_live);
         let (pressure_dx, pressure_dy) = if pressure_live && (pressure_key || k.pressure_toggle.latched) {
             camera::NATIVE_ON.store(false, Ordering::Release);
