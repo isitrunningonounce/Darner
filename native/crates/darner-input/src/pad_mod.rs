@@ -4,7 +4,8 @@
 //! its haptics, and two hands on the light bar make it flicker. It says which parts it takes in the variables another port reads for that
 //! (`LARP_DS_HAPTICS=0`, `LARP_DS_SPEAKER=0`), and the lights in its settings. The triggers it leaves alone, so they stay ours.
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed};
 
 const NAME: &str = "dualsense-ps5.dll";
 /// Its variables, which are not ours to name: in two pieces, for what gives this program's own their names before a release changed these too, and
@@ -20,6 +21,71 @@ static ITS: AtomicU8 = AtomicU8::new(0);
 
 pub(crate) fn haptics() -> bool {
     ITS.load(Relaxed) & HAPTICS != 0
+}
+
+/// Whether the motors are to be still, and the bits that turn them on left out of our reports: the haptics are the mod's and it does not see those
+/// reports. One that does ([`sees_ours`]) plays our motors in its haptics and takes the bits out itself.
+pub(crate) fn needs_quiet() -> bool {
+    haptics() && !sees_ours()
+}
+
+/// Whether the mod is in the way of our reports to the pad: 1.4.0 looks at those of the program only, and ours come from this library; a build of
+/// 31 December finds the library's too. It puts a function of its own in place of `WriteFile` in our imports, at any time after it was loaded.
+fn sees_ours() -> bool {
+    static SLOTS: OnceLock<Vec<usize>> = OnceLock::new();
+    static ITS_IMAGE: OnceLock<Option<(usize, usize)>> = OnceLock::new();
+    let Some((from, to)) = *ITS_IMAGE.get_or_init(|| module().map(|base| (base, base + image_size(base)))) else { return false };
+    // SAFETY: slots of our own import table; whoever changes one stores it whole.
+    SLOTS.get_or_init(own_slots).iter().any(|&slot| (from..to).contains(&unsafe { &*(slot as *const AtomicUsize) }.load(Relaxed)))
+}
+
+/// Where this library's image begins that has this code in it.
+fn own_image() -> usize {
+    use windows_sys::Win32::System::LibraryLoader::{GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleHandleExW};
+    let mut module = std::ptr::null_mut();
+    // SAFETY: an address of our own code; the count of its users stays.
+    unsafe { GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, own_image as *const () as *const u16, &mut module) };
+    module as usize
+}
+
+/// # Safety
+/// `at` lies in a mapped image.
+unsafe fn word(at: usize) -> usize {
+    // SAFETY: the caller's promise.
+    unsafe { (at as *const u32).read_unaligned() as usize }
+}
+
+fn image_size(base: usize) -> usize {
+    // SAFETY: a loaded library: its headers are as Windows laid them out.
+    unsafe { word(base + word(base + 0x3c) + 24 + 56) }
+}
+
+/// The places of `WriteFile` in our own import table.
+fn own_slots() -> Vec<usize> {
+    let base = own_image();
+    let mut found = Vec::new();
+    if base == 0 {
+        return found;
+    }
+    // SAFETY: our own image: the headers and the import table are as Windows laid them out. (The second data directory of a 64-bit image.)
+    unsafe {
+        let imports = word(base + word(base + 0x3c) + 24 + 112 + 8);
+        let mut at = base + imports;
+        while imports != 0 && word(at + 16) != 0 {
+            let (slots, names) = (base + word(at + 16), word(at));
+            for i in 0.. {
+                let name = if names == 0 { 0 } else { ((base + names + i * 8) as *const u64).read_unaligned() };
+                if name == 0 {
+                    break;
+                }
+                if name >> 63 == 0 && std::ffi::CStr::from_ptr((base + name as usize + 2) as *const _) == c"WriteFile" {
+                    found.push(slots + i * 8);
+                }
+            }
+            at += 20;
+        }
+    }
+    found
 }
 
 pub(crate) fn speaker() -> bool {
@@ -58,18 +124,21 @@ fn parts(haptics: bool, speaker: bool, ini: &str) -> u8 {
     u8::from(haptics) * (HAPTICS | SPEAKER) | u8::from(speaker) * SPEAKER | u8::from(lights) * LIGHTS
 }
 
-fn loaded() -> Option<std::path::PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+fn module() -> Option<usize> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     let name: Vec<u16> = NAME.encode_utf16().chain([0]).collect();
     // SAFETY: a terminated name; the module stays, for the mods are never unloaded.
     let module = unsafe { GetModuleHandleW(name.as_ptr()) };
-    if module.is_null() {
-        return None;
-    }
+    (!module.is_null()).then_some(module as usize)
+}
+
+fn loaded() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
+    let module = module()?;
     let mut at = [0u16; 1024];
     // SAFETY: a buffer of ours, its length in characters.
-    let n = unsafe { GetModuleFileNameW(module, at.as_mut_ptr(), at.len() as u32) } as usize;
+    let n = unsafe { GetModuleFileNameW(module as *mut _, at.as_mut_ptr(), at.len() as u32) } as usize;
     Some(std::ffi::OsString::from_wide(&at[..n]).into())
 }
 
@@ -92,6 +161,27 @@ mod tests {
         for (name, rest) in [(ITS_HAPTICS, "_DS_HAPTICS"), (ITS_SPEAKER, "_DS_SPEAKER")] {
             assert_eq!(name.strip_prefix("LARP"), Some(rest));
         }
+    }
+
+    #[test]
+    fn our_own_way_to_a_file_is_found() {
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::Storage::FileSystem::WriteFile;
+        assert!(WriteFile as *const () as usize != 0);
+        let slots = own_slots();
+        assert!(!slots.is_empty());
+        let within = |base: usize, at: usize| (base..base + image_size(base)).contains(&at);
+        for slot in slots {
+            assert!(within(own_image(), slot));
+            // Nobody is in the way: it leads to one of Windows' libraries, not to ourselves.
+            let to = unsafe { *(slot as *const usize) };
+            let windows = ["kernel32.dll", "kernelbase.dll"].map(|name| {
+                let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+                unsafe { GetModuleHandleW(name.as_ptr()) as usize }
+            });
+            assert!(windows.iter().any(|&base| within(base, to)) && !within(own_image(), to));
+        }
+        assert!(!sees_ours() && !needs_quiet());
     }
 
     #[test]

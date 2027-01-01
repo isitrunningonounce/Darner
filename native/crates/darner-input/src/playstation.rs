@@ -2481,8 +2481,8 @@ mod host {
             }
             carrying = carried;
             // Haptics Boost, the same over USB and Bluetooth.
-            // (A mod's too: motor bytes would stop them.)
-            let others = kind == Sony::DualSense && crate::pad_mod::haptics();
+            // (A mod's too, if it does not see our reports: motor bytes would stop them.)
+            let others = kind == Sony::DualSense && crate::pad_mod::needs_quiet();
             let wanted = if carried || others { (0, 0) } else { super::motor_speeds(kind, asked, haptics::usb::boost()) };
             let usb_haptics = carried && !bluetooth;
             let player = if kind != Sony::DualSense || crate::pad_mod::lights() {
