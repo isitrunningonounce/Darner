@@ -221,6 +221,17 @@ fn settled(since: &mut Option<(Choice, Instant)>, wish: Choice, now: Instant) ->
 /// The byte that asks for a reset, as an address.
 static REQUEST: AtomicUsize = AtomicUsize::new(0);
 
+/// Has the engine make its pictures and passes anew, as its own settings do. False: not now, or not in this build.
+pub(crate) fn makes_anew() -> bool {
+    let request = REQUEST.load(Relaxed);
+    let now = request != 0 && super::frames::world_drawn() && super::pictures_given_up() < GIVEN_UP;
+    if now {
+        // SAFETY: as in [`frame_begins`].
+        unsafe { (request as *mut u8).write_volatile(1) };
+    }
+    now
+}
+
 /// The engine's thread for drawing begins a frame. (Called by [`super::reflex`], which takes the place of the function for that.)
 pub(crate) fn frame_begins() {
     static SINCE: Mutex<Option<(Choice, Instant)>> = Mutex::new(None);

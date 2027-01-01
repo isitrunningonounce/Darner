@@ -1147,6 +1147,20 @@ const SETTLED: Duration = Duration::from_millis(400);
 /// So many frames of the engine's come between two such changes: those with the pictures of the first are through by then, and what it gave up is gone.
 const APART: u64 = 12;
 
+/// Options the engine takes at once, but goes by only when it makes its passes anew, and does not do that for them itself. (Seen with the sun's ray
+/// traced shadows, #1368: another way to make them was still at work minutes after the change, until something else had everything made anew.)
+const NOT_BY_ITSELF: [&str; 1] = ["rt_directional_shadows"];
+/// The frame in which the engine got one of [`NOT_BY_ITSELF`], while it has not been asked to make its passes anew yet.
+static ANEW: Mutex<Option<u64>> = Mutex::new(None);
+/// So many frames later it is current for all of the engine's threads.
+const CURRENT: u64 = 3;
+
+/// Whether the engine is to be asked for its passes anew because of these changes. (Where one is of those it makes everything anew for, it does already.)
+fn needs_asking(changed: &[&str]) -> bool {
+    let by_itself = |key: &&str| !NOT_BY_ITSELF.contains(key) && SETTINGS.iter().any(|d| d.key == *key && matches!(d.when, When::Reset));
+    changed.iter().any(|key| NOT_BY_ITSELF.contains(key)) && !changed.iter().any(by_itself)
+}
+
 /// Whether the engine may hear of a choice made so long ago, when it heard of the one before so many frames ago.
 fn settled(picked: Option<Duration>, frames: u64) -> bool {
     picked.is_none_or(|ago| ago >= SETTLED && frames >= APART)
@@ -1207,6 +1221,13 @@ extern "system" fn asked(manager: usize) -> u64 {
         unsafe { hand_over(manager, m) };
     }
     if let Some(m) = engine::places().ok().and_then(|places| places.settings.as_ref()) {
+        let mut anew = ANEW.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: as above.
+        if anew.is_some_and(|at| crate::render::frames::now().saturating_sub(at) >= CURRENT) && !unsafe { waits(manager, m) } && crate::render::upscaler::makes_anew() {
+            *anew = None;
+            tracing::info!("settings: the engine makes its passes anew for that");
+        }
+        drop(anew);
         // SAFETY: as above.
         unsafe {
             hdr_takes_its_settings(manager, m);
@@ -1237,17 +1258,18 @@ unsafe fn hand_over(manager: usize, m: &SettingsManager) {
     }
     let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
     let block = copy.as_mut_ptr().cast::<u8>();
-    let given = {
+    let (given, ask) = {
         let mut guard = state();
         let Some(s) = guard.as_mut() else { return };
         CHANGED.store(false, Relaxed);
+        let ask = needs_asking(&s.changed);
         if PICKED.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
             TAKEN.store(crate::render::frames::now(), Relaxed);
         }
         // SAFETY: as many bytes on both sides; the copy is ours alone.
         unsafe {
             std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE);
-            changing(s, Block(block))
+            (changing(s, Block(block)), ask)
         }
     };
     if given.is_empty() {
@@ -1259,6 +1281,9 @@ unsafe fn hand_over(manager: usize, m: &SettingsManager) {
         let take: extern "system" fn(usize, *const u8) -> u8 = std::mem::transmute(((table + m.set_slot) as *const usize).read());
         take(manager, block) & 1 != 0
     };
+    if took && ask {
+        *ANEW.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::render::frames::now());
+    }
     tracing::info!("settings: the engine {}: {given}", if took { "changes" } else { "has already" });
 }
 
@@ -1713,6 +1738,15 @@ mod tests {
         assert!(!settled(ms(100), 1000) && !settled(ms(5000), 3));
         assert!(settled(ms(400), APART));
         assert!(matches!(setting("global_illumination_quality").when, When::Reset));
+    }
+
+    #[test]
+    fn the_engine_is_asked_only_for_what_it_does_not_make_anew_by_itself() {
+        assert!(needs_asking(&["rt_directional_shadows"]) && needs_asking(&["frame_rate", "rt_directional_shadows"]));
+        assert!(!needs_asking(&["directional_shadow_quality", "rt_directional_shadows"]));
+        assert!(!needs_asking(&["frame_rate"]) && !needs_asking(&[]));
+        // (The row says so, and who goes through its values means the last one.)
+        assert!(NOT_BY_ITSELF.iter().all(|key| matches!(setting(key).when, When::Reset)));
     }
 
     #[test]
