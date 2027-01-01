@@ -724,14 +724,16 @@ pub(super) fn line() -> String {
     let take = |count: &AtomicU64| count.swap(0, Relaxed);
     let (counts, mb) = (&reads.counts, |bytes: u64| bytes as f64 / (1 << 20) as f64);
     let waiting = lock(&reads.lanes).waiting();
+    let (all, reading) = (take(&counts.reads), take(&counts.reading) / 1000);
+    crate::advice::drive_answered(all, reading);
     format!(
         "files: {} reads, {:.1} MiB to {:.1} MiB, {} textures as they were kept, {} by helpers; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed, {} together with the one before, {} late; {}",
-        take(&counts.reads),
+        all,
         mb(take(&counts.stored)),
         mb(take(&counts.bytes)),
         take(&counts.kept),
         take(&counts.helped),
-        take(&counts.reading) / 1000,
+        reading,
         take(&counts.unpacking) / 1000,
         take(&counts.waited) / 1000,
         super::files::AGAIN.load(Relaxed),

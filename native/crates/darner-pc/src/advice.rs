@@ -1,6 +1,6 @@
 //! What the start says about the PC (Darner's "Start-up advice", `advisor.rs`): only what costs frames or ends the game, and only what the player can
 //! change. Nothing is changed here.
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use windows_sys::Win32::System::SystemInformation::{GetSystemFirmwareTable, RSMB};
@@ -55,6 +55,52 @@ pub(crate) fn begins() {
     }
     if let Some((runs, made_for)) = slow_memory() {
         crate::panels::notice("Memory", format!("It runs at {runs} MT/s and is made for {made_for}: XMP or EXPO is off in the BIOS."));
+    }
+}
+
+/// How long the drive takes, over the lines of the log: a hard disk has to find every read first, and the game asks for hundreds a second. People stay
+/// without faces and walls without textures then, and no setting of ours helps.
+#[derive(Default)]
+struct Drive {
+    /// So many slow lines one after the other, with so many reads in so many milliseconds.
+    slow: u32,
+    reads: u64,
+    milliseconds: u64,
+    told: bool,
+}
+
+impl Drive {
+    /// Fewer reads than these say nothing.
+    const ENOUGH: u64 = 100;
+    /// Milliseconds for each. In 8,692 runs of players the middle is 0.06, and 97 of 100 have less than 1.1; two players had 11 to 18 (one on a hard disk),
+    /// and a busy SSD no more than two such lines one after the other.
+    const SLOW: u64 = 8;
+    const LINES: u32 = 12;
+
+    /// Another line. The mean in milliseconds when it is time to tell the player, once.
+    fn line(&mut self, reads: u64, milliseconds: u64) -> Option<u64> {
+        if self.told || reads < Self::ENOUGH {
+            return None;
+        }
+        if milliseconds < reads * Self::SLOW {
+            (self.slow, self.reads, self.milliseconds) = (0, 0, 0);
+            return None;
+        }
+        self.slow += 1;
+        self.reads += reads;
+        self.milliseconds += milliseconds;
+        self.told = self.slow >= Self::LINES;
+        self.told.then(|| self.milliseconds / self.reads)
+    }
+}
+
+/// What the log is about to say of the game's files.
+pub(crate) fn drive_answered(reads: u64, milliseconds: u64) {
+    static DRIVE: Mutex<Drive> = Mutex::new(Drive { slow: 0, reads: 0, milliseconds: 0, told: false });
+    let Some(mean) = DRIVE.lock().unwrap_or_else(|e| e.into_inner()).line(reads, milliseconds) else { return };
+    tracing::warn!("files: the drive the game is on takes {mean} ms for a read, again and again: as a hard disk does, or an SSD with a fault. Models and textures come late, and settings do not help");
+    if crate::rows::advice() {
+        crate::panels::lasting_notice("The game's drive is too slow", "Models and textures come late, and lower settings do not help. Is it a hard disk? Move the game to an SSD.");
     }
 }
 
@@ -115,6 +161,23 @@ mod tests {
         assert_eq!(little_room(Some("Some game")), "Its room for shaders in its profile \"Some game\" is small. Raise it: F1 > Memory > NVIDIA shader heap.");
         assert!(little_room(Some(&"x".repeat(2000))).len() < 120);
         assert_eq!(little_room(None), "Its room for shaders is small. Raise it: F1 > Memory > NVIDIA shader heap.");
+    }
+
+    #[test]
+    fn a_drive_is_called_slow_once_and_only_after_many_slow_lines() {
+        let mut drive = Drive::default();
+        let slow = |drive: &mut Drive| drive.line(350, 10_900);
+        // Loading is over, an SSD has a bad moment, nothing is read: none of it counts.
+        for _ in 0..Drive::LINES - 1 {
+            assert_eq!(slow(&mut drive), None);
+        }
+        assert_eq!(drive.line(5_000, 600), None);
+        for _ in 0..Drive::LINES - 1 {
+            assert_eq!(slow(&mut drive), None);
+            assert_eq!(drive.line(3, 900), None, "too few to tell");
+        }
+        assert_eq!(slow(&mut drive), Some(31));
+        assert!((0..100).all(|_| slow(&mut drive).is_none()), "told once");
     }
 
     #[test]
