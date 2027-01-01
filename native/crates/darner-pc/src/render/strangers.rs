@@ -14,6 +14,10 @@ const AGAIN: Duration = Duration::from_secs(30);
 /// More than this many are not named.
 const MOST: usize = 60;
 
+/// The part of NVIDIA's driver that makes pictures between those a game shows ("Smooth Motion"). With frame generation of ours or Streamline's beside it, a
+/// player had 20 frames a second and long waits at each present, and 45 after the step of turning it off.
+const SMOOTH_MOTION: &str = "nvpresent64.dll";
+
 /// Looks now and every half minute, on a thread of its own.
 pub(super) fn watch() {
     static ONCE: Once = Once::new();
@@ -37,7 +41,7 @@ pub(super) fn watch() {
     });
 }
 
-/// Those of `loaded` that are neither Windows' or a driver's (both lie in Windows' folder) nor the program itself nor NVIDIA's and Intel's own as signed,
+/// Those of `loaded` that are neither Windows' or a driver's (both lie in Windows' folder; but for [`SMOOTH_MOTION`]) nor the program itself nor NVIDIA's and Intel's own as signed,
 /// each named once.
 fn strangers(loaded: Vec<PathBuf>, windows: &Path, own: &Path, seen: &mut HashSet<String>, signed: impl Fn(&Path) -> bool) -> Vec<String> {
     let low = |p: &Path| p.to_string_lossy().to_lowercase();
@@ -47,7 +51,9 @@ fn strangers(loaded: Vec<PathBuf>, windows: &Path, own: &Path, seen: &mut HashSe
     for path in loaded {
         let name = low(&path);
         let name = name.strip_prefix(r"\\?\").unwrap_or(&name);
-        if name.starts_with(&windows) || name == own || seen.len() >= MOST || !seen.insert(name.to_owned()) {
+        // (Whether the driver also loads it with Smooth Motion off is not known: it is only named.)
+        let drivers = name.starts_with(&windows) && !name.ends_with(&format!("\\{SMOOTH_MOTION}"));
+        if drivers || name == own || seen.len() >= MOST || !seen.insert(name.to_owned()) {
             continue;
         }
         let file = name.rsplit('\\').next().unwrap_or(name);
@@ -114,6 +120,13 @@ mod tests {
         let mut later = all();
         later.push(r"D:\Mods\late.dll".into());
         assert_eq!(strangers(later, Path::new(r"C:\Windows"), own, &mut seen, signed), [r"D:\Mods\late.dll (not signed)"]);
+    }
+
+    #[test]
+    fn the_drivers_own_maker_of_pictures_is_named() {
+        let all = [r"C:\Windows\System32\DriverStore\FileRepository\nv\NvPresent64.dll", r"C:\Windows\System32\notnvpresent64.dll"].map(PathBuf::from).to_vec();
+        let named = strangers(all, Path::new(r"C:\Windows"), Path::new(r"D:\darner.exe"), &mut HashSet::new(), |_| true);
+        assert_eq!(named, [r"C:\Windows\System32\DriverStore\FileRepository\nv\NvPresent64.dll"]);
     }
 
     #[test]
