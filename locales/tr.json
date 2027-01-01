@@ -2712,6 +2712,8 @@
         "setting.rr_raw.about": "Ray Reconstruction, karedeki her yansıma ışınını olduğu gibi alır; her birinin kendi rastgele sayıları vardır. Kare hızını düşürür.",
         "setting.screen_overlay.label": "Ekran kaplaması",
         "setting.screen_overlay.about": "Kapalı: görüntünün üzerine hiçbir doku serilmez.",
+        "setting.shade_behind_leaves.about": "Işın izlemeli uzak gölgelerde yaprakların arkasına sızan ışığı azaltır.",
+        "setting.shade_behind_leaves.label": "Yaprakların arkasındaki gölge",
         "setting.shadow_lift.label": "Gri gölge kaldırma",
         "setting.shadow_lift.about": "Bitmiş görüntünün koyu kısımlarını açar; parlak kısımlar ve arayüz aynı kalır. HDR'de çalışmaz.",
         "setting.upscaler_sharpener.label": "DLSS keskinleştirici",

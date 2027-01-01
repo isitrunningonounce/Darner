@@ -2713,6 +2713,8 @@
         "setting.rr_raw.about": "Ray Reconstruction gets every reflection ray of a frame as it is, each with random numbers of its own. Costs frames.",
         "setting.screen_overlay.label": "Screen overlay",
         "setting.screen_overlay.about": "Off: no texture is laid over the whole picture.",
+        "setting.shade_behind_leaves.about": "Reduce las filtraciones de luz tras las hojas en sombras lejanas con trazado de rayos.",
+        "setting.shade_behind_leaves.label": "Sombra detrás de las hojas",
         "setting.shadow_lift.label": "Gray shadow lift",
         "setting.shadow_lift.about": "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",
         "setting.upscaler_sharpener.label": "DLSS sharpener",

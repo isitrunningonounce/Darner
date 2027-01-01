@@ -26,6 +26,9 @@
 // console-wave exchange marks are atomic ORs.
 
 #include "view_heap_layout.hlsli"
+#ifdef DARNER_SAME_SURFACE
+#include "same_surface.hlsli"
+#endif
 
 cbuffer UserData : register(b0, space0) { uint4 ud[2]; };   // ud[1].x table 0, .y table 1, .w Other(260)
 
@@ -1317,7 +1320,16 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
                             float s3_v = fmul(0.00392156886f, float(hs3 & 0xffu)); s3_v = mul_legacy(s3_v, s3_v);
                             float sc_v = fmul(0.00392156886f, float(hsc & 0xffu)); sc_v = mul_legacy(sc_v, sc_v);
 
+#ifdef DARNER_SAME_SURFACE
+                            w0 *= settled(hs0);
+                            w1 *= settled(hs1);
+                            w2 *= settled(hs2);
+                            w3 *= settled(hs3);
+#endif
                             float w_sum = fadd(fadd(fadd(w0, w1), w2), w3);
+#ifdef DARNER_SAME_SURFACE
+                            if (w_sum == 0.0f) sc_v = light_beside(tex(e_0_6a0), tex_uint(e_0_6e0), uint2(px_u, py_u), uint2(target_w, target_h), z_a, sc_v);
+#endif
                             float s_acc = fmad(s3_v, w3, fmad(s2_v, w2, fmad(s0_v, w0, mul_legacy(s1_v, w1))));
 
                             float flag_sum = fadd(

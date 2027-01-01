@@ -24,6 +24,10 @@
 //! And one the player can turn on (`steady_light`, off by default, at the next start, on NVIDIA's cards under Windows alone; [`ask`]):
 //! * the temporal resolve of the indirect light, with the steady and hold rules that keep it from flickering in the dark while the view rests
 //!   (`shaders/replace/gi_steady.hlsli`, after Beer; GPL-3.0-or-later). Off, the pack's own program runs.
+//!
+//! And six (`shade_behind_leaves`, off by default, at once; [`same_surface`]): the sun's far shadows, where a wall in the shade shone white between the
+//! leaves before it. They stand beside the pack's own, not in their place.
+//!
 //! For tests the same program evens out new light in its first frame alone, as in v2026.12.27.01 (`DARNER_LIGHT_EARLY=0`, [`FIRST`]).
 //!
 //! And two that are tried for speed (`DARNER_OWN_GATHER=1`, off otherwise, on NVIDIA's cards under Windows alone; [`GATHER`]): the gathering of the
@@ -234,6 +238,7 @@ mod leaves;
 mod nearby;
 #[cfg(test)]
 mod rounds;
+pub(crate) mod same_surface;
 #[cfg(test)]
 mod skin;
 #[cfg(test)]

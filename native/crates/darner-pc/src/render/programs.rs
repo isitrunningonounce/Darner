@@ -5,7 +5,7 @@
 //! is another pipeline.
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, Once, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use super::ahead::{Drawn, Wanted};
@@ -14,6 +14,7 @@ use super::desc::Pipeline;
 use super::fast::Map;
 use super::light;
 use super::pipelines::{Made, Pipelines};
+use super::renewed::same_surface;
 use super::slow::{self, On};
 
 /// After so many turns what was drawn with in them is written down ([`Drawn::lately`]).
@@ -49,6 +50,11 @@ pub(crate) struct Program {
     quad: OnceLock<Arc<Made>>,
     /// The raw form of a dispatch behind the reflections ([`super::rr::raw`]).
     raw: Option<Arc<Made>>,
+    /// Whether it has the form of [`same_surface`], and that, once the player has wanted it.
+    has_same_surface: bool,
+    same_surface: OnceLock<Arc<Made>>,
+    /// The log has that this form cannot be made.
+    refused: Once,
     pub(crate) samples: u32,
     pub(crate) sample_mask: u32,
     /// Which of the passes a player can leave out it is of ([`light::part_of`]).
@@ -65,12 +71,20 @@ fn raw_form(of: &Pipeline) -> Pipeline {
     Pipeline { compute: of.compute.map(super::pack::raw_of), ..of.clone() }
 }
 
+/// The pipeline of a dispatch's form that takes light from its own surface alone ([`super::pack::Pack::program`]).
+fn same_surface_form(of: &Pipeline) -> Pipeline {
+    Pipeline { compute: of.compute.map(same_surface::name_of), ..of.clone() }
+}
+
 type Known = (Arc<[u8]>, Option<Arc<Program>>);
 
 pub(crate) struct Programs {
     pub(crate) pipelines: Pipelines,
     /// Whether a compute program has a raw form.
     has_raw: Box<dyn Fn(u64) -> bool + Send + Sync>,
+    /// Whether one has the form of [`same_surface`], and whether that is wanted now.
+    has_same_surface: Box<dyn Fn(u64) -> bool + Send + Sync>,
+    wants_same_surface: fn() -> bool,
     describe: Describe,
     by_object: RwLock<Map<usize, Known>>,
     /// Draws wait this long for a pipeline that is not made yet; then they are left out.
@@ -102,6 +116,11 @@ impl Program {
         [self.of.compute, self.of.vertex, self.of.pixel]
     }
 
+    #[cfg(test)]
+    pub(super) fn is_refused(&self) -> bool {
+        self.refused.is_completed()
+    }
+
     /// Its programs' hashes, for people.
     pub(crate) fn names(&self) -> String {
         let of = &self.of;
@@ -115,12 +134,17 @@ impl Program {
 
 impl Programs {
     pub(crate) fn new(pipelines: Pipelines, describe: Describe, wait: Duration) -> Programs {
-        Programs { pipelines, has_raw: Box::new(|_| false), describe, by_object: RwLock::default(), wait, drawn: None, counts: Counts::default(), failed: Mutex::default() }
+        Programs { pipelines, has_raw: Box::new(|_| false), has_same_surface: Box::new(|_| false), wants_same_surface: same_surface::on, describe, by_object: RwLock::default(), wait, drawn: None, counts: Counts::default(), failed: Mutex::default() }
     }
 
     /// With the raw forms of `pack`.
     pub(crate) fn with_raw_of(self, pack: Arc<super::pack::Pack>) -> Programs {
         Programs { has_raw: Box::new(move |hash| pack.has_raw(hash, super::desc::Stage::Compute)), ..self }
+    }
+
+    /// With the forms of [`same_surface`] for the programs `has` names, while `wants` says so.
+    pub(crate) fn with_same_surface(self, has: impl Fn(u64) -> bool + Send + Sync + 'static, wants: fn() -> bool) -> Programs {
+        Programs { has_same_surface: Box::new(has), wants_same_surface: wants, ..self }
     }
 
     /// Writes down from now on what is drawn with.
@@ -185,10 +209,11 @@ impl Programs {
                 self.note(&of, false, &words);
                 // (Not noted: the list is of what the engine described.)
                 let raw = of.compute.filter(|&hash| (self.has_raw)(hash)).map(|_| self.pipelines.get(&raw_form(&of), false));
+                let has_same_surface = of.compute.is_some_and(|hash| (self.has_same_surface)(hash));
                 let (samples, sample_mask) = of.graphics.as_ref().map_or((1, 1), |g| (g.samples.Count.max(1), g.sample_mask));
                 self.counts.objects.fetch_add(1, Relaxed);
                 let light = light::part_of(&of);
-                Some(Arc::new(Program { light, role: super::recorder::estimate::role_of(&of), of, words: words.clone(), whole, quad: OnceLock::new(), raw, samples, sample_mask }))
+                Some(Arc::new(Program { light, role: super::recorder::estimate::role_of(&of), of, words: words.clone(), whole, quad: OnceLock::new(), raw, has_same_surface, same_surface: OnceLock::new(), refused: Once::new(), samples, sample_mask }))
             }
             Err(why) => {
                 self.counts.unknown.fetch_add(1, Relaxed);
@@ -215,6 +240,17 @@ impl Programs {
             if raw.failed().is_none() {
                 // (Its state may have gone while nobody wanted it.)
                 let _ = self.pipelines.get(&raw_form(&p.of), false);
+            }
+        }
+        if p.has_same_surface && (self.wants_same_surface)() {
+            // (Made when it is first wanted: whoever has it off never compiles it. Until then, and if the driver refuses it, the usual one goes on.)
+            let own = p.same_surface.get_or_init(|| self.pipelines.get(&same_surface_form(&p.of), false));
+            if self.pipelines.want(own) {
+                return Some(own);
+            }
+            match own.failed() {
+                Some(why) => p.refused.call_once(|| tracing::warn!(why, "PC renderer: \"Shade behind leaves\": a form that cannot be made; its usual program goes on")),
+                None => drop(self.pipelines.get(&same_surface_form(&p.of), false)),
             }
         }
         let with_mask = || {
@@ -264,6 +300,12 @@ impl Programs {
                 drop(self.pipelines.prepare(of, *quad));
             });
         }
+    }
+
+    /// The log has no pipeline that will not draw.
+    #[cfg(test)]
+    pub(super) fn unsaid(&self) -> bool {
+        self.failed.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
     fn say(&self, why: &str) {

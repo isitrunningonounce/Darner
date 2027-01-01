@@ -34,6 +34,7 @@ use windows::Win32::System::Threading::GetCurrentProcess;
 
 use super::bindings::Bindings;
 use super::desc::Stage;
+use super::renewed::same_surface;
 
 const TAG: &[u8; 8] = b"HUSTLER2";
 const HEAD: usize = 16;
@@ -261,8 +262,12 @@ impl Pack {
         Self { others: folder, ..self }
     }
 
+    fn other_file(&self, hash: u64, stage: Stage) -> Option<PathBuf> {
+        Some(self.others.as_ref()?.join(format!("{hash:016x}.{}.dxil", name(stage).replace(' ', "-"))))
+    }
+
     fn other(&self, hash: u64, stage: Stage) -> Option<Code> {
-        let file = self.others.as_ref()?.join(format!("{hash:016x}.{}.dxil", name(stage).replace(' ', "-")));
+        let file = self.other_file(hash, stage)?;
         let map = Map::of(&file).ok()?;
         tracing::warn!(file = %file.display(), "PC renderer: a program of a folder runs in the place of the pack's");
         Some(Code { at: 0, len: map.len, map: Arc::new(map) })
@@ -284,6 +289,10 @@ impl Pack {
 
     /// [`Self::find`] with the reason. One that is there with one way out of its loops too runs so, but for [`one_way_wanted`].
     pub fn program(&self, hash: u64, stage: Stage) -> Result<Program, String> {
+        if let Some(ours) = self.same_surface(same_surface::name_of(hash), stage) {
+            let Program { bindings, .. } = self.program(same_surface::name_of(hash), stage)?;
+            return Ok(Program { code: Code { map: Arc::new(Map::ours(ours)), at: 0, len: ours.len() }, bindings });
+        }
         self.program_in(hash, stage, one_way_wanted())
     }
 
@@ -313,6 +322,20 @@ impl Pack {
             }
         });
         Ok(Program { code, bindings })
+    }
+
+    /// The other form of program `hash` ([`same_surface`]), which [`Self::program`] has under [`same_surface::name_of`]. None where a folder has the
+    /// program (that is for tests, and what is in it runs), or a program goes by that name itself.
+    fn same_surface(&self, hash: u64, stage: Stage) -> Option<&'static [u8]> {
+        let named = same_surface::name_of(hash);
+        if !same_surface::has(hash) || stage != Stage::Compute || self.is_raw || self.has(named, stage) || self.has_raw(raw_of(named), stage) {
+            return None;
+        }
+        same_surface::of(hash, &self.program(hash, stage).ok()?.code)
+    }
+
+    pub(super) fn has_same_surface(&self, hash: u64) -> bool {
+        self.same_surface(hash, Stage::Compute).is_some()
     }
 
     /// The code of program `hash` with one way out of its loops, of a pack that has it.
@@ -669,6 +692,41 @@ pub(crate) mod tests {
         assert!(code(HASH) == NEWER && code(raw_of(HASH)) == other(2));
         drop(both);
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// The form that looks which surface light is from stands beside the usual code alone, with its bindings. Off, that code runs, and a program
+    /// that goes by the form's name runs whatever the row says.
+    #[test]
+    fn the_form_of_the_same_surface_stands_beside_the_usual_one() {
+        const HASH: u64 = 0xab54_55fc_6abb_804f;
+        const USUALLY: &[u8] = include_bytes!("../../shaders/programs/ab5455fc6abb804f.dxil");
+        const OURS: &[u8] = include_bytes!("../../shaders/programs/same-surface/ab5455fc6abb804f.dxil");
+        let one = |hash: u64, code: &[u8]| (hash, 3u8, USUAL, Data { words: vec![[1, 1, 0, 3]], ..Data::of(COMPUTE) }.written(), code.to_vec());
+        let named = same_surface::name_of(HASH);
+        let is = |pack: &Pack, hash: u64, code: &[u8]| pack.program(hash, Stage::Compute).unwrap().code[..] == *code;
+        let there = pack("same-surface", &[one(HASH, USUALLY), one(HASH ^ 1, USUALLY)]);
+        assert!(there.has_same_surface(HASH) && !there.has_same_surface(HASH ^ 1) && is(&there, HASH, USUALLY) && is(&there, named, OURS));
+        assert_eq!(there.program(named, Stage::Compute).unwrap().bindings, there.program(HASH, Stage::Compute).unwrap().bindings);
+        // Another code, if it binds the same.
+        let mut other = USUALLY.to_vec();
+        *other.last_mut().unwrap() ^= 1;
+        let others = pack("same-surface-other", &[one(HASH, &other)]);
+        assert!(!others.has_same_surface(HASH) && is(&others, HASH, &other) && others.program(named, Stage::Compute).is_err());
+        // A program of that name, in this pack or the one behind it.
+        let real = || one(named, b"a program of the name");
+        let beside = pack("same-surface-name", &[one(HASH, USUALLY), real()]);
+        let behind = Pack { more: Some(Box::new(pack("same-surface-more", &[real()]))), ..pack("same-surface-before", &[one(HASH, USUALLY)]) };
+        for pack in [beside, behind] {
+            assert!(!pack.has_same_surface(HASH) && is(&pack, HASH, USUALLY) && is(&pack, named, b"a program of the name"));
+        }
+        // A program of a folder.
+        let folder = std::env::temp_dir().join(format!("hustler-same-surface-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{HASH:016x}.compute.dxil")), b"a program of a folder").unwrap();
+        let there = there.with_others(Some(folder.clone()));
+        assert!(!there.has_same_surface(HASH) && is(&there, HASH, b"a program of a folder") && there.program(named, Stage::Compute).is_err());
+        drop(there);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

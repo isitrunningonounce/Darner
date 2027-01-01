@@ -348,6 +348,25 @@ leaf's texture at a hit, as the lamps' pass does. The same test gives the beams 
 are not opaque and of a type the title's walk lets every ray through (issue 1368). They come with the pack, not from here: the lists of lighting tiles they read have another word since
 then, and a copy with the old one would undo that. `renewed/leaves.rs` runs the test itself on this PC's card.
 
+### Shade behind leaves
+
+`shade_behind_leaves` (F1 > Shadows, off by default) reduces light leaking from leaves onto distant surfaces in ray-traced shadow. Six alternate programs
+share `shaders/replace/same_surface.hlsli`, built with `-D DARNER_SAME_SURFACE`:
+
+1. Accept history within 2 % of camera distance from the surface plane, or within 8 % in any direction for leaves.
+2. Beside leaves, count a neighbour's ray as history only for leaves.
+3. Give a sample without history 1/64 of the usual weight. When the four closest samples fail the depth test, look up to two texels away inside the
+   active half-resolution picture. Keep the centre sample if that search finds none.
+
+An alternate stands beside one code alone, the one its source is without the switch (`renewed/same_surface.rs`); where a pack or a folder has another
+program, or a program goes by the alternate's name, the alternate is left out. When the row is first turned on, each dispatch keeps its usual
+pipeline until the alternate is ready, or for good if the driver refuses it, so passes may change at different times. Turned off, the usual pipelines
+run from the next dispatch on; earlier frames in the shadow's history fade as they always do.
+
+The alternate of `ab5455fc6abb804f` (tiles with casters that let light through in a colour) runs where `SUN_ON_NVIDIA` does. On other cards, and on
+RTX 50 cards with drivers 616 to 620, the pack's translation runs there and keeps the old blend. The other five have no gate of that kind, but nobody
+has seen them on an AMD card. Past 256 metres a neighbour's ray counts as an earlier frame, as the title has it, so rules 2 and 3 do less there.
+
 ### Leaves at night
 
 The program that gathers the indirect light over the frames (`34fb51b8a0312e82`) takes a point's light from the four texels of the frame before that it

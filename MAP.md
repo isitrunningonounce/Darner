@@ -21,6 +21,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 
 ## Code
 
+- `native/crates/darner-pc/shaders/programs/same-surface/`: compiled variants for Shade behind leaves. Topics: distant ray-traced shadows, temporal history.
 - `native/crates/darner-pc/src/engine/fast_sim/` holds opt-in Fast Simulation, including entity update rates, crowds, vehicles, the sound clock, simulation jobs and hook checks.
 - `native/crates/darner-pc/src/television/` shows a Steam game of the player's own on the game's televisions and consoles: its window's picture, who has the pad, and how it is started and closed.
 - `native/crates/darner-pc/src/render/vipt/`: VIPT, path traced light (experimental, off by default), with `vipt.rs` beside it. Topics: path tracing, ReSTIR, light cache, lamps, sun shadows, Ray Reconstruction guides, profiles.

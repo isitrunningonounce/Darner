@@ -224,6 +224,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Sun shadow distance | menu `sun_shadows_far` | works from the next start: `DARNER_SUN_SHADOWS_FAR` (`panels/f1/base/begin.rs`), `engine/small.rs` |
+| Shade behind leaves | `shade_behind_leaves` | off by default. Applies per dispatch as alternate pipelines become ready (see `PC_RENDER.md`, "Shade behind leaves") |
 | Distant RT shadows | menu `distant_rt_shadows` | works |
 
 ### The game's own options of unknown effect (tag UNTESTED)
