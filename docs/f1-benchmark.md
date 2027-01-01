@@ -42,7 +42,7 @@ Settings that apply while the game runs come first. Each value costs one 25 s fl
 | Step | Values (best first) |
 |---|---|
 | Upscaler mode | quality → balanced → performance → ultra performance (Max quality: native → quality → balanced → performance; Native leaves this step out and runs with the upscaler off) |
-| Texture detail | full → 1 level down → 2 levels down |
+| Texture quality | full → 1 level down → 2 levels down |
 | Draw distance | 100% → 80% → 60% |
 | Crowd and traffic | 100% → 65% → 40% (both densities together) |
 
@@ -69,7 +69,7 @@ full render size.
 3. **Pick:** from those numbers (each step's factor against the baseline):
    - **Stable 30, Stable 60, Balanced, Max quality, Native:** start from the best picture. Then take the
      step down that gives the most FPS for the least picture until the goal is reached on
-     paper. Picture cost per level: upscaler mode 1.0, texture detail 0.8,
+     paper. Picture cost per level: upscaler mode 1.0, texture quality 0.8,
      draw distance 0.7, crowd and traffic 0.6, distant RT shadows 0.5.
    - **Best FPS:** keep each lower value that gives 3% or more over the value kept so far.
    - **Low latency:** the same, for the 99th-percentile frame time.
@@ -109,7 +109,7 @@ also take time off.
 ## 5. During the run
 
 The game restarts as the hidden Benchmark profile, with Darner's own save. Each flight shows a
-toast: `Benchmark 5/14 • Texture detail: 1 level down • about 15 min left`. **F1** or **Esc**
+toast: `Benchmark 5/14 • Texture quality: 1 level down • about 15 min left`. **F1** or **Esc**
 (or the pad's menu chord, or Back) cancels at any time. Your settings go back and the game
 returns to your profile. If the run is cut off by a crash or by closing the game, the next start
 puts your settings back as well.

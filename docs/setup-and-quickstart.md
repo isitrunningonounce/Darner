@@ -87,7 +87,7 @@ With 16 GB of RAM or less, or a laptop card, it stays at the 8 GB row; RTX 20 / 
 - **Ray tracing**: hardware (default), software, or off for weaker cards. Takes effect at the next start.
 
 ### Automatic benchmark
-**F1 > Quick tools (T) > Settings advisor > Run benchmark** first shows a plan: the console profile (Series X or Series S, your choice), every setting it will test with its values, and about how long it takes. It then flies a city route once per value: upscaler mode, texture detail, draw distance, crowd and traffic, ray tracing and distant RT shadows. It picks the settings for the goal, and saves them as a named settings profile (such as `Balanced - Series S`). At the end F1 opens on the results. See [F1 benchmark](f1-benchmark.md).
+**F1 > Quick tools (T) > Settings advisor > Run benchmark** first shows a plan: the console profile (Series X or Series S, your choice), every setting it will test with its values, and about how long it takes. It then flies a city route once per value: upscaler mode, texture quality, draw distance, crowd and traffic, ray tracing and distant RT shadows. It picks the settings for the goal, and saves them as a named settings profile (such as `Balanced - Series S`). At the end F1 opens on the results. See [F1 benchmark](f1-benchmark.md).
 
 ### Memory for cards with less video memory
 - 8 GB cards keep the game's own streaming budget. Cards of 6 GB and less get a lower one by themselves.
