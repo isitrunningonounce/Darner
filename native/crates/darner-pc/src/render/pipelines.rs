@@ -23,7 +23,7 @@
 //! What the driver's compiler made of a pipeline is kept on disk ([`super::compiled`]) and given back to it the next time.
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -228,6 +228,24 @@ pub(crate) fn kept_here() -> usize {
     kept
 }
 
+/// How many stay from here on, where `most` do and `first` did as the game started. `gone`: how many went within the last [`LOOKS`] turns. `free` and
+/// `to_give` as in [`kept_with`], now.
+///
+/// (1,377 players' runs of 5 minutes and longer, .28.01 and .30.01: with [`KEPT`] more than 100 went a minute in 55 of 191, and came again; with twice as
+/// many in none of 1,005. What was free as the game started says little of how it is later: most of those had gigabytes to give all the time.)
+fn kept_now(most: usize, first: usize, gone: u64, free: u64, to_give: u64) -> usize {
+    if most > first && to_give >> 30 < 3 {
+        return first;
+    }
+    if most < 2 * KEPT && gone >= 256 && free >> 30 >= 1 && to_give >> 30 >= 6 {
+        return (most + KEPT / 4).min(2 * KEPT);
+    }
+    most
+}
+
+/// So many turns lie between two looks at that.
+const LOOKS: u32 = 60;
+
 /// Whether it has 32 GB or more. (One with 16 GB may keep as many as that, if they were free, but has not the room to make nearly all of them at once.)
 pub(crate) fn much_memory() -> bool {
     memory().0 >> 30 >= 20
@@ -431,8 +449,11 @@ pub struct Stats {
 pub struct Pipelines {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
-    /// So many states stay ([`KEPT`]).
-    most: usize,
+    /// So many states stay ([`KEPT`]); and so many did at the start, if that number may change during play ([`kept_now`]).
+    most: AtomicUsize,
+    first: Option<usize>,
+    /// How many had gone at the last look.
+    gone: AtomicU64,
 }
 
 struct Shared {
@@ -526,7 +547,7 @@ impl Pipelines {
             std::thread::Builder::new().name(format!("pipelines {n}")).spawn(move || shared.make_all()).map_err(|e| format!("a thread for pipelines: {e}"))
         };
         let threads = (0..threads).map(start).collect::<Result<_, _>>()?;
-        Ok(Self { shared, threads, most: KEPT })
+        Ok(Self { shared, threads, most: AtomicUsize::new(KEPT), first: None, gone: AtomicU64::new(0) })
     }
 
     /// From now on what counts as kept ([`Self::keep`]) has its other half with Windows, too; what `finished` does not know is made for that.
@@ -559,12 +580,32 @@ impl Pipelines {
 
     /// Keeps so many states instead of [`KEPT`].
     pub(crate) fn at_most(mut self, most: usize) -> Self {
-        self.most = most;
+        *self.most.get_mut() = most;
+        self
+    }
+
+    /// How many stay goes by the PC's memory and by how many go, from now on.
+    pub(crate) fn as_memory_allows(mut self) -> Self {
+        self.first = Some(self.most());
         self
     }
 
     pub(crate) fn most(&self) -> usize {
-        self.most
+        self.most.load(Ordering::Relaxed)
+    }
+
+    /// Looks whether more may stay, or only as many as at the start.
+    fn look_at_memory(&self, now: u32) {
+        let Some(first) = self.first.filter(|_| now % LOOKS == 0) else { return };
+        let gone = self.shared.gone.load(Ordering::Acquire);
+        let lately = gone - self.gone.swap(gone, Ordering::Relaxed);
+        let (_, free, to_give) = memory();
+        let (was, most) = (self.most(), kept_now(self.most(), first, lately, free, to_give));
+        if was != most {
+            self.most.store(most, Ordering::Relaxed);
+            let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+            tracing::info!("PC renderer: {most} pipelines may stay now, not {was}: {lately} went within the last {LOOKS} turns; {:.1} GB of memory free, {:.1} to give", gb(free), gb(to_give));
+        }
     }
 
     /// The pipeline of description `of`, for a draw or dispatch that wants it now. `quad`: the form that leaves out pixels of each four by
@@ -684,12 +725,13 @@ impl Pipelines {
             going.drain(..count).collect()
         };
         drop(free);
-        let count = lock(&s.there).len();
-        if count <= self.most || now <= STAYS || ALL_STAY.load(Ordering::Relaxed) {
+        self.look_at_memory(now);
+        let (count, most) = (lock(&s.there).len(), self.most());
+        if count <= most || now <= STAYS || ALL_STAY.load(Ordering::Relaxed) {
             return now;
         }
         // (Some more than need be, or every new one would bring the next look at all of them.)
-        let over = (count - self.most + self.most / 16).min(AT_A_TIME);
+        let over = (count - most + most / 16).min(AT_A_TIME);
         let until = now - STAYS;
         let mut there = std::mem::take(&mut *lock(&s.there));
         let mut idle: Vec<(u32, usize)> = there.iter().enumerate().map(|(i, m)| (m.last.load(Ordering::Relaxed), i)).filter(|(last, _)| *last <= until).collect();
@@ -1833,6 +1875,19 @@ pub(crate) mod tests {
         assert!(pipelines.get(&with_mask(1000), false).wait(Duration::from_secs(20)).is_some());
         assert!(all.iter().all(|m| m.wait(Duration::from_secs(20)).is_some()));
         assert_eq!(pipelines.stats().made, 201);
+    }
+
+    #[test]
+    fn more_stay_while_many_go_and_the_pc_has_memory() {
+        let now = |most, gone, free: u64, to_give: u64| kept_now(most, KEPT, gone, free << 30, to_give << 30);
+        // A step at a time, and no more than twice as many.
+        assert_eq!((now(KEPT, 256, 2, 8), now(5_120, 900, 2, 8), now(8_000, 900, 2, 8), now(8_192, 900, 2, 8)), (5_120, 6_144, 8_192, 8_192));
+        // Hardly any go, or there is no memory for more: as it was.
+        assert_eq!((now(KEPT, 255, 9, 30), now(KEPT, 900, 0, 30), now(KEPT, 900, 9, 5), now(5_120, 900, 9, 4)), (KEPT, KEPT, KEPT, 5_120));
+        // Windows has little left: what came on top goes, and never what stayed at the start.
+        assert_eq!((now(6_144, 900, 1, 2), now(KEPT, 900, 0, 0)), (KEPT, KEPT));
+        assert_eq!(kept_now(2 * KEPT, 2 * KEPT, 900, 9 << 30, 1 << 30), 2 * KEPT);
+        assert_eq!(kept_now(4 * KEPT, 4 * KEPT, 900, 9 << 30, 30 << 30), 4 * KEPT);
     }
 
     #[test]

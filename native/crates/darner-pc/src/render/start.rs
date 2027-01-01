@@ -133,8 +133,10 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     super::rr::made::if_wanted(&places.programs.with_file_name("render.raw.pack"));
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("DARNER_PC_RENDER_SWAP").map(Into::into)).with_raw(&places.programs.with_file_name("render.raw.pack")).with_more(&places.more()));
     super::rr::raw_is_there(pack.any_raw());
-    let most = std::env::var("DARNER_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(kept_here);
-    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).without(broken(&device, folder.as_deref())).guarded(without_it);
+    let asked = std::env::var("DARNER_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok());
+    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(asked.unwrap_or_else(kept_here));
+    let pipelines = if asked.is_none() { pipelines.as_memory_allows() } else { pipelines };
+    let pipelines = pipelines.without(broken(&device, folder.as_deref())).guarded(without_it);
     let space = Arc::new(Space::new(&device)?);
     let near = rest_near(crate::engine::threads::one_queue(), card::radeon().is_some(), std::env::var("DARNER_PC_RENDER_NEAR").ok().as_deref());
     let near = if near == Rest::Both && !super::layouts::read_by_both(&device) {
