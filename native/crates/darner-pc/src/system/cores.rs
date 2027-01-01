@@ -5,6 +5,9 @@
 //! the first where they are alike. It is a wish: Windows still goes elsewhere when it has to. What works behind the game, making pipelines and
 //! reading files, stays free ([`anywhere`]), so that it takes nothing from the game while the other piece idles.
 //!
+//! The same on a processor with fast and slow cores (Intel's from the 12th generation on): there it keeps to the fast ones, which Windows else mixes
+//! with the slow.
+//!
 //! Never by itself: players of the same processor measured both, fewer long frames and more of them. The rule of which piece is Darner's
 //! (`darner-hle` `placement.rs`), as is the variable's name.
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,11 +43,27 @@ struct Pieces {
     said: String,
 }
 
+/// The fast cores of a processor that has slow ones too, if they could carry the game alone. (Some have three kinds: only the fastest counts.)
+fn fast(all: &[One]) -> Option<Pieces> {
+    let fastest = all.iter().map(|one| one.class).max()?;
+    let of: Vec<_> = all.iter().filter(|one| one.class == fastest).collect();
+    let cores = |of: &mut dyn Iterator<Item = &One>| of.map(|one| (one.group, one.core)).collect::<BTreeSet<_>>().len();
+    let (fast, whole) = (cores(&mut of.iter().copied()), cores(&mut all.iter()));
+    if fast < LEAST || of.len() == all.len() {
+        return None;
+    }
+    let said = format!("the {fast} fast cores of {whole}: {} processors", of.len());
+    Some(Pieces { best: of.iter().map(|one| one.id).collect(), all: all.iter().map(|one| one.id).collect(), said })
+}
+
 /// The piece the game is kept to; none where there are not two that could carry it.
 fn best(all: &[One], caches: &[Cache]) -> Option<Pieces> {
     let mut pieces: BTreeMap<(u16, u8), Vec<One>> = BTreeMap::new();
     for one in all {
         pieces.entry((one.group, one.cache)).or_default().push(*one);
+    }
+    if let Some(fast) = fast(all) {
+        return Some(fast);
     }
     pieces.retain(|_, of| of.iter().map(|one| one.core).collect::<BTreeSet<_>>().len() >= LEAST);
     if pieces.len() < 2 {
@@ -191,6 +210,19 @@ mod tests {
     use windows_sys::Win32::System::Threading::GetProcessDefaultCpuSets;
 
     use super::*;
+
+    #[test]
+    fn of_fast_and_slow_cores_the_fast_ones_are_the_games() {
+        let of = |fast: usize, slow: usize| {
+            let one = |id: usize, core: usize, class| One { id: id as u32, group: 0, number: id as u8, core: core as u8, cache: 0, class };
+            let mut all: Vec<_> = (0..fast * 2).map(|n| one(n, n / 2, 1)).collect();
+            all.extend((0..slow).map(|n| one(fast * 2 + n, fast + n, 0)));
+            best(&all, &[(0, !0, 25 << 20)]).map(|pieces| (pieces.best, pieces.all.len(), pieces.said))
+        };
+        assert_eq!(of(8, 4), Some(((0..16).collect(), 20, "the 8 fast cores of 12: 16 processors".into())));
+        // Too few fast ones to carry it, and none that are slow.
+        assert_eq!((of(4, 8), of(8, 0)), (None, None));
+    }
 
     /// `pieces` pieces of `cores` cores with `threads` threads each, and their caches in MiB.
     fn made(cores: usize, threads: usize, sizes: &[u32]) -> (Vec<One>, Vec<Cache>) {
