@@ -2135,12 +2135,9 @@ fn must_put(held: Option<[f32; 3]>, at: [f32; 3], here: Option<[f32; 3]>) -> boo
 
 fn clear_wanted(c: &Ctx) {
     let (p, law) = (c.ped, law());
-    if let Some(id) = ent(N::GetWantedIncidentForPed, p, &[0, 0]).map(|r| r[0] as u32 as i32)
-        && id != -1
-        && truthy(call(N::IsIncidentValid, &[id as u32 as u64, 0]))
-    {
-        call(N::DeleteIncident, &[id as u32 as u64]);
-    }
+    // The player's incident is not deleted here: the delete destroys it at once, whatever another
+    // thread is doing with it, and the title's job goes through the list of incidents while
+    // reading one. Clearing the level ends the incident the title's own way.
     ent(N::ClearPlayerWantedLevel, p, &[]);
     ent(N::ClearPedLawRecordsForFaction, p, &[law, 0, 1]);
     ent(N::DiscardCrimesOfPed, p, &[]);
