@@ -3,7 +3,7 @@
 //!
 //! What lies on the card counts there as well, byte for byte: Windows keeps a place for it, in case it has to go. So textures that are only kept for the
 //! next one who wants them ([`super::files`]) can take the last of a PC's memory while a large card has plenty. Here is how much of them may stay.
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
@@ -61,7 +61,7 @@ fn promise() -> Option<Promise> {
 pub(super) fn may_stay(kept: u64, spare: u64) -> u64 {
     let Some(p) = promise() else { return u64::MAX };
     let left = p.left + if now() < DOUBTED.load(Relaxed) { 0 } else { p.more };
-    tell(left);
+    tell(left, p.left + p.more);
     stays(kept, spare, left)
 }
 
@@ -69,12 +69,49 @@ fn stays(kept: u64, spare: u64, left: u64) -> u64 {
     kept.saturating_add(spare).saturating_add(left).saturating_sub(FLOOR)
 }
 
-/// The player hears once that there is hardly any left.
-fn tell(left: u64) {
-    static TOLD: AtomicBool = AtomicBool::new(false);
-    if (left < LITTLE || REFUSED.load(Relaxed)) && !TOLD.swap(true, Relaxed) {
-        crate::panels::notice("Memory", "Windows has almost none left to give. Close other programs or make the page file larger.");
+/// What the player hears.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Word {
+    /// There is hardly any left: once.
+    Little,
+    /// Somebody got none: the game can end at any moment. Again after [`QUIET`], if it happens again.
+    Nothing,
+}
+
+/// Milliseconds.
+const QUIET: u64 = 10 * 60_000;
+
+/// `left`: now, and with all the page files may still grow by: a request also fails while Windows makes one larger, which is over soon.
+/// `little`: that was said; `nothing`: when that was said last.
+fn word([left, at_last]: [u64; 2], refused: bool, little: bool, nothing: Option<u64>, now: u64) -> Option<Word> {
+    if refused && at_last < LITTLE && nothing.is_none_or(|last| now >= last + QUIET) {
+        return Some(Word::Nothing);
     }
+    ((left < LITTLE || refused) && !little && nothing.is_none()).then_some(Word::Little)
+}
+
+fn tell(left: u64, at_last: u64) {
+    static TOLD: Mutex<(bool, Option<u64>)> = Mutex::new((false, None));
+    let refused = REFUSED.swap(false, Relaxed);
+    if left >= LITTLE && !refused {
+        return;
+    }
+    let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = now();
+    let word = word([left, at_last], refused, told.0, told.1, now);
+    match word {
+        Some(Word::Little) => told.0 = true,
+        Some(Word::Nothing) => told.1 = Some(now),
+        None => return,
+    }
+    drop(told);
+    crate::panels::notice(
+        "Memory",
+        match word {
+            Some(Word::Nothing) => "Windows has none left: the game may close. Save now, then close other programs or make the page file larger.",
+            _ => "Windows has almost none left to give. Close other programs or make the page file larger.",
+        },
+    );
 }
 
 /// For the log.
@@ -183,6 +220,23 @@ mod tests {
         // What is free in heaps already is on its way back: not twice.
         assert_eq!(stays(10 * GIB, 3 * GIB, GIB), 10 * GIB);
         assert_eq!(stays(2 * GIB, 0, GIB), 0, "no more than there is");
+    }
+
+    #[test]
+    fn the_player_hears_again_when_somebody_got_no_memory() {
+        // Hardly any left: once.
+        assert_eq!(word([GIB; 2], false, false, None, 0), Some(Word::Little));
+        assert_eq!(word([GIB; 2], false, true, None, 5000), None);
+        assert_eq!(word([20 * GIB; 2], false, false, None, 0), None);
+        // Hours later a request fails: said all the same, and not with each one.
+        assert_eq!(word([0; 2], true, true, None, 7_200_000), Some(Word::Nothing));
+        assert_eq!(word([0; 2], true, true, Some(7_200_000), 7_260_000), None);
+        assert_eq!(word([0; 2], true, true, Some(7_200_000), 7_800_000), Some(Word::Nothing));
+        // The page file is being made larger: no alarm.
+        assert_eq!(word([0, 20 * GIB], true, true, None, 5000), None);
+        assert_eq!(word([0, 20 * GIB], true, false, None, 5000), Some(Word::Little));
+        // The weaker word does not come after the stronger one.
+        assert_eq!(word([GIB; 2], false, false, Some(0), 5000), None);
     }
 
     #[test]
