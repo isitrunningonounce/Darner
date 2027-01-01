@@ -7,7 +7,7 @@
 // earlier point in the next frame, and stayed for as long as the view rested. The wall shone white between the leaves.
 //
 // Here the point also has to lie in the plane of the surface. (Its depth alone says too little: along a wall seen at a slant
-// it changes from pixel to pixel.) Leaves lie in every plane, so for them it is the distance.
+// it changes from pixel to pixel.) Leaves use the distance in any direction.
 
 struct Surface
 {
@@ -50,14 +50,17 @@ float settled(uint texel)
 }
 
 // The mean light of the texels within two of pixel `at` that lie at its distance `away`; `otherwise` where there are none.
-float light_beside(Texture2D<float4> depths, Texture2D<uint4> lights, uint2 at, float away, float otherwise)
+float light_beside(Texture2D<float4> depths, Texture2D<uint4> lights, uint2 at, uint2 active_size, float away, float otherwise)
 {
+    // Dynamic resolution may leave old texels beyond the active picture.
+    int2 active_texels = int2((active_size + 1u) >> 1u);
     float sum = 0.0f, all = 0.0f;
     for (int y = -2; y <= 2; y++)
     {
         for (int x = -2; x <= 2; x++)
         {
             int3 q = int3(int2(at >> 1u) + int2(x, y), 0);
+            if (any(q.xy < 0) || any(q.xy >= active_texels)) continue;
             uint texel = lights.Load(q).x;
             float light = float(texel & 0xffu) / 255.0f;
             float w = abs(away / abs(depths.Load(q).x) - 1.0f) < 0.075f ? settled(texel) : 0.0f;

@@ -1328,7 +1328,7 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
 #endif
                             float w_sum = fadd(fadd(fadd(w0, w1), w2), w3);
 #ifdef DARNER_SAME_SURFACE
-                            if (w_sum == 0.0f) sc_v = light_beside(tex(e_0_6a0), tex_uint(e_0_6e0), uint2(px_u, py_u), z_a, sc_v);
+                            if (w_sum == 0.0f) sc_v = light_beside(tex(e_0_6a0), tex_uint(e_0_6e0), uint2(px_u, py_u), uint2(target_w, target_h), z_a, sc_v);
 #endif
                             float s_acc = fmad(s3_v, w3, fmad(s2_v, w2, fmad(s0_v, w0, mul_legacy(s1_v, w1))));
 

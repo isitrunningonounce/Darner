@@ -2200,13 +2200,13 @@ pub(crate) mod tests {
         use super::super::renewed::same_surface::name_of;
         const HAS: u64 = 0x11;
         const WITHOUT: u64 = 0x22;
-        const NOT_THERE: u64 = 0x33;
+        const REFUSED: u64 = 0x33;
         static ON: AtomicBool = AtomicBool::new(false);
         let code = |n: u32| compiled("cs_6_0", &format!("[numthreads({n}, 1, 1)] void main() {{}}"));
         let (Some(device), Some(usual), Some(other)) = (device(), code(1), code(2)) else { return };
         let one = |hash, code: &[u8]| (hash, 3, 0, Data::of(COMPUTE).written(), code.to_vec());
-        let pack = Arc::new(pack("other-form", &[one(HAS, &usual), one(name_of(HAS), &other), one(WITHOUT, &usual), one(NOT_THERE, &usual)]));
-        let all: Vec<Arc<[u8]>> = [HAS, WITHOUT, NOT_THERE].map(|hash| Arc::<[u8]>::from(compute(hash))).to_vec();
+        let pack = Arc::new(pack("other-form", &[one(HAS, &usual), one(name_of(HAS), &other), one(WITHOUT, &usual), one(REFUSED, &usual), one(name_of(REFUSED), b"invalid DXIL")]));
+        let all: Vec<Arc<[u8]>> = [HAS, WITHOUT, REFUSED].map(|hash| Arc::<[u8]>::from(compute(hash))).to_vec();
         let programs = Programs::new(Pipelines::new(&device, pack, 2).unwrap(), Box::new(move |object| Some(all[object - 1].clone())), Duration::from_secs(20))
             .with_same_surface(|hash| hash != WITHOUT, || ON.load(Ordering::Relaxed));
         let objects = [1, 2, 3].map(|object| programs.of(object).unwrap());

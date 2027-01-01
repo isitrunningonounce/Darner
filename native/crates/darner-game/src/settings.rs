@@ -1751,7 +1751,7 @@ pub const SETTINGS: &[Setting] = &[
     ours(
         "shade_behind_leaves",
         "Shade behind leaves",
-        "With ray tracing a far wall in the shade no longer shines white between the leaves in front of it.",
+        "Reduces light leaking behind leaves in distant ray-traced shadows.",
         Ours::ShadeBehindLeaves,
         SWITCH,
         When::Now,

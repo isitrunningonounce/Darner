@@ -2608,7 +2608,7 @@
         "setting.rr_raw.about": "Ray Reconstruction gets every reflection ray of a frame as it is, each with random numbers of its own. Costs frames.",
         "setting.screen_overlay.label": "Screen overlay",
         "setting.screen_overlay.about": "Off: no texture is laid over the whole picture.",
-        "setting.shade_behind_leaves.about": "Wł.: przy ray tracingu ściana w cieniu, oddalona o około 40 m lub więcej, pozostaje ciemna za liśćmi. Gdy wył., może świecić na biało między nimi. Kosztuje niewiele. Jeszcze niesprawdzone na karcie AMD; na nich oraz na kartach RTX 50 ze sterownikami 616–620 miejsca z kolorowym szkłem pozostają bez zmian. Domyślnie wył. Działa od razu.",
+        "setting.shade_behind_leaves.about": "Ogranicza przeciekanie światła za liśćmi w odległych cieniach przy śledzeniu promieni.",
         "setting.shade_behind_leaves.label": "Cień za liśćmi",
         "setting.shadow_lift.label": "Gray shadow lift",
         "setting.shadow_lift.about": "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",

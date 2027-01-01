@@ -21,6 +21,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 
 ## Code
 
+- `native/crates/darner-pc/shaders/programs/same-surface/`: compiled variants for Shade behind leaves. Topics: distant ray-traced shadows, temporal history.
 - `native/crates/darner-pc/src/engine/fast_sim/` holds opt-in Fast Simulation, including entity update rates, crowds, vehicles, the sound clock, simulation jobs and hook checks.
 - `apps/darner/`: the `darner` command and app. Topics: commands, start, preload, F1 rows, profiles, mods, translate, zip-logs, play log, update check, SDK downloads.
 - `crates/darner-archive/`: every shader of the title out of the player's own game files. Topics: shader archive, shader containers.

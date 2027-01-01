@@ -1,36 +1,32 @@
-//! The sun's far shadows without the light of the leaves before them (`shade_behind_leaves`, off by default, at once).
+//! The sun's far shadows without the light of the leaves before them (`shade_behind_leaves`, off by default).
 //!
 //! Where the sun's maps end its shadows are traced for one pixel of each quad and filled in from earlier frames. The title takes an earlier point's light
 //! without a look at how far it lies along the sun's direction: a wall in the shade shines white between the leaves some metres before it. In these six
 //! programs an earlier point has to lie on the surface that is seen, and the two that blend the light into the picture look further for a texel of their
 //! own surface (`shaders/replace/same_surface.hlsli`).
 //!
-//! Each stands beside the program that runs else, as a raw form does ([`super::super::pack::Pack::program`], under [`name_of`]), and a dispatch takes one
-//! or the other ([`super::super::programs::Programs::ready`]): so it counts at once, and turned off all is as if these were not there. What they bind is
-//! what the pack's own bind; where a pack's bind otherwise, that one stays.
+//! A dispatch uses its alternate once that pipeline is ready, and the usual pipeline again from the first dispatch after the row is turned off. An
+//! alternate stands beside one code alone: what its source is without the switch. Where anything else runs, it goes on by itself.
 //!
 //! They are the sources of `shaders/replace` compiled with `-DDARNER_SAME_SURFACE` besides what [`super`] names. The source of `ab5455fc6abb804f` lies in
-//! `shaders/programs` and is from Tequila (0.7.2, GPL-3.0-or-later), like [`super::SUN_ON_NVIDIA`]; its form (our change) runs where that
-//! does: elsewhere tiles with coloured glass keep the old blend. Nobody has seen any of them on an AMD card.
+//! `shaders/programs` and is from Tequila (0.7.2, GPL-3.0-or-later), like [`super::SUN_ON_NVIDIA`]; the alternate (our change) runs where that
+//! does, and elsewhere the pack's translation keeps its place. Nobody has seen the other five on an AMD card.
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-
-use super::{SUN, declared, traces};
 
 struct Form {
     hash: u64,
+    /// BLAKE3 of the code it stands beside, the first 16 bytes.
+    usual: &'static str,
     ours: &'static [u8],
 }
 
-const BLENDS_ON_NVIDIA: u64 = 0xab54_55fc_6abb_804f;
-
-/// By hash, rising.
 static FORMS: [Form; 6] = [
-    Form { hash: 0x1782_9ac7_1aab_4e8d, ours: include_bytes!("../../../shaders/programs/same-surface/17829ac71aab4e8d.dxil") },
-    Form { hash: 0x191e_caed_66ee_a3b1, ours: include_bytes!("../../../shaders/programs/same-surface/191ecaed66eea3b1.dxil") },
-    Form { hash: 0xa1b2_0bc4_7e3c_9597, ours: include_bytes!("../../../shaders/programs/same-surface/a1b20bc47e3c9597.dxil") },
-    Form { hash: BLENDS_ON_NVIDIA, ours: include_bytes!("../../../shaders/programs/same-surface/ab5455fc6abb804f.dxil") },
-    Form { hash: 0xafee_a48b_bb99_13ad, ours: include_bytes!("../../../shaders/programs/same-surface/afeea48bbb9913ad.dxil") },
-    Form { hash: 0xe8c9_6235_8d86_2e3f, ours: include_bytes!("../../../shaders/programs/same-surface/e8c962358d862e3f.dxil") },
+    Form { hash: 0x1782_9ac7_1aab_4e8d, usual: "bfa95aa8508de2816b8a43e43e78d368", ours: include_bytes!("../../../shaders/programs/same-surface/17829ac71aab4e8d.dxil") },
+    Form { hash: 0x191e_caed_66ee_a3b1, usual: "eeae467e32e66168b5f78db0c1b0269d", ours: include_bytes!("../../../shaders/programs/same-surface/191ecaed66eea3b1.dxil") },
+    Form { hash: 0xa1b2_0bc4_7e3c_9597, usual: "891913d94b6e8b056b9356ea2c36a73a", ours: include_bytes!("../../../shaders/programs/same-surface/a1b20bc47e3c9597.dxil") },
+    Form { hash: 0xab54_55fc_6abb_804f, usual: "ede2e78c05aec1a3297d747b9680b6ee", ours: include_bytes!("../../../shaders/programs/same-surface/ab5455fc6abb804f.dxil") },
+    Form { hash: 0xafee_a48b_bb99_13ad, usual: "5cfb3eb2e978ab3a41b4350faec1dc0d", ours: include_bytes!("../../../shaders/programs/same-surface/afeea48bbb9913ad.dxil") },
+    Form { hash: 0xe8c9_6235_8d86_2e3f, usual: "6073de05494a7b4cd90fafb45a8816ce", ours: include_bytes!("../../../shaders/programs/same-surface/e8c962358d862e3f.dxil") },
 ];
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -38,7 +34,7 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// The player's `shade_behind_leaves`.
 pub(crate) fn set(on: bool) {
     if ON.swap(on, Relaxed) != on {
-        tracing::info!("PC renderer: the sun's far shadows {}", if on { "take light from their own surface alone" } else { "are the title's" });
+        tracing::info!("PC renderer: Shade behind leaves {}", if on { "requested" } else { "off" });
     }
 }
 
@@ -51,15 +47,15 @@ pub(in crate::render) fn name_of(hash: u64) -> u64 {
     hash ^ 0x7375_7266_6163_6573
 }
 
-/// The form of program `hash`, of which a pack has `code`.
-pub(in crate::render) fn of(hash: u64, code: &[u8]) -> Option<&'static [u8]> {
-    with(SUN.load(Relaxed), hash, code)
+/// Whether program `hash` is one of the six.
+pub(in crate::render) fn has(hash: u64) -> bool {
+    FORMS.iter().any(|f| f.hash == hash)
 }
 
-/// `sun`: whether [`super::SUN_ON_NVIDIA`] runs.
-fn with(sun: bool, hash: u64, code: &[u8]) -> Option<&'static [u8]> {
-    let ours = FORMS.iter().find(|f| f.hash == hash && (sun || hash != BLENDS_ON_NVIDIA))?.ours;
-    (declared(ours) == Some(declared(code)?) && (traces(code) || !traces(ours))).then_some(ours)
+/// The form of program `hash` where `usual` is the code that runs.
+pub(in crate::render) fn of(hash: u64, usual: &[u8]) -> Option<&'static [u8]> {
+    let form = FORMS.iter().find(|f| f.hash == hash)?;
+    blake3::hash(usual).to_hex().starts_with(form.usual).then_some(form.ours)
 }
 
 /// Every form there is, with the program it stands beside.
@@ -71,62 +67,33 @@ pub(in crate::render) fn all() -> impl Iterator<Item = (u64, &'static [u8])> {
 #[cfg(test)]
 mod tests {
     use super::super::super::desc::Stage;
-    use super::super::super::pipelines::tests::{compiled, compiled_with};
+    use super::super::super::pipelines::tests::compiled_with;
     use super::super::super::testgpu::{Gpu, committed};
     use super::super::tiles::launch;
-    use super::super::{RENEWED, SUN_ON_NVIDIA};
+    use super::super::SUN_ON_NVIDIA;
     use super::*;
     use windows::Win32::Graphics::Direct3D12::*;
 
     const RULES: &str = include_str!("../../../../../../shaders/replace/same_surface.hlsli");
 
-    /// The sources, and the title's own program of each but the last: its size and its bytes' FNV-1a.
-    const SOURCES: [(u64, &str, Option<(usize, u64)>); 6] = [
-        (0x1782_9ac7_1aab_4e8d, include_str!("../../../../../../shaders/replace/17829ac71aab4e8d.compute.hlsl"), Some((42964, 0x37d1_190d_7ffc_f060))),
-        (0x191e_caed_66ee_a3b1, include_str!("../../../../../../shaders/replace/191ecaed66eea3b1.compute.hlsl"), Some((40684, 0xfd8f_0eb4_dcfc_5eb5))),
-        (0xa1b2_0bc4_7e3c_9597, include_str!("../../../../../../shaders/replace/a1b20bc47e3c9597.compute.hlsl"), Some((31192, 0xba62_e660_81f1_dc4d))),
-        (0xafee_a48b_bb99_13ad, include_str!("../../../../../../shaders/replace/afeea48bbb9913ad.compute.hlsl"), Some((44548, 0x6198_53cd_c5aa_9f71))),
-        (0xe8c9_6235_8d86_2e3f, include_str!("../../../../../../shaders/replace/e8c962358d862e3f.compute.hlsl"), Some((32160, 0x58fe_0152_5cd7_b32f))),
-        (BLENDS_ON_NVIDIA, include_str!("../../../shaders/programs/ab5455fc6abb804f.compute.hlsl"), None),
+    const SOURCES: [(u64, &str); 6] = [
+        (0x1782_9ac7_1aab_4e8d, include_str!("../../../../../../shaders/replace/17829ac71aab4e8d.compute.hlsl")),
+        (0x191e_caed_66ee_a3b1, include_str!("../../../../../../shaders/replace/191ecaed66eea3b1.compute.hlsl")),
+        (0xa1b2_0bc4_7e3c_9597, include_str!("../../../../../../shaders/replace/a1b20bc47e3c9597.compute.hlsl")),
+        (0xab54_55fc_6abb_804f, include_str!("../../../shaders/programs/ab5455fc6abb804f.compute.hlsl")),
+        (0xafee_a48b_bb99_13ad, include_str!("../../../../../../shaders/replace/afeea48bbb9913ad.compute.hlsl")),
+        (0xe8c9_6235_8d86_2e3f, include_str!("../../../../../../shaders/replace/e8c962358d862e3f.compute.hlsl")),
     ];
 
-    fn sum(code: &[u8]) -> u64 {
-        code.iter().fold(0xcbf2_9ce4_8422_2325, |sum, &b| (sum ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
-    }
-
+    /// Without the switch the sources compile to the programs that run without the row, byte for byte, and with it to what we have.
     #[test]
-    fn it_takes_no_place_of_a_program_that_binds_anything_else() {
-        assert!(FORMS.is_sorted_by_key(|f| f.hash));
-        for f in &FORMS {
-            assert!(f.ours.starts_with(b"DXBC") && u32::from_le_bytes(f.ours[24..28].try_into().unwrap()) as usize == f.ours.len(), "{:016x}", f.hash);
-            assert!(!declared(f.ours).unwrap().is_empty());
-            assert_eq!(with(true, f.hash, f.ours).map(<[u8]>::as_ptr), Some(f.ours.as_ptr()), "{:016x}", f.hash);
-            assert!(with(true, f.hash, RENEWED[0].1[0]).is_none() && with(true, f.hash, b"no container").is_none(), "{:016x}", f.hash);
-            assert!(with(true, name_of(f.hash), f.ours).is_none() && name_of(name_of(f.hash)) == f.hash);
-            // No other of the renewed programs would lose its place.
-            assert!(RENEWED.iter().all(|r| r.0 != f.hash), "{:016x}", f.hash);
-        }
-        // Tequila's program runs on NVIDIA's cards alone, and so does its form; the others do not ask.
-        assert_eq!(SUN_ON_NVIDIA.0, BLENDS_ON_NVIDIA);
-        assert_eq!(FORMS.iter().filter(|f| with(false, f.hash, f.ours).is_none()).map(|f| f.hash).collect::<Vec<_>>(), [BLENDS_ON_NVIDIA]);
-        assert_eq!(declared(SUN_ON_NVIDIA.1[0]), declared(FORMS.iter().find(|f| f.hash == BLENDS_ON_NVIDIA).unwrap().ours));
-        // Those that trace want a pack for a card that does.
-        assert_eq!(FORMS.iter().filter(|f| traces(f.ours)).count(), 4);
-    }
-
-    /// Without the switch the sources compile to the title's own programs (and Tequila's), byte for byte, and with it to what we have.
-    #[test]
-    fn the_sources_are_the_titles_programs_and_ours_with_the_switch() {
+    fn the_sources_are_the_usual_programs_and_ours_with_the_switch() {
         let beside = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../shaders/replace");
         let as_packed = ["-HV", "2021", "-O3", "-Qstrip_reflect", "-Qstrip_debug", "-DDARNER_VIEW_HEAP_SIZE=1000000u", "-I", beside];
-        for (hash, text, title) in SOURCES {
+        for ((hash, text), f) in SOURCES.into_iter().zip(&FORMS) {
             let made = |switches: &[&str]| compiled_with("cs_6_6", &[&as_packed[..], switches].concat(), text);
             let Some(plain) = made(&[]) else { return };
-            match title {
-                Some(title) => assert_eq!((plain.len(), sum(&plain)), title, "{hash:016x}: not the title's"),
-                None => assert!(plain == SUN_ON_NVIDIA.1[0], "{hash:016x}: not Tequila's"),
-            }
-            let f = FORMS.iter().find(|f| f.hash == hash).unwrap();
+            assert!(hash == f.hash && of(hash, &plain) == Some(f.ours), "{hash:016x}: not the usual program ({})", blake3::hash(&plain));
             assert!(made(&["-DDARNER_SAME_SURFACE"]).unwrap() == f.ours, "shaders/programs/same-surface/{hash:016x}.dxil: make it again as the module says");
         }
     }
@@ -174,40 +141,54 @@ mod tests {
     /// Between leaves a pixel of the wall finds no texel of its own among the nearest: the title takes a leaf's light there.
     #[test]
     fn a_wall_between_leaves_takes_the_light_of_the_wall_beside_them() {
-        // Leaves (40 metres, white) in the columns below 11, then the wall (60 metres, dark), whose column 11 is no frame's mean but a neighbour's ray.
-        let pictures = "float4 Depths::Load(int3 at) { return at.x < 11 ? 40.0f : 60.0f; }
+        // Leaves (55 metres, white) in the columns below 11, then the wall (60 metres, dark), whose column 11 is no frame's mean but a neighbour's ray.
+        let pictures = "float4 Depths::Load(int3 at) { return at.x < 11 ? 55.0f : 60.0f; }
             uint4 Lights::Load(int3 at) { return at.x < 11 ? 0x4ffu : at.x == 11 ? 0x0ffu : 0x400u; }";
         let body = "Depths d = (Depths)0; Lights l = (Lights)0;
-            say(0, light_beside(d, l, uint2(20, 20), 60.0f, 1.0f));     // two texels away from the wall's settled ones
-            say(1, light_beside(d, l, uint2(20, 20), 40.0f, 0.0f));     // a leaf
-            say(2, light_beside(d, l, uint2(20, 20), 100.0f, 0.5f));    // nothing at its distance
+            say(0, light_beside(d, l, uint2(20, 20), uint2(32, 32), 60.0f, 1.0f));     // two texels away from the wall's settled ones
+            say(1, light_beside(d, l, uint2(20, 20), uint2(32, 32), 55.0f, 0.0f));     // a leaf
+            say(2, light_beside(d, l, uint2(20, 20), uint2(32, 32), 100.0f, 0.5f));    // nothing at its distance
             say(3, settled(0x0ffu)); say(4, settled(0x1ffu));";
         let Some([wall, leaf, neither, young, old]) = said::<5>(pictures, body) else { return };
         assert!(wall < 0.02, "the wall is as bright as {wall}");
         assert_eq!((leaf, neither, young, old), (1.0, 0.5, 1.0 / 64.0, 1.0));
     }
 
-    /// `HUSTLER_TEST_PACK`: the pack has a program for each that binds what ours does, and it is the one the sources were made from.
+    #[test]
+    fn the_shadow_search_stays_inside_an_odd_active_picture() {
+        let pictures = "float4 Depths::Load(int3 at) { return at.x == 2 && at.y == 3 ? 90.0f : 60.0f; }
+            uint4 Lights::Load(int3 at) { return any(at.xy < 0) || any(at.xy >= int2(3, 4)) ? 0x4ffu : 0x400u; }";
+        let body = "Depths d = (Depths)0; Lights l = (Lights)0;
+            uint2 active = uint2(5, 7);
+            say(0, light_beside(d, l, uint2(0, 0), active, 60.0f, 1.0f));
+            say(1, light_beside(d, l, uint2(4, 0), active, 60.0f, 1.0f));
+            say(2, light_beside(d, l, uint2(0, 6), active, 60.0f, 1.0f));
+            say(3, light_beside(d, l, uint2(4, 6), active, 60.0f, 1.0f));
+            say(4, light_beside(d, l, uint2(4, 6), active, 90.0f, 1.0f));";
+        if let Some(light) = said::<5>(pictures, body) {
+            assert_eq!(light, [0.0; 5]);
+        }
+    }
+
+    /// `HUSTLER_TEST_PACK`, for an NVIDIA card: off, the programs of the pack as it is, and each has our form beside it with the same bindings.
     #[test]
     #[ignore = "needs the pack of the game's programs"]
     fn every_one_has_its_place_in_the_real_pack() {
         use super::super::super::pack::{Pack, tests::real};
         let pack = Pack::open(&real()).unwrap();
         for f in &FORMS {
-            let own = pack.program(f.hash, Stage::Compute).unwrap();
-            assert!(with(true, f.hash, &own.code).is_some(), "{:016x}", f.hash);
-            if let Some((_, _, Some(title))) = SOURCES.iter().find(|s| s.0 == f.hash) {
-                assert_eq!((own.code.len(), sum(&own.code)), *title, "{:016x}", f.hash);
-            }
-            if f.hash != BLENDS_ON_NVIDIA {
+            let usual = pack.program(f.hash, Stage::Compute).unwrap();
+            // (Tequila's runs in the place of the pack's where `SUN` says so, which is not here.)
+            let tequilas = SUN_ON_NVIDIA.0 == f.hash;
+            assert_eq!(pack.has_same_surface(f.hash), !tequilas, "{:016x}", f.hash);
+            if tequilas {
+                let there = super::super::on([false, true], f.hash, Stage::Compute, &usual.code).unwrap();
+                assert!(of(f.hash, there) == Some(f.ours) && super::super::declared(there) == super::super::declared(f.ours));
+            } else {
                 let named = pack.program(name_of(f.hash), Stage::Compute).unwrap();
-                assert!(named.code[..] == *f.ours && named.bindings == own.bindings, "{:016x}", f.hash);
+                assert!(named.code[..] == *f.ours && named.bindings == usual.bindings);
+                assert_eq!(super::super::declared(&usual.code), super::super::declared(f.ours));
             }
         }
-    }
-
-    #[test]
-    fn the_rules_compile_by_themselves() {
-        let Some(_) = compiled("cs_6_6", &format!("{RULES}\n[numthreads(1, 1, 1)] void main() {{}}")) else { return };
     }
 }

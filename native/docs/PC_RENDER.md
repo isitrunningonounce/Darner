@@ -342,23 +342,22 @@ then, and a copy with the old one would undo that. `renewed/leaves.rs` runs the 
 
 ### Shade behind leaves
 
-`shade_behind_leaves` (F1 > Shadows, off by default, at once): a wall in the shade, farther than the sun's maps reach with ray tracing (some 40 metres), shone white
-between the leaves before it. The sun's shadows are traced there for one pixel of each quad and filled in from earlier frames, and an earlier point's light was taken
-whatever its distance along the sun's direction, so the wall took that of the leaves. Six programs have another form (`renewed/same_surface.rs`,
-`shaders/replace/same_surface.hlsli`, `-DDARNER_SAME_SURFACE`), with three rules:
+`shade_behind_leaves` (F1 > Shadows, off by default) reduces light leaking from leaves onto distant surfaces in ray-traced shadow. Six alternate programs
+share `shaders/replace/same_surface.hlsli`, built with `-D DARNER_SAME_SURFACE`:
 
-1. an earlier point has to lie in the plane of the surface, within 2 % of its distance; for leaves, which lie in every plane, within 8 % of it in any direction
-   (`a1b20bc47e3c9597`, `e8c962358d862e3f`, `17829ac71aab4e8d`, `afeea48bbb9913ad`);
-2. beside leaves the light of a neighbour's ray counts as an earlier point for leaves alone (`17829ac71aab4e8d`, `afeea48bbb9913ad`);
-3. where the shadow is blended into the picture (`191ecaed66eea3b1`, `ab5455fc6abb804f`), a texel that is the mean of no frame counts a 64th, and where none of the four
-   around a pixel lies at its distance those within two texels are looked through, not the leaf's at its place taken.
+1. Accept history within 2 % of camera distance from the surface plane, or within 8 % in any direction for leaves.
+2. Beside leaves, count a neighbour's ray as history only for leaves.
+3. Give a sample without history 1/64 of the usual weight. When the four closest samples fail the depth test, look up to two texels away inside the
+   active half-resolution picture. Keep the centre sample if that search finds none.
 
-One rule alone does not do it. Each form stands beside the usual program as a raw form does (`pack.rs`, `programs.rs`), and every dispatch takes one or the other: turned
-off, the usual programs run, byte for byte, and nothing of these is compiled. `ab5455fc6abb804f` (tiles with casters that let light through in a
-colour, such as coloured glass) has its form only where the program itself runs (`SUN_ON_NVIDIA`). On AMD's cards, and on RTX 50 cards with drivers 616 to 620, such tiles
-keep the old blend, and the patches in them. Two limits more: past 256 metres a neighbour's ray counts as an earlier frame, as the title has it, so rules 2 and 3 do less there;
-and rule 3 looks two texels away, which at the right and lower edge of a picture whose size changes may be old ones. Nobody has seen any of it on an AMD card. `DARNER_SUN_SHADOWS_FAR=1` removes the same patches as far as it
-reaches, since the maps are used there; it costs more.
+An alternate stands beside one code alone, the one its source is without the switch (`renewed/same_surface.rs`); where a pack or a folder has another
+program, or a program goes by the alternate's name, the alternate is left out. When the row is first turned on, each dispatch keeps its usual
+pipeline until the alternate is ready, or for good if the driver refuses it, so passes may change at different times. Turned off, the usual pipelines
+run from the next dispatch on; earlier frames in the shadow's history fade as they always do.
+
+The alternate of `ab5455fc6abb804f` (tiles with casters that let light through in a colour) runs where `SUN_ON_NVIDIA` does. On other cards, and on
+RTX 50 cards with drivers 616 to 620, the pack's translation runs there and keeps the old blend. The other five have no gate of that kind, but nobody
+has seen them on an AMD card. Past 256 metres a neighbour's ray counts as an earlier frame, as the title has it, so rules 2 and 3 do less there.
 
 ### Leaves at night
 

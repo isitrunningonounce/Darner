@@ -2611,7 +2611,7 @@
         "setting.rr_raw.about": "Ray Reconstruction gets every reflection ray of a frame as it is, each with random numbers of its own. Costs frames.",
         "setting.screen_overlay.label": "Screen overlay",
         "setting.screen_overlay.about": "Off: no texture is laid over the whole picture.",
-        "setting.shade_behind_leaves.about": "開啟：使用光線追蹤時，約 40 公尺及更遠處位於陰影中的牆面在樹葉後保持暗色。關閉時，牆面可能在樹葉之間發白。效能開銷很小。尚未在 AMD 顯示卡上驗證；在 AMD 顯示卡以及使用 616 至 620 版驅動程式的 RTX 50 顯示卡上，帶彩色玻璃的區域維持原樣。預設關閉。立即生效。",
+        "setting.shade_behind_leaves.about": "減少光線追蹤的遠處陰影中樹葉後方的漏光。",
         "setting.shade_behind_leaves.label": "樹葉後的陰影",
         "setting.shadow_lift.label": "Gray shadow lift",
         "setting.shadow_lift.about": "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",

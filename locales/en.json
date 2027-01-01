@@ -2609,7 +2609,7 @@
         "setting.rr_raw.about": "Ray Reconstruction gets every reflection ray of a frame as it is, each with random numbers of its own. Costs frames.",
         "setting.screen_overlay.label": "Screen overlay",
         "setting.screen_overlay.about": "Off: no texture is laid over the whole picture.",
-        "setting.shade_behind_leaves.about": "On: with ray tracing, a wall in the shade some 40 m away or more stays dark behind leaves. Off, it can shine white between them. Costs little. Not seen on an AMD card yet; there, and on RTX 50 cards with drivers 616 to 620, spots with colored glass stay as they are. Default off. Counts at once.",
+        "setting.shade_behind_leaves.about": "Reduces light leaking behind leaves in distant ray-traced shadows.",
         "setting.shade_behind_leaves.label": "Shade behind leaves",
         "setting.shadow_lift.label": "Gray shadow lift",
         "setting.shadow_lift.about": "Makes the dark parts of the finished picture lighter; bright ones and the interface stay. Not in HDR.",

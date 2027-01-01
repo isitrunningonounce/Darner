@@ -308,10 +308,13 @@ impl Pack {
     }
 
     /// The other form of program `hash` ([`same_surface`]), which [`Self::program`] has under [`same_surface::name_of`]. None where a folder has the
-    /// program: that is for tests, and what is in it runs.
+    /// program (that is for tests, and what is in it runs), or a program goes by that name itself.
     fn same_surface(&self, hash: u64, stage: Stage) -> Option<&'static [u8]> {
-        let entry = self.entry((hash, stage, USUAL)).filter(|_| stage == Stage::Compute && !self.is_raw)?;
-        same_surface::of(hash, &self.code(entry)).filter(|_| !self.other_file(hash, stage).is_some_and(|file| file.is_file()))
+        let named = same_surface::name_of(hash);
+        if !same_surface::has(hash) || stage != Stage::Compute || self.is_raw || self.has(named, stage) || self.has_raw(raw_of(named), stage) {
+            return None;
+        }
+        same_surface::of(hash, &self.program(hash, stage).ok()?.code)
     }
 
     pub(super) fn has_same_surface(&self, hash: u64) -> bool {
@@ -643,34 +646,39 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(&file);
     }
 
-    /// The form that looks which surface light is from stands beside the usual one, with its bindings, unless a folder has the program.
+    /// The form that looks which surface light is from stands beside the usual code alone, with its bindings. Off, that code runs, and a program
+    /// that goes by the form's name runs whatever the row says.
     #[test]
     fn the_form_of_the_same_surface_stands_beside_the_usual_one() {
-        const HASH: u64 = 0x191e_caed_66ee_a3b1;
-        const OURS: &[u8] = include_bytes!("../../shaders/programs/same-surface/191ecaed66eea3b1.dxil");
-        // (Another program that binds the same, as the pack's own does; and one that does not.)
-        let mut usual = OURS.to_vec();
-        usual[4..20].fill(1);
+        const HASH: u64 = 0xab54_55fc_6abb_804f;
+        const USUALLY: &[u8] = include_bytes!("../../shaders/programs/ab5455fc6abb804f.dxil");
+        const OURS: &[u8] = include_bytes!("../../shaders/programs/same-surface/ab5455fc6abb804f.dxil");
         let one = |hash: u64, code: &[u8]| (hash, 3u8, USUAL, Data { words: vec![[1, 1, 0, 3]], ..Data::of(COMPUTE) }.written(), code.to_vec());
-        let there = pack("same-surface", &[one(HASH, &usual), one(HASH ^ 1, &usual)]);
         let named = same_surface::name_of(HASH);
-        let of = |hash| there.program(hash, Stage::Compute);
-        assert!(there.has_same_surface(HASH) && !there.has_same_surface(HASH ^ 1) && !there.has_same_surface(named));
-        assert!(of(HASH).unwrap().code[..] == usual && of(named).unwrap().code[..] == *OURS);
-        assert_eq!(of(named).unwrap().bindings, of(HASH).unwrap().bindings);
-        assert!(of(same_surface::name_of(HASH ^ 1)).is_err() && there.program(named, Stage::Pixel).is_err());
+        let is = |pack: &Pack, hash: u64, code: &[u8]| pack.program(hash, Stage::Compute).unwrap().code[..] == *code;
+        let there = pack("same-surface", &[one(HASH, USUALLY), one(HASH ^ 1, USUALLY)]);
+        assert!(there.has_same_surface(HASH) && !there.has_same_surface(HASH ^ 1) && is(&there, HASH, USUALLY) && is(&there, named, OURS));
+        assert_eq!(there.program(named, Stage::Compute).unwrap().bindings, there.program(HASH, Stage::Compute).unwrap().bindings);
+        // Another code, if it binds the same.
+        let mut other = USUALLY.to_vec();
+        *other.last_mut().unwrap() ^= 1;
+        let others = pack("same-surface-other", &[one(HASH, &other)]);
+        assert!(!others.has_same_surface(HASH) && is(&others, HASH, &other) && others.program(named, Stage::Compute).is_err());
+        // A program of that name, in this pack or the one behind it.
+        let real = || one(named, b"a program of the name");
+        let beside = pack("same-surface-name", &[one(HASH, USUALLY), real()]);
+        let behind = Pack { more: Some(Box::new(pack("same-surface-more", &[real()]))), ..pack("same-surface-before", &[one(HASH, USUALLY)]) };
+        for pack in [beside, behind] {
+            assert!(!pack.has_same_surface(HASH) && is(&pack, HASH, USUALLY) && is(&pack, named, b"a program of the name"));
+        }
+        // A program of a folder.
         let folder = std::env::temp_dir().join(format!("hustler-same-surface-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let there = there.with_others(Some(folder.clone()));
-        assert!(there.has_same_surface(HASH));
         std::fs::write(folder.join(format!("{HASH:016x}.compute.dxil")), b"a program of a folder").unwrap();
-        assert!(!there.has_same_surface(HASH) && there.program(named, Stage::Compute).is_err());
-        assert_eq!(&there.program(HASH, Stage::Compute).unwrap().code[..], b"a program of a folder");
+        let there = there.with_others(Some(folder.clone()));
+        assert!(!there.has_same_surface(HASH) && is(&there, HASH, b"a program of a folder") && there.program(named, Stage::Compute).is_err());
         drop(there);
         let _ = std::fs::remove_dir_all(&folder);
-        // A pack whose program binds anything else keeps its own.
-        let other = pack("same-surface-not", &[one(HASH, include_bytes!("../../shaders/programs/0e90505eff274aa4.dxil"))]);
-        assert!(!other.has_same_surface(HASH) && other.program(named, Stage::Compute).is_err());
     }
 
     #[test]
