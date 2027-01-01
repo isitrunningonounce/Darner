@@ -42,7 +42,10 @@ pub(super) fn able(can: Map) -> Result<u32, String> {
 /// and a player with a whole one looked for what was broken.) `unlocker`: another maker's library for such a card is there, but was left out this time.
 fn none(without: bool, unlocker: bool, why: Option<u32>) -> String {
     if without && unlocker {
-        return "on this card it needs the MFG Unlocker, which works through Streamline only. Set Frame generation pacing to auto or Streamline and start the game again".into();
+        // (The pacing alone is not enough: Streamline is only there if DLSS was to make frames when the game began.)
+        return "on this card it needs the MFG Unlocker, which works through Streamline only, and that has to be there from the start. Set Frame generation \
+                pacing to auto or Streamline, Frame gen type to DLSS, have frame generation and the upscaler on, and start the game again"
+            .into();
     }
     if without {
         return "it needs an RTX 40 or 50, and nothing is missing here. FSR's frame generation runs on this card".into();
