@@ -748,6 +748,25 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "force_mfg_rtx40", store: Store::Menu, values: OFF_ON, first: Some("DARNER_FORCE_MFG_RTX40") },
     Start { key: "what_limits_fps", store: Store::Menu, values: OFF_ON, first: Some("DARNER_ADVISOR") },
     Start { key: "fps_line", store: Store::Menu, values: ON_OFF, first: Some("DARNER_FPS_LINE") },
+    // One option goes on and off by itself while the player plays, and its cost is said (`crate::compare`). Not kept.
+    Start {
+        key: "compare",
+        store: Store::Menu,
+        values: &[
+            ("0", "menu.choice.off"),
+            ("nothing", "look.compare.nothing"),
+            ("fog_filter", "look.start.fog_filter.label"),
+            ("hair", "look.start.hair.label"),
+            ("shade_behind_leaves", "setting.shade_behind_leaves.label"),
+            ("distant_rt_shadows", "look.start.distant_rt_shadows.label"),
+            ("rt_dynamic_shadows", "setting.rt_dynamic_shadows.label"),
+            ("water_light", "look.start.water_light.label"),
+            ("depth_of_field", "look.start.depth_of_field.label"),
+            ("lens_flare", "look.start.lens_flare.label"),
+            ("heat_haze", "look.start.heat_haze.label"),
+        ],
+        first: None,
+    },
     // Darner's Stats rows: what the panel (F3) shows, at once (`DARNER_PANEL_*`).
     Start {
         key: "stats_see",
@@ -1468,6 +1487,11 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         // At once and not kept: the panel at the start is `perf_overlay`'s.
         crate::panels::f1::base::gpu::overlay::perf::set_size(crate::panels::f1::base::gpu::overlay::perf::Size::of(to as u32));
         tracing::info!("settings       menu: panel_shown -> {}", name(o.values[to].1));
+        return;
+    }
+    if o.key == "compare" {
+        // At once and not kept: a game that began by changing its own picture would puzzle whoever forgot it.
+        crate::rows::set(o.key, value);
         return;
     }
     if let Some(went) = ours::set(o.key, value) {

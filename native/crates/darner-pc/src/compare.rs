@@ -1,0 +1,379 @@
+//! What a change costs, measured while the player plays (F1 > Display and info > "Compare a change").
+//!
+//! A frame rate read before and after a change says little: the next street costs more than any change does. Here the change goes on and off by itself
+//! every few seconds, two turns beside each other are a pair, which of them is first is left to chance, and only the difference within a pair counts.
+//! After some pairs the log and a notice say what the change takes of a frame and how far that may be chance. "Nothing" changes nothing: what it says
+//! is how well this measures here.
+//!
+//! Only what counts at once and makes none of the engine's pictures anew can be compared ([`SUBJECTS`]). Nothing of it is kept in a file: while F1 is
+//! open, when the game stands behind another window, and when the row is turned off, the option has the player's own value.
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::thread::Thread;
+use std::time::{Duration, Instant};
+
+use crate::{rows, settings};
+
+/// A turn lasts so long, and its first part does not count: the frames on their way then are still the other turn's, and filters begin anew.
+const TURN: Duration = Duration::from_millis(4500);
+const SETTLES: Duration = Duration::from_millis(1000);
+/// So many pairs between two reports: about a minute.
+const PAIRS: usize = 6;
+/// The thread looks so often.
+const LOOKS: Duration = Duration::from_millis(50);
+/// A turn with fewer frames, with one so long, or with fewer draws a frame (menus, films, loading) says nothing, and neither does its pair.
+const FRAMES: usize = 20;
+const STOPPED: f64 = 400.0;
+const WORLD: u64 = 1000;
+
+enum Of {
+    Nothing,
+    /// A row of [`rows`].
+    Row,
+    /// An option of [`settings`].
+    Setting,
+}
+
+struct Subject {
+    key: &'static str,
+    of: Of,
+    /// Its values: on, and off.
+    sides: [&'static str; 2],
+    /// What a report calls it.
+    name: &'static str,
+}
+
+const fn setting(key: &'static str, name: &'static str) -> Subject {
+    Subject { key, of: Of::Setting, sides: ["on", "off"], name }
+}
+
+static SUBJECTS: &[Subject] = &[
+    Subject { key: "nothing", of: Of::Nothing, sides: ["", ""], name: "Nothing (a check)" },
+    Subject { key: "fog_filter", of: Of::Row, sides: ["1", "0"], name: "Fog and smoke filter" },
+    Subject { key: "hair", of: Of::Row, sides: ["fine", "game"], name: "Fine hair" },
+    setting("shade_behind_leaves", "Shade behind leaves"),
+    setting("distant_rt_shadows", "Distant RT shadows"),
+    setting("rt_dynamic_shadows", "Ray-traced moving shadows"),
+    setting("water_light", "Water light"),
+    setting("depth_of_field", "Depth of field"),
+    setting("lens_flare", "Lens flare"),
+    setting("heat_haze", "Heat haze"),
+];
+
+/// The values of the row, "off" first.
+pub(crate) const CHOICES: &[&str] = &[
+    "0", "nothing", "fog_filter", "hair", "shade_behind_leaves", "distant_rt_shadows", "rt_dynamic_shadows", "water_light", "depth_of_field", "lens_flare",
+    "heat_haze",
+];
+
+/// Which of [`CHOICES`] is compared.
+static WHICH: AtomicUsize = AtomicUsize::new(0);
+/// Frames are wanted now.
+static COUNTS: AtomicBool = AtomicBool::new(false);
+/// What the turn has so far: how long its frames took (milliseconds), and the draws of them.
+static TOOK: Mutex<Vec<f64>> = Mutex::new(Vec::new());
+static DRAWS: AtomicU64 = AtomicU64::new(0);
+static THREAD: OnceLock<Thread> = OnceLock::new();
+
+/// The player chose what to compare. False: that is none of them.
+pub(crate) fn choose(choice: &str) -> bool {
+    let Some(i) = CHOICES.iter().position(|c| *c == choice) else { return false };
+    WHICH.store(i, Relaxed);
+    if i > 0 && THREAD.get().is_none() {
+        match std::thread::Builder::new().name("pc-compare".into()).spawn(run) {
+            Ok(thread) => drop(THREAD.set(thread.thread().clone())),
+            Err(e) => tracing::warn!("compare: no thread: {e}"),
+        }
+    }
+    THREAD.get().inspect(|thread| thread.unpark());
+    true
+}
+
+/// The window has shown a frame that took so long; `drawn`: all draws since the start.
+pub(crate) fn frame(took: Duration, drawn: u64) {
+    static BEFORE: AtomicU64 = AtomicU64::new(0);
+    if !COUNTS.load(Relaxed) {
+        BEFORE.store(drawn, Relaxed);
+        return;
+    }
+    DRAWS.fetch_add(drawn.saturating_sub(BEFORE.swap(drawn, Relaxed)), Relaxed);
+    TOOK.lock().unwrap_or_else(PoisonError::into_inner).push(took.as_secs_f64() * 1000.0);
+}
+
+fn take() -> (Vec<f64>, u64) {
+    let took = std::mem::take(&mut *TOOK.lock().unwrap_or_else(PoisonError::into_inner));
+    (took, DRAWS.swap(0, Relaxed))
+}
+
+/// What the player had before the turns.
+enum Own {
+    Nothing,
+    Row(&'static str),
+    Setting(Option<usize>),
+}
+
+impl Subject {
+    fn own(&self) -> Result<Own, String> {
+        match self.of {
+            Of::Nothing => Ok(Own::Nothing),
+            Of::Row => rows::is(self.key).map(Own::Row).ok_or_else(|| "it is not there".into()),
+            Of::Setting => settings::picked(self.key).map(Own::Setting),
+        }
+    }
+
+    fn put(&self, on: bool) -> Result<(), String> {
+        let value = self.sides[usize::from(!on)];
+        match self.of {
+            Of::Nothing => Ok(()),
+            Of::Row => rows::set(self.key, value).then_some(()).ok_or_else(|| format!("it does not take {value}")),
+            Of::Setting => settings::try_out(self.key, value),
+        }
+    }
+
+    fn give_back(&self, own: Own) {
+        let went = match own {
+            Own::Nothing => Ok(()),
+            Own::Row(value) => rows::set(self.key, value).then_some(()).ok_or_else(|| "it was not taken".to_owned()),
+            Own::Setting(pick) => settings::try_pick(self.key, pick),
+        };
+        if let Err(why) = went {
+            tracing::warn!("compare: {} could not be put back to your own value: {why}", self.key);
+        }
+    }
+}
+
+/// The world is there to be played, in front.
+fn plays() -> bool {
+    crate::render::frames::world_drawn() && !crate::panels::open() && crate::panels::in_front()
+}
+
+fn run() {
+    let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_nanos() as u64);
+    let mut chance = clock ^ u64::from(std::process::id()) << 40 | 1;
+    loop {
+        let which = WHICH.load(Relaxed);
+        let Some(subject) = which.checked_sub(1).and_then(|i| SUBJECTS.get(i)) else {
+            std::thread::park();
+            continue;
+        };
+        tracing::info!("compare: {} goes on and off by itself every {:.1} seconds while you play", subject.name, TURN.as_secs_f64());
+        compare(subject, &|| WHICH.load(Relaxed) == which, &mut chance);
+    }
+}
+
+/// Until the player chooses something else.
+fn compare(subject: &Subject, still: &dyn Fn() -> bool, chance: &mut u64) {
+    let mut pairs: Vec<[f64; 2]> = Vec::new();
+    while still() {
+        if !plays() {
+            std::thread::sleep(4 * LOOKS);
+            continue;
+        }
+        let own = match subject.own() {
+            Ok(own) => own,
+            Err(why) => return gives_up(subject, &why),
+        };
+        let mut failed = None;
+        while still() && plays() {
+            match pair(subject, still, chance) {
+                Ok(Some(pair)) => {
+                    pairs.push(pair);
+                    if pairs.len().is_multiple_of(PAIRS) {
+                        report(subject, &pairs);
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => {
+                    failed = Some(why);
+                    break;
+                }
+            }
+        }
+        subject.give_back(own);
+        if let Some(why) = failed {
+            return gives_up(subject, &why);
+        }
+    }
+    if pairs.len() > 2 && !pairs.len().is_multiple_of(PAIRS) {
+        tracing::info!("compare: {}", Said::of(&pairs).line(subject.name, crate::render::frames::most()));
+    }
+}
+
+fn gives_up(subject: &Subject, why: &str) {
+    WHICH.store(0, Relaxed);
+    rows::compare_ended();
+    crate::panels::notice("Compare a change", format!("{} can't be compared: {why}", subject.name));
+}
+
+fn report(subject: &Subject, pairs: &[[f64; 2]]) {
+    let said = Said::of(pairs);
+    let most = crate::render::frames::most();
+    tracing::info!("compare: {}", said.line(subject.name, most));
+    crate::panels::notice(format!("Compare: {}", subject.name), said.short(most));
+}
+
+/// Two turns beside each other: how long a frame took with it on and with it off. None: one of them says nothing.
+fn pair(subject: &Subject, still: &dyn Fn() -> bool, chance: &mut u64) -> Result<Option<[f64; 2]>, String> {
+    *chance ^= *chance << 13;
+    *chance ^= *chance >> 7;
+    *chance ^= *chance << 17;
+    let first = *chance >> 32 & 1 == 1;
+    let mut pair = [0.0; 2];
+    for on in [first, !first] {
+        subject.put(on)?;
+        if !waits(SETTLES, still) {
+            return Ok(None);
+        }
+        take();
+        COUNTS.store(true, Relaxed);
+        let whole = waits(TURN - SETTLES, still);
+        COUNTS.store(false, Relaxed);
+        let (took, draws) = take();
+        let Some(mean) = middle(took, draws).filter(|_| whole) else { return Ok(None) };
+        pair[usize::from(!on)] = mean;
+    }
+    Ok(Some(pair))
+}
+
+/// False: the player does something else meanwhile.
+fn waits(time: Duration, still: &dyn Fn() -> bool) -> bool {
+    let until = Instant::now() + time;
+    while Instant::now() < until {
+        if !still() || !plays() {
+            return false;
+        }
+        std::thread::sleep(LOOKS);
+    }
+    true
+}
+
+/// How long a frame of a turn took: the mean without the quickest and the slowest tenth, which are hitches and what makes up for them.
+fn middle(mut took: Vec<f64>, draws: u64) -> Option<f64> {
+    if took.len() < FRAMES || draws < WORLD * took.len() as u64 || took.iter().any(|&t| t > STOPPED) {
+        return None;
+    }
+    took.sort_by(f64::total_cmp);
+    let cut = took.len() / 10;
+    let kept = &took[cut..took.len() - cut];
+    Some(kept.iter().sum::<f64>() / kept.len() as f64)
+}
+
+/// What the pairs say.
+struct Said {
+    pairs: usize,
+    /// Milliseconds of a frame with it on and with it off, and on less off.
+    sides: [f64; 2],
+    more: f64,
+    /// It is within this of `more` nineteen times in twenty.
+    chance: f64,
+}
+
+impl Said {
+    fn of(pairs: &[[f64; 2]]) -> Said {
+        let n = pairs.len().max(1) as f64;
+        let sides = [0, 1].map(|i| pairs.iter().map(|p| p[i]).sum::<f64>() / n);
+        let more = sides[0] - sides[1];
+        let spread = pairs.iter().map(|p| (p[0] - p[1] - more).powi(2)).sum::<f64>();
+        let chance = if pairs.len() < 2 { f64::INFINITY } else { student(pairs.len() - 1) * (spread / (n - 1.0) / n).sqrt() };
+        Said { pairs: pairs.len(), sides, more, chance }
+    }
+
+    fn settled(&self) -> bool {
+        self.more.abs() > self.chance
+    }
+
+    /// The frames come as fast as the limit lets them: what it takes of one is not seen then.
+    fn held(&self, most: Option<u32>) -> bool {
+        most.is_some_and(|most| self.sides.iter().all(|&ms| ms < 1000.0 / f64::from(most.max(1)) * 1.02))
+    }
+
+    fn short(&self, most: Option<u32>) -> String {
+        if self.held(most) {
+            return "The frame rate limit holds the frames, so a difference can't be seen. Raise the limit in F1".into();
+        }
+        let (more, chance) = (self.more, self.chance);
+        if !self.settled() {
+            return format!("No difference found yet: {more:+.2} ms a frame, give or take {chance:.2}");
+        }
+        let fps = self.sides.map(|ms| 1000.0 / ms);
+        format!("On {} {:.2} ms a frame, give or take {chance:.2} ({:.1} fps on, {:.1} off)", if more > 0.0 { "costs" } else { "saves" }, more.abs(), fps[0], fps[1])
+    }
+
+    fn line(&self, name: &str, most: Option<u32>) -> String {
+        format!("{name}: {} [{} pairs, {:.2} ms on, {:.2} ms off, on less off {:+.3} +- {:.3}]", self.short(most), self.pairs, self.sides[0], self.sides[1], self.more, self.chance)
+    }
+}
+
+/// Student's t for nineteen in twenty, both sides, by the degrees of freedom.
+fn student(of: usize) -> f64 {
+    const T: [f64; 30] = [
+        12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069,
+        2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042,
+    ];
+    // (Beyond the table a little too much, never too little.)
+    of.checked_sub(1).map_or(f64::INFINITY, |i| T.get(i).copied().unwrap_or(T[29]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_choice_has_its_subject_and_is_one_that_counts_at_once() {
+        assert_eq!(CHOICES[0], "0");
+        assert_eq!(CHOICES[1..], SUBJECTS.iter().map(|s| s.key).collect::<Vec<_>>()[..]);
+        for s in SUBJECTS {
+            match s.of {
+                Of::Nothing => {}
+                Of::Row => {
+                    let Some(rows::Does::Now(values)) = rows::about(s.key).map(|r| r.does) else { panic!("{}", s.key) };
+                    assert!(s.sides.iter().all(|side| values.contains(side)), "{}", s.key);
+                }
+                Of::Setting => {
+                    let def = darner_game::settings::SETTINGS.iter().find(|d| d.key == s.key).unwrap_or_else(|| panic!("{}", s.key));
+                    assert!(matches!(def.when, darner_game::settings::When::Now), "{} makes pictures anew or waits for a start", s.key);
+                    assert!(s.sides.iter().all(|side| settings::named(s.key, side).is_ok_and(|pick| pick.is_some())), "{}", s.key);
+                }
+            }
+        }
+    }
+
+    /// The street gets dearer all the time, by far more than the change costs: pairs find it all the same, and nothing where nothing is.
+    #[test]
+    fn a_small_cost_is_found_in_a_scene_that_changes_and_nothing_is_not() {
+        let pairs = |cost: f64| -> Vec<[f64; 2]> {
+            (0..12)
+                .map(|i| {
+                    let (scene, wobble) = (24.0 + 0.5 * f64::from(i), [0.04, -0.05, 0.02, -0.01][i as usize % 4]);
+                    [scene + cost + wobble, scene]
+                })
+                .collect()
+        };
+        let found = Said::of(&pairs(0.4));
+        assert!(found.settled() && (found.more - 0.4).abs() < 0.01 && found.chance < 0.05, "{} +- {}", found.more, found.chance);
+        assert!(found.short(None).starts_with("On costs 0.40 ms"), "{}", found.short(None));
+        assert!(Said::of(&pairs(-0.4)).short(None).starts_with("On saves 0.40 ms"));
+        let none = Said::of(&pairs(0.0));
+        assert!(!none.settled() && none.short(None).starts_with("No difference found yet"));
+        assert!(!Said::of(&pairs(0.4)[..1]).settled(), "one pair is none");
+    }
+
+    #[test]
+    fn frames_that_the_limit_holds_say_nothing() {
+        let at_limit = Said::of(&[[33.4, 33.3], [33.3, 33.4], [33.35, 33.3]]);
+        assert!(at_limit.short(Some(30)).contains("limit holds"));
+        assert!(!at_limit.short(Some(60)).contains("limit holds") && !at_limit.short(None).contains("limit holds"));
+    }
+
+    #[test]
+    fn a_turn_counts_without_its_hitches_and_not_at_all_in_a_menu() {
+        let mut took = vec![25.0; 100];
+        took[7] = 90.0;
+        took[60] = 3.0;
+        assert_eq!(middle(took.clone(), 400_000), Some(25.0));
+        assert_eq!(middle(took.clone(), 30_000), None, "a menu has few draws");
+        assert_eq!(middle(vec![25.0; 5], 400_000), None);
+        took[8] = 900.0;
+        assert_eq!(middle(took, 400_000), None, "it stood still");
+    }
+}

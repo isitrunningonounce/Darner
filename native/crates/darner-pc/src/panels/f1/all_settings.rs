@@ -40,7 +40,8 @@ fn text() -> String {
     out.push_str(&crate::settings::usual_file());
     for (store, file) in [(Store::Menu, "menu_style.ini"), (Store::Controls, "controls.ini")] {
         let _ = write!(out, "\n;;;;;;;;;; {file} ;;;;;;;;;;\n");
-        for o in STARTS.iter().filter(|o| o.store == store && super::base::ready::start(o.key)) {
+        for o in STARTS.iter().filter(|o| o.store == store && super::base::ready::start(o.key) && o.key != "compare") {
+            // (No file keeps what is compared.)
             let label = english(&format!("look.start.{}.label", o.key));
             let about = i18n::lookup(&format!("look.start.{}.about", o.key)).unwrap_or_default();
             let word = |&(kept, name): &(&str, &str)| {

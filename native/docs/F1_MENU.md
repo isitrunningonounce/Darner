@@ -364,6 +364,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | WHAT LIMITS FPS (F2) | menu `what_limits_fps` | works (`rows::set`, at once): `DARNER_WHAT_LIMITS_FPS`, F2, `panels/limits.rs`; the box is at the top in the middle, or in a corner where the figures would lie under it |
+| Compare a change | menu `compare`, not kept | works (`rows::set`, at once): `compare.rs`; one option goes on and off every 4.5 seconds, which of two turns is first is left to chance, and after six pairs (about a minute) a notice and the log say what it takes of a frame, give or take. Only options that count at once and make none of the engine's pictures anew. "Nothing" shows how exact it is |
 | FPS AT THE TOP (F4) | menu `fps_line` | works |
 | FPS AND STATS POSITION | menu `panel_corner` | works for the F9 panel (`panel_side`, two corners); nat-f3 for F3 |
 | Start-up advice | menu `advisor` | works (`rows::set`, next start): `DARNER_ADVISOR=0` for none. Memory below its rated speed, and the driver's small room for shaders |

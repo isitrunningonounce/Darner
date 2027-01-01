@@ -50,6 +50,8 @@ pub static ROWS: &[Row] = &[
     now("audio_heap_lock", "DARNER_AUDIO_HEAP_LOCK", &["0", "1"]),
     now("skip_title_asserts", "DARNER_SKIP_TITLE_ASSERTS", &["0", "1"]),
     now("what_limits_fps", "DARNER_WHAT_LIMITS_FPS", &["0", "1"]),
+    // (No variable, and no file keeps it: it ends with the game.)
+    Row { key: "compare", var: None, does: Does::Now(crate::compare::CHOICES) },
     now("advisor", "DARNER_ADVISOR", &["1", "0"]),
     now("fps_line", "DARNER_FPS_LINE", &["1", "0"]),
     now("screenshot_notice", "DARNER_SCREENSHOT_NOTICE", &["1", "0"]),
@@ -165,6 +167,7 @@ pub fn set(key: &str, value: &str) -> bool {
             LIMITS.store(on, Relaxed);
             crate::panels::changed();
         }
+        "compare" => return crate::compare::choose(value),
         "advisor" => ADVICE.store(on, Relaxed),
         "screenshot_notice" => SHOT_NOTICE.store(on, Relaxed),
         "fps_line" => {
@@ -175,6 +178,13 @@ pub fn set(key: &str, value: &str) -> bool {
     }
     tracing::info!("the menu's {key} is {}", if value.is_empty() { "as Windows has it" } else { value });
     true
+}
+
+/// What was compared cannot be: the row says "off" again.
+pub(crate) fn compare_ended() {
+    if let Some(i) = find("compare") {
+        AT[i].store(0, Relaxed);
+    }
 }
 
 pub(crate) fn advice() -> bool {

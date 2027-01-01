@@ -634,6 +634,21 @@ pub(crate) fn try_out(key: &str, value: &str) -> Result<(), String> {
     take(key, named(key, value)?).map(|_| ())
 }
 
+/// The same by its number, as [`picked`] said it.
+pub(crate) fn try_pick(key: &str, pick: Option<usize>) -> Result<(), String> {
+    take(key, pick).map(|_| ())
+}
+
+/// What the player has chosen for an option (none: its default). An error: nobody can choose for it now.
+pub(crate) fn picked(key: &str) -> Result<Option<usize>, String> {
+    let guard = state();
+    let o = guard.as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == key)).ok_or("there is no such setting")?;
+    match o.def.env.filter(|_| o.env.is_some()) {
+        Some(by) => Err(format!("{by} in the environment says it")),
+        None => Ok(o.pick),
+    }
+}
+
 /// The choice of an option that the file would name so (none: its default).
 pub(crate) fn named(key: &str, value: &str) -> Result<Option<usize>, String> {
     let pick = SETTINGS.iter().find(|def| def.key == key).and_then(|def| choice(def, value));

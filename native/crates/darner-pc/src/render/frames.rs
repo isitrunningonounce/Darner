@@ -239,6 +239,7 @@ pub(super) fn shown() {
         let (took, usual) = (now.saturating_duration_since(rate.last), SHOWN.usual());
         SHOWN.one(took);
         super::stood::picture(took);
+        crate::compare::frame(took, drawn);
         #[cfg(feature = "bench-remote")]
         {
             gone = took;

@@ -105,7 +105,7 @@ fn entry(section: &'static str, key: &str, value: impl Into<String>) -> Entry {
 /// Start options of the menu that are what shows right now, not a value the
 /// file keeps.
 fn not_kept(key: &str) -> bool {
-    key == "panel_shown"
+    matches!(key, "panel_shown" | "compare")
 }
 
 /// What the F10 menu has now, as entries, every excluded key left out.
