@@ -7,6 +7,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 const NAME: &str = "dualsense-ps5.dll";
+/// Its variables, which are not ours to name: in two pieces, for what gives this program's own their names before a release changed these too, and
+/// the mod was never heard (v2026.12.30.01).
+const ITS_HAPTICS: &str = concat!("LARP", "_DS_HAPTICS");
+const ITS_SPEAKER: &str = concat!("LARP", "_DS_SPEAKER");
 const HAPTICS: u8 = 1;
 const SPEAKER: u8 = 2;
 const LIGHTS: u8 = 4;
@@ -30,7 +34,7 @@ pub(crate) fn lights() -> bool {
 pub(crate) fn look() {
     let Some(dll) = loaded() else { return };
     let off = |variable| std::env::var(variable).is_ok_and(|v| v.trim() == "0");
-    let its = parts(off("LARP_DS_HAPTICS"), off("LARP_DS_SPEAKER"), &std::fs::read_to_string(settings(&dll)).unwrap_or_default());
+    let its = parts(off(ITS_HAPTICS), off(ITS_SPEAKER), &std::fs::read_to_string(settings(&dll)).unwrap_or_default());
     ITS.store(its, Relaxed);
     let named: Vec<_> = [(HAPTICS, "haptics and vibration"), (SPEAKER, "controller speaker"), (LIGHTS, "light bar")]
         .into_iter()
@@ -81,6 +85,13 @@ mod tests {
         assert_eq!(parts(false, false, "[dualsense-ps5]\nps5_lightbar=0\nlightbar=0\n"), 0);
         // Its phone needs the same tap as its haptics.
         assert_eq!(parts(true, false, "ps5_lightbar=0"), HAPTICS | SPEAKER);
+    }
+
+    #[test]
+    fn the_mods_variables_keep_their_names() {
+        for (name, rest) in [(ITS_HAPTICS, "_DS_HAPTICS"), (ITS_SPEAKER, "_DS_SPEAKER")] {
+            assert_eq!(name.strip_prefix("LARP"), Some(rest));
+        }
     }
 
     #[test]
