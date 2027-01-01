@@ -1185,6 +1185,7 @@
     "menu.choice.medium": "среднее",
     "menu.choice.native": "натив DLAA",
     "menu.choice.off": "выкл",
+    "menu.choice.off_pad_too": "выкл, и для геймпада",
     "menu.choice.unlimited": "без ограничения",
     "menu.choice.on": "вкл",
     "menu.choice.performance": "производ.",

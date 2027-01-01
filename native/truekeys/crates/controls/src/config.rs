@@ -172,7 +172,7 @@ pub struct Mouse {
     /// Relative phone navigation. 0 keeps keyboard/wheel navigation only (clicks and wheel still use `[menu]`).
     pub phone_navigation_sensitivity: f32,
     /// Vehicles: the follow camera's auto-center (camera.rs): 0 on (the game's), 1 off, 2 auto
-    /// (held for a moment after the mouse moves).
+    /// (held for a moment after the mouse moves), 3 always_off (off with a controller too).
     pub vehicle_auto_center: u8,
     /// Vehicles: milliseconds until a held gas key gives full gas (gas.rs); 0: at once.
     pub gas_rise_ms: u16,
@@ -851,7 +851,8 @@ impl Config {
                     "on" | "true" | "1" | "yes" => 0,
                     "off" | "false" | "0" | "no" => 1,
                     "auto" => 2,
-                    _ => return Err(alloc::format!("{key}: expected on, off or auto")),
+                    "always_off" => 3,
+                    _ => return Err(alloc::format!("{key}: expected on, off, auto or always_off")),
                 }
             }
             _ => return Err(alloc::format!("unknown mouse setting {key}")),
@@ -1633,6 +1634,21 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert_eq!(c.lookup(&foot, key_code("1").unwrap()).unwrap()[0].what, What::Weapon(WeaponOp::Slot(1)));
         assert_eq!(c.lookup(&foot, WHEEL_DOWN).unwrap()[0].what, What::Weapon(WeaponOp::Next));
         assert_eq!(c.lookup(&foot, WHEEL_UP).unwrap()[0].what, What::Weapon(WeaponOp::Prev));
+    }
+
+    #[test]
+    fn the_vehicle_camera_can_stay_with_a_controller_too() {
+        let held = |text: &str, pad| {
+            let (c, notes) = Config::parse(&alloc::format!("[mouse]\nvehicle_auto_center = {text}\n"));
+            assert!(notes.is_empty(), "{notes:?}");
+            crate::camera::camera_is_held_for(true, pad, c.mouse.vehicle_auto_center)
+        };
+        // The three there were leave a controller's camera to the game, as before.
+        for text in ["on", "off", "auto"] {
+            assert!(held(text, false) && !held(text, true), "{text}");
+        }
+        assert!(held("always_off", false) && held("always_off", true));
+        assert!(!crate::camera::camera_is_held_for(false, true, 3), "on foot");
     }
 
     #[test]

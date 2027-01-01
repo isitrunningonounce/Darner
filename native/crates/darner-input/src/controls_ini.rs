@@ -93,6 +93,7 @@ fn taken_over(darner: &str, usual: &str) -> (String, usize) {
         "auto" | "delay" | "pc" => Some("auto"),
         "0" | "off" | "false" | "no" => Some("off"),
         "1" | "on" | "true" | "yes" => Some("on"),
+        "always_off" => Some("always_off"),
         _ => None,
     });
     if let Some(centre) = centre {

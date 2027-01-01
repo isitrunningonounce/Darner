@@ -1188,6 +1188,7 @@
         "menu.choice.medium": "orta",
         "menu.choice.native": "yerel DLAA",
         "menu.choice.off": "kapalı",
+        "menu.choice.off_pad_too": "kapalı, oyun kolunda da",
         "menu.choice.unlimited": "sınırsız",
         "menu.choice.on": "açık",
         "menu.choice.performance": "performans",

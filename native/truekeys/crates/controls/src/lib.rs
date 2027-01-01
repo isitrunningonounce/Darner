@@ -3286,10 +3286,10 @@ mod game {
         let native = camera_mode == CameraMode::Native && crate::LOOK_HOOKED.load(Ordering::Relaxed);
         camera::NATIVE_Y_FACTOR.store(k.cfg.mouse.vertical_sensitivity.to_bits(), Ordering::Relaxed);
         // With a controller the right stick looks as the game has it: coasting, the vehicle
-        // camera swinging back.
+        // camera swinging back (unless vehicle_auto_center = always_off).
         camera::NO_COAST.store(k.cfg.mouse.no_coast && !pad_mode, Ordering::Relaxed);
         camera::BYPASS_ON.store(native, Ordering::Relaxed);
-        camera::IN_VEHICLE.store(in_vehicle && !pad_mode, Ordering::Relaxed);
+        camera::IN_VEHICLE.store(camera::camera_is_held_for(in_vehicle, pad_mode, k.cfg.mouse.vehicle_auto_center), Ordering::Relaxed);
         camera::AUTO_CENTER_MODE.store(k.cfg.mouse.vehicle_auto_center, Ordering::Relaxed);
         crate::worldmap::DRAG_INVERT.store(k.cfg.map_drag_invert, Ordering::Relaxed);
         let mut rec_mouse = (0, 0);

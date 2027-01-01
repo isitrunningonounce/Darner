@@ -1234,6 +1234,7 @@
         "menu.choice.medium": "medium",
         "menu.choice.native": "native DLAA",
         "menu.choice.off": "off",
+        "menu.choice.off_pad_too": "off, controller too",
         "menu.choice.unlimited": "unlimited",
         "menu.choice.on": "on",
         "menu.choice.performance": "performance",

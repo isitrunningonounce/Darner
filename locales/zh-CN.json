@@ -1191,6 +1191,7 @@
         "menu.choice.medium": "中",
         "menu.choice.native": "原生 DLAA",
         "menu.choice.off": "关",
+        "menu.choice.off_pad_too": "关（手柄也关）",
         "menu.choice.unlimited": "无限制",
         "menu.choice.on": "开",
         "menu.choice.performance": "性能",

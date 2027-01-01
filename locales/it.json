@@ -1188,6 +1188,7 @@
         "menu.choice.medium": "medio",
         "menu.choice.native": "nativo DLAA",
         "menu.choice.off": "disattivo",
+        "menu.choice.off_pad_too": "disattivo, anche con il controller",
         "menu.choice.unlimited": "illimitato",
         "menu.choice.on": "attivo",
         "menu.choice.performance": "prestazioni",

@@ -1444,6 +1444,7 @@ pub(crate) fn auto_center_text(mode: AutoCenterMode) -> &'static str {
         AutoCenterMode::On => "1",
         AutoCenterMode::Auto => "auto",
         AutoCenterMode::Off => "0",
+        AutoCenterMode::AlwaysOff => "always_off",
     }
 }
 

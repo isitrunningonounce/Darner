@@ -76,7 +76,7 @@ walk = none
 
 ### Classic PC vehicle controls
 - **Keyboard driving** (on by default in Classic PC, configurable with `keyboard_driving` in `controls.ini`). At the wheel, `W` / `S` are gas / brake, `A` / `D` steer, `Space` is the handbrake, and `Shift` / `Ctrl` lean.
-- **No vehicle camera auto-center** (`vehicle_auto_center = 0`, or `DARNER_VEHICLE_AUTO_CENTER=0`): in a vehicle the camera stays where you left it.
+- **No vehicle camera auto-center** (`vehicle_auto_center = 0`, or `DARNER_VEHICLE_AUTO_CENTER=0`): in a vehicle the camera stays where you left it. With TrueKeys that is for the mouse; `always_off` (F1: off, controller too) is for a controller as well.
 
 - **Horn / radio / headlights** (Classic PC binds `G`, `Q` and `H`). With keyboard driving enabled, these keys sound the horn, open the radio / vehicle menu, and toggle headlights.
 

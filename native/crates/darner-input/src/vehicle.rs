@@ -88,6 +88,8 @@ pub enum AutoCenterMode {
     Auto = 1,
     /// Stock console auto-center behavior.
     On = 2,
+    /// Off with a controller too. (TrueKeys' off is for the mouse; here both are the same.)
+    AlwaysOff = 3,
 }
 
 impl AutoCenterMode {
@@ -96,6 +98,7 @@ impl AutoCenterMode {
             "0" | "off" | "false" | "no" | "never" => Some(Self::Off),
             "auto" | "delay" | "pc" => Some(Self::Auto),
             "1" | "on" | "true" | "yes" | "stock" => Some(Self::On),
+            "always_off" => Some(Self::AlwaysOff),
             _ => None,
         }
     }
@@ -104,6 +107,7 @@ impl AutoCenterMode {
         match v {
             0 => Self::Off,
             1 => Self::Auto,
+            3 => Self::AlwaysOff,
             _ => Self::On,
         }
     }
@@ -113,6 +117,7 @@ impl AutoCenterMode {
             Self::Off => "off",
             Self::Auto => "auto",
             Self::On => "on",
+            Self::AlwaysOff => "always_off",
         }
     }
 }
@@ -156,7 +161,7 @@ pub fn auto_center_hook_active() -> bool {
 
 fn should_bypass_auto_center_at(mode: AutoCenterMode, last_move_us: u64, now: u64) -> bool {
     match mode {
-        AutoCenterMode::Off => true,
+        AutoCenterMode::Off | AutoCenterMode::AlwaysOff => true,
         AutoCenterMode::On => false,
         AutoCenterMode::Auto => {
             last_move_us != 0 && now.saturating_sub(last_move_us) < AUTO_CENTER_IDLE_DELAY_US
@@ -180,7 +185,7 @@ pub fn cycle_auto_center() -> AutoCenterMode {
     let next = loop {
         let next_mode = match AutoCenterMode::from_u8(cur) {
             AutoCenterMode::Auto => AutoCenterMode::Off,
-            AutoCenterMode::Off => AutoCenterMode::On,
+            AutoCenterMode::Off | AutoCenterMode::AlwaysOff => AutoCenterMode::On,
             AutoCenterMode::On => AutoCenterMode::Auto,
         };
         match AUTO_CENTER_MODE.compare_exchange_weak(

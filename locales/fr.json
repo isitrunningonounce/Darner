@@ -1191,6 +1191,7 @@
         "menu.choice.medium": "moyen",
         "menu.choice.native": "natif DLAA",
         "menu.choice.off": "désactivé",
+        "menu.choice.off_pad_too": "désactivé, manette comprise",
         "menu.choice.unlimited": "illimité",
         "menu.choice.on": "activé",
         "menu.choice.performance": "performance",

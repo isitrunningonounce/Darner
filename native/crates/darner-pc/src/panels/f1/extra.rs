@@ -296,7 +296,7 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "vehicle_auto_center",
         store: Store::Controls,
-        values: &[("1", "menu.choice.on"), ("auto", "menu.choice.auto"), ("0", "menu.choice.off")],
+        values: &[("1", "menu.choice.on"), ("auto", "menu.choice.auto"), ("0", "menu.choice.off"), ("always_off", "menu.choice.off_pad_too")],
         first: Some("DARNER_VEHICLE_AUTO_CENTER"),
     },
     Start {

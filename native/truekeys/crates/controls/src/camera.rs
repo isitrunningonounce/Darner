@@ -641,7 +641,8 @@ pub fn set_look_base(base: usize) {
 // springs the camera's heading / pitch back behind the vehicle. `[mouse] vehicle_auto_center`:
 // * on: the game's own behaviour;
 // * off: in a vehicle the camera stays where the mouse left it;
-// * auto: as off for AUTO_CENTER_IDLE_US after the last mouse movement, then the game's.
+// * auto: as off for AUTO_CENTER_IDLE_US after the last mouse movement, then the game's;
+// * always_off: as off, and with a controller too (with the others a controller has the game's).
 //
 // The auto-center's layout in the supported build: `+0xD8` / `+0xE0` point at the heading / pitch
 // it follows, `+0xE8` points at its output (heading, pitch, 0, 0) and `+0xF0` holds a copy;
@@ -654,9 +655,9 @@ const AUTO_CENTER: u32 = 0x00B6_9900;
 const AUTO_CENTER_HEAD: [u8; 14] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x81, 0xD8, 0x00, 0x00, 0x00];
 const AUTO_CENTER_IDLE_US: u64 = 1_500_000;
 
-/// `[mouse] vehicle_auto_center` as the step sets it: 0 on (the game's), 1 off, 2 auto.
+/// `[mouse] vehicle_auto_center` as the step sets it: 0 on (the game's), 1 off, 2 auto, 3 always_off.
 pub static AUTO_CENTER_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
-/// Set by the step: the keyboard and mouse are in use and the player sits in a vehicle.
+/// Set by the step ([`camera_is_held_for`]).
 pub static IN_VEHICLE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// When the mouse last moved (us; set in [`on_raw_input`]).
 static LAST_MOVE_US: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -673,7 +674,7 @@ fn hold_auto_center() -> bool {
         return false;
     }
     match AUTO_CENTER_MODE.load(Ordering::Relaxed) {
-        1 => true,
+        1 | 3 => true,
         2 => {
             let last = LAST_MOVE_US.load(Ordering::Relaxed);
             last != 0 && host::sys::now_us().saturating_sub(last) < AUTO_CENTER_IDLE_US
@@ -740,6 +741,12 @@ pub fn auto_center_sites(base: usize) -> [host::hooks::CallSite; 1] {
     AC_BASE.store(base, Ordering::Release);
     [host::hooks::CallSite { call_rva: AUTO_CENTER_CALL, original_rva: AUTO_CENTER, replacement: auto_center as *const c_void }]
 }
+}
+
+/// Whether the auto-center may be held at all: in a vehicle, with the keyboard and mouse in use,
+/// or with a controller where the player asked for that too.
+pub fn camera_is_held_for(in_vehicle: bool, pad: bool, mode: u8) -> bool {
+    in_vehicle && (!pad || mode == 3)
 }
 
 #[cfg(test)]

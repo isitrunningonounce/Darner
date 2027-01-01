@@ -1187,6 +1187,7 @@
         "menu.choice.medium": "střední",
         "menu.choice.native": "nativní DLAA",
         "menu.choice.off": "vypnuto",
+        "menu.choice.off_pad_too": "vypnuto, i s ovladačem",
         "menu.choice.unlimited": "bez omezení",
         "menu.choice.on": "zapnuto",
         "menu.choice.performance": "výkon",
