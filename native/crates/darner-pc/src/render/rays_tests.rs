@@ -115,6 +115,17 @@ fn what_is_kept_beside_a_structure_follows_it() {
     r.given_back(stretch + 1024, "");
     assert!(r.piece(stretch + 1536, 1024));
     assert_eq!((place(stretch), place(stretch + 1024)), (UNKEPT, NOWHERE));
+    // A smaller one built at the beginning of what lay there stays, too, when the rest is dealt out.
+    let third = stretch + 4096;
+    assert!(r.piece(third, 2048));
+    r.built(third, is, 0, None);
+    r.given_back(third, "");
+    assert!(r.piece(third, 1024));
+    r.built(third, is, 0, None);
+    assert!(r.piece(third + 1024, 1024));
+    assert_eq!(place(third), UNKEPT, "the smaller one's");
+    (0..=super::super::field::FRAMES).for_each(|_| r.frame());
+    assert_eq!(place(third), UNKEPT);
     assert_eq!(r.built(0x1230_0000, is, 100, None), NOWHERE, "memory of somebody else");
     // One of instances has something beside it as well, but no instance finds it.
     let beside = r.built(a, is, 100, Some((u64::MAX - 2, None)));

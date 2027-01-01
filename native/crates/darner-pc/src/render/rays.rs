@@ -1203,14 +1203,18 @@ impl Rays {
         }
         self.counts.taken.fetch_add(1, Relaxed);
         self.notes("dealt out", at, bytes);
-        // (What lay there and began elsewhere is overwritten soon. One that begins at the same place gets a new entry when it is built.)
-        self.fading().retain(|&(_, from, len)| {
-            let over = from != at && from < at + bytes && at < from + len;
-            if over {
-                self.places.put((from / ALIGN) as u32, NOWHERE);
-            }
-            !over
-        });
+        // (What lay there and began elsewhere is overwritten soon. One that begins at the same place gets a new entry when it is built. Where a smaller
+        // one was built since at the beginning of what lay there, and this piece lies behind it, the entry is that one's.)
+        {
+            let taken = self.taken();
+            self.fading().retain(|&(_, from, len)| {
+                let over = from != at && from < at + bytes && at < from + len;
+                if over && taken.get(&from).is_none_or(|t| t.built.is_none()) {
+                    self.places.put((from / ALIGN) as u32, NOWHERE);
+                }
+                !over
+            });
+        }
         let before = self.taken().insert(at, Taken { len: bytes, dealt: true, ..Default::default() });
         // (One that began there and that nobody told us the end of.)
         if let Some(t) = before {
