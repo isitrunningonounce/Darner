@@ -104,6 +104,42 @@ pub(crate) fn drive_answered(reads: u64, milliseconds: u64) {
     }
 }
 
+/// Half minutes, one after the other, in which the PC held its processor far below its usual clock.
+#[derive(Default)]
+struct Held {
+    slow: u32,
+    told: bool,
+}
+
+impl Held {
+    /// Percent of the usual clock. A laptop that held its processor at a quarter of it gave 16 frames a second, with the card half idle, whatever the
+    /// settings; in 3,169 other runs of players no more than one half minute in ten was below this.
+    const LOW: f64 = 40.0;
+    const LINES: u32 = 4;
+
+    /// Another half minute's mean. True when it is time to tell the player, once.
+    fn line(&mut self, percent: f64) -> bool {
+        if self.told {
+            return false;
+        }
+        self.slow = if percent < Self::LOW { self.slow + 1 } else { 0 };
+        self.told = self.slow >= Self::LINES;
+        self.told
+    }
+}
+
+/// What the log says of the processor's clock, in percent of the usual one.
+pub(crate) fn processor_goes(percent: f64) {
+    static HELD: Mutex<Held> = Mutex::new(Held { slow: 0, told: false });
+    if !HELD.lock().unwrap_or_else(|e| e.into_inner()).line(percent) {
+        return;
+    }
+    tracing::warn!("the PC holds its processor at {percent:.0} % of its usual clock, for two minutes now: for want of power, for its heat, or as a program or a power setting says. Lower graphics settings do not help");
+    if crate::rows::advice() {
+        crate::panels::lasting_notice("The PC slows its processor down", "Lower settings do not help. Laptop? Use its own charger and keep its vents free. Check its power mode.");
+    }
+}
+
 /// The PC's memory is slower than it is made for: what it runs at, and what it is made for (million transfers a second).
 pub(crate) fn slow_memory() -> Option<(u16, u16)> {
     static SAID: OnceLock<Option<(u16, u16)>> = OnceLock::new();
@@ -161,6 +197,18 @@ mod tests {
         assert_eq!(little_room(Some("Some game")), "Its room for shaders in its profile \"Some game\" is small. Raise it: F1 > Memory > NVIDIA shader heap.");
         assert!(little_room(Some(&"x".repeat(2000))).len() < 120);
         assert_eq!(little_room(None), "Its room for shaders is small. Raise it: F1 > Memory > NVIDIA shader heap.");
+    }
+
+    #[test]
+    fn a_processor_held_back_is_told_of_once_and_only_after_two_minutes_of_it() {
+        let mut held = Held::default();
+        // A moment's rest counts for nothing.
+        assert!([24.0, 24.0, 24.0, 110.0, 24.0, 24.0, 24.0].iter().all(|&percent| !held.line(percent)));
+        assert!(held.line(24.0));
+        assert!((0..20).all(|_| !held.line(24.0)));
+        // Slow, but not held back like that.
+        let mut held = Held::default();
+        assert!((0..20).all(|_| !held.line(55.0)));
     }
 
     #[test]

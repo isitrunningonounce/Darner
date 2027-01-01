@@ -151,6 +151,10 @@ pub(super) fn for_the_log() {
                 .collect();
             if let Some(line) = speed(&looks, usual) {
                 tracing::info!("{line}");
+                // (A game nobody looks at may well let the processor rest.)
+                if !crate::system::window::minimized() {
+                    crate::advice::processor_goes(looks.iter().sum::<f64>() / looks.len() as f64);
+                }
             }
         }
     };
