@@ -1,8 +1,9 @@
 // The signs of the interface that go with the world (waypoints, what the map knows around the player) in the pictures of frame generation. The
 // interface is drawn once to a frame of the engine's, so they stood still in every picture between. Here its parts are found, each is looked for in
 // the interface of the frame before, and what it moved by is told to screen.hlsl, which draws it on its way there. What is not found again, or did
-// not move, or is large (the radar, a menu) lies where the engine drew it.
-// Six programs, one after the other (src/render/markers.rs). Compiled: dxc -T cs_6_0 -E <name> -Fo markers_<name>.dxil markers.hlsl
+// not move, or is large (the radar, a menu) lies where the engine drew it. So does all that leaves a doubt: two that could be each other, what
+// changes in its place (a number, a bar that fills), what goes another way than before, a list that scrolls.
+// Nine programs, one after the other (src/render/markers.rs). Compiled: dxc -T cs_6_0 -E <name> -Fo markers_<name>.dxil markers.hlsl
 cbuffer C : register(b0) {
     // From where the camera sees a place to where that of the frame before did.
     row_major float4x4 to_earlier;
@@ -23,8 +24,9 @@ struct Cell { uint n, covers, x, y, r, g, b, unused; };
 // The same of a part, at the square it is known by; `part`: its place in the table, 0: none.
 struct Sum { uint n, covers, x, y, r, g, b, x0, y0, x1, y1, part; };
 // `at`: its middle. `moved`: to where it was before. `id`: of those that moved, from 1 on. The first of a table has their numbers in `n` and `id`;
-// behind the parts those that moved are there once more.
-struct Part { float2 at, from, box, moved; float3 colour; uint n, root, id; };
+// behind the parts those that moved are there once more. `seen`: what it moved by, whether it is drawn on its way or not. (The first has in `root`
+// how many were left for a doubt.) Until they are settled `moved` is LEFT for those that did not stand still, and nobody knows how they moved.
+struct Part { float2 at, from, box, moved, seen; float3 colour; uint n, root, id; };
 
 RWStructuredBuffer<Cell> squares : register(u0, space1);
 globallycoherent RWStructuredBuffer<uint> roots : register(u1, space1);
@@ -34,8 +36,11 @@ RWStructuredBuffer<Part> before : register(u4, space1);
 // For screen.hlsl: by how much each of those that moved is drawn elsewhere, then a word to a square: the part that is in it and moved (8 bits),
 // and up to three that are drawn there.
 RWByteAddressBuffer moves : register(u5, space1);
+// For the log, over all frames: how many there were, parts, those drawn on their way, those left for a doubt, and frames in which too many moved.
+RWByteAddressBuffer tally : register(u6, space1);
 
 static const uint NONE = ~0u, MOST = 512, MOVING = 64;
+static const float LEFT = 1e6;
 
 uint place(uint2 cell) {
     return cell.y * cells.x + cell.x;
@@ -186,12 +191,29 @@ float2 turned(float2 at) {
     return was.w > 0 ? (was.xy / was.w * float2(1 / wide, -1) + 1) * 0.5 * float2(size) : at;
 }
 
-// How far one of the frame before is from where this one would have been, on the screen or in the world; a large number: it is another.
+// How far one of the frame before is from where this one would have been: on the screen, in the world, or if it went on as it did. A large number: it
+// is another.
 float apart(Part now, float2 world, Part was) {
     float scale = size.y / 2160.0;
     bool same = abs(float(now.n) - float(was.n)) <= 0.12 * max(now.n, was.n) && all(abs(now.colour - was.colour) < 0.12) && all(abs(now.box - was.box) <= 14 * scale);
-    float d = min(distance(now.at, was.at), distance(world, was.at));
+    float d = min(distance(now.at, was.at), min(distance(world, was.at), distance(now.at + was.seen, was.at)));
     return same && distance(now.at, was.at) < 800 * scale && d < 400 * scale ? d : 1e9;
+}
+
+// Whether the camera's turn says that it was there.
+bool turns(float2 world, float2 at, float2 moved) {
+    float scale = size.y / 2160.0, far = length(moved);
+    return far >= 3 * scale && distance(world, at + moved) <= max(1.5 * scale, 0.15 * far);
+}
+
+// What a part moved by from one side to the other: nought where a side stands still, as of a bar that fills. `whole`: its sides and its middle went
+// the same way, but for a little: an arrow turns as it goes along the edge. Those of a number that changes do not.
+float2 moved_by(Part now, Part was, out bool whole) {
+    float2 all_of_it = was.at - now.at, first = was.from - now.from, last = was.from + was.box - now.from - now.box;
+    all_of_it *= step(0.5, abs(first)) * step(0.5, abs(last));
+    float most = 2 * size.y / 2160.0 + 0.05 * length(all_of_it);
+    whole = all(abs(first - all_of_it) <= most) && all(abs(last - all_of_it) <= most);
+    return all_of_it;
 }
 
 [numthreads(64, 1, 1)]
@@ -201,33 +223,82 @@ void finds(uint3 id : SV_DispatchThreadID) {
         return;
     Part p = parts[n];
     float2 world = turned(p.at);
-    float best = 1e8;
-    uint found = 0;
+    float best = 1e8, near = 400 * size.y / 2160.0;
+    uint found = 0, alike = 0;
     for (uint i = 1; i <= all_before; i++) {
         float d = apart(p, world, before[i]);
         // (What stands still on the screen does so, whatever else looks like it.)
         if (d < 1e8 && distance(p.at, before[i].at) < 0.75)
             return;
+        alike += d < 1e8 && distance(p.at, before[i].at) < near;
         if (d < best) {
             best = d;
             found = i;
         }
     }
+    parts[n].moved = known ? LEFT : 0;
     if (found == 0)
         return;
-    // Another of this frame may be that one sooner.
     Part was = before[found];
-    for (uint o = 1; o <= all_now; o++)
-        if (o != n && apart(parts[o], turned(parts[o].at), was) < best)
-            return;
-    uint moving;
-    InterlockedAdd(parts[0].id, 1, moving);
-    if (++moving > MOVING)
+    bool whole;
+    float2 moved = moved_by(p, was, whole);
+    if (whole && length(moved) < 1) {
+        parts[n].moved = 0;
         return;
-    parts[n].id = moving;
-    p.id = moving;
-    p.moved = was.at - p.at;
-    parts[MOST + moving] = p;
+    }
+    // Where another that looks like it is near, in this frame or the one before, it could be that one. Then only the camera's turn says which it is,
+    // or that it goes on very much as it did.
+    bool twin = alike > 1, explained = turns(world, p.at, moved);
+    for (uint o = 1; o <= all_now; o++)
+        twin = twin || (o != n && distance(p.at, parts[o].at) < near && apart(parts[o], turned(parts[o].at), was) < 1e8);
+    bool same = any(was.seen != 0) && distance(moved, was.seen) <= max(0.01 * near, 0.25 * length(moved));
+    if (whole && (!twin || explained || same)) {
+        parts[n].seen = moved;
+        // It went that way before, or the camera's turn says so. Once alone is a jump: a mark that goes to the next row. And where it turns back, half
+        // of the way is not where it was.
+        bool back = dot(moved, was.seen) < 0, goes_on = dot(moved, was.seen) > 0;
+        if (!back && (goes_on || explained)) {
+            parts[n].moved = moved;
+            return;
+        }
+    }
+    uint unused;
+    InterlockedAdd(parts[0].root, 1, unused);
+}
+
+// Of those that moved: what goes up or down, not with the camera, and has another above or below it that goes with it or was left is a list (two
+// rows of it may be one part in this frame and two in the next). The rest is drawn on its way.
+[numthreads(64, 1, 1)]
+void settles(uint3 id : SV_DispatchThreadID) {
+    uint n = id.x + 1, all_now = min(parts[0].n, MOST), had;
+    if (n > all_now)
+        return;
+    Part p = parts[n];
+    if (all(p.moved == 0) || p.moved.x == LEFT)
+        return;
+    bool list = abs(p.moved.x) < 0.75 && !turns(turned(p.at), p.at, p.moved);
+    for (uint o = 1; o <= all_now && list; o++) {
+        Part q = parts[o];
+        bool below = abs(q.from.x - p.from.x) <= 1.5 || abs(q.at.x - p.at.x) <= 1.5;
+        if (o != n && below && any(q.moved != 0) && (q.moved.x == LEFT || all(abs(q.moved - p.moved) < float2(0.75, 1.5)))) {
+            InterlockedAdd(parts[0].root, 1, had);
+            return;
+        }
+    }
+    InterlockedAdd(parts[0].id, 1, had);
+    if (++had > MOVING)
+        return;
+    parts[n].id = had;
+    p.id = had;
+    parts[MOST + had] = p;
+}
+
+[numthreads(1, 1, 1)]
+void tells() {
+    Part all_of_them = parts[0];
+    bool many = all_of_them.id > MOVING;
+    tally.Store4(0, tally.Load4(0) + uint4(1, min(all_of_them.n, MOST), many ? 0 : all_of_them.id, all_of_them.root));
+    tally.Store(16, tally.Load(16) + many);
 }
 
 // Once for each picture between.

@@ -31,6 +31,8 @@ struct Pictures {
     /// What the signs in that move by in each of the generated.
     moves: Vec<ID3D12Resource>,
     of: ([u32; 2], DXGI_FORMAT, u32, Option<([u32; 2], DXGI_FORMAT)>),
+    /// Whether there is room for `moves`.
+    signs: bool,
 }
 
 /// What a generator is made for: who it is, and marks of FSR's own.
@@ -99,6 +101,8 @@ pub(super) struct Generated {
     made: u64,
     /// The signs in the interface that go with the world.
     markers: super::markers::Markers,
+    /// Why they are left alone, as it was said last.
+    signs: Option<Option<&'static str>>,
     /// The times of what is shown; none inside: they are not to be had.
     even: Option<Option<Even>>,
     /// How far what is seen moves from each picture to the next.
@@ -287,7 +291,12 @@ impl State {
             generate::refused(true);
             return Ok(false);
         }
-        let pictures = match self.pictures(of, each) {
+        // (With FSR's pictures Frame Warp stands aside.)
+        let rests = super::markers::rests(super::markers::set(), bright, by == Generator::Dlss && warp::wanted());
+        if self.generated.signs.replace(rests) != Some(rests) && let Some(why) = rests {
+            tracing::info!("frame generation: the interface's signs lie where the engine drew them in every picture: {why}");
+        }
+        let pictures = match self.pictures(of, each, rests.is_none()) {
             Ok(pictures) => pictures,
             Err(why) => {
                 generate::give_up(by, why);
@@ -320,9 +329,16 @@ impl State {
                 for_the_bundle = Some(super::copy_for_a_bundle(&self.device, &list, &pictures.real, super::AT_HOME, &mut self.air.all[n].keeps));
             }
         }
-        let moves = pictures.over.as_ref().zip(of.over).is_some_and(|(over, (_, format, _))| {
+        // (At 3840x2160 the engine may draw its interface into the picture: there is none to look at then.)
+        let signs = pictures.over.as_ref().zip(of.over).filter(|_| rests.is_none());
+        if signs.is_none() {
+            self.generated.markers.rest();
+        }
+        // SAFETY: a plain question.
+        let signals = [self.air.n + 1, unsafe { self.air.fence.GetCompletedValue() }];
+        let moves = signs.is_some_and(|(over, (_, format, _))| {
             // SAFETY: an open list of ours; ours are at home, and kept with the list.
-            let said = unsafe { self.generated.markers.record(&self.device, &list, (over, *format), &view, earlier.as_ref().filter(|_| !reset), &pictures.moves) };
+            let said = unsafe { self.generated.markers.record(&self.device, &list, (over, *format), &view, earlier.as_ref().filter(|_| !reset), &pictures.moves, signals) };
             match said {
                 Ok(books) => self.air.all[n].keeps.push(Box::new(books)),
                 Err(why) => {
@@ -444,11 +460,11 @@ impl State {
         self.generated.wake.notify_one();
     }
 
-    fn pictures(&mut self, of: &Engines, each: u32) -> Result<Arc<Pictures>, String> {
+    fn pictures(&mut self, of: &Engines, each: u32, signs: bool) -> Result<Arc<Pictures>, String> {
         let over = of.over.map(|(t, format, _)| ([t.title.width as u32, t.title.height], *format));
         let key = (of.size, of.format, each, over);
         let g = &mut self.generated;
-        g.pictures.retain(|p| p.of == key);
+        g.pictures.retain(|p| p.of == key && p.signs == signs);
         // (Of the frames that wait each has its own. What the card still has of one that waits no more is over before it writes there: [`Self::generates`].)
         let waits = |p: &Arc<Pictures>| g.pace.waiting().any(|frame| Arc::ptr_eq(&frame.pictures, p));
         if let Some(pictures) = g.pictures.iter().find(|p| !waits(p)) {
@@ -459,8 +475,9 @@ impl State {
             real: texture(of.size, of.format, D3D12_RESOURCE_FLAG_NONE)?,
             generated: (0..each).map(|_| texture(of.size, of.format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)).collect::<Result<_, _>>()?,
             over: over.map(|(size, format)| texture(size, format, D3D12_RESOURCE_FLAG_NONE)).transpose()?,
-            moves: over.map_or(Ok(Vec::new()), |(size, _)| (0..each).map(|_| super::markers::moves(&self.device, size)).collect())?,
+            moves: over.filter(|_| signs).map_or(Ok(Vec::new()), |(size, _)| (0..each).map(|_| super::markers::moves(&self.device, size)).collect())?,
             of: key,
+            signs,
         });
         self.generated.pictures.push(made.clone());
         Ok(made)
