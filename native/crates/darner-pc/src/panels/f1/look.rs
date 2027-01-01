@@ -185,6 +185,8 @@ pub(super) enum Item {
     ResetAll,
     ExportSave,
     ImportSave,
+    /// As [`Item::ImportSave`], for the community profile.
+    CommunitySave,
     AutoDetect,
     ZipLogs,
     BugBundle,
@@ -1683,6 +1685,7 @@ fn tools_action(item: Item) -> Option<&'static str> {
         Item::ResetAll => "look.reset_all",
         Item::ExportSave => "look.export_save",
         Item::ImportSave => "look.import_save",
+        Item::CommunitySave => "look.community",
         Item::ExportControls => "look.share.export_controls",
         Item::ImportControls => "look.share.import_controls",
         Item::KeybindPresets => "look.keybinds",
@@ -1759,7 +1762,7 @@ const BAR_MENUS: &[BarMenuRow] = &[
             Some(Item::ResetAll),
         ],
     },
-    BarMenuRow { id: BarMenuId::SaveData, label: "look.bar.save_data", min_width: 290.0, entries: &[Some(Item::ImportSave), Some(Item::ExportSave)] },
+    BarMenuRow { id: BarMenuId::SaveData, label: "look.bar.save_data", min_width: 290.0, entries: &[Some(Item::ImportSave), Some(Item::CommunitySave), Some(Item::ExportSave)] },
     BarMenuRow {
         id: BarMenuId::Shaders,
         label: "look.section.shaders",
@@ -1826,7 +1829,7 @@ fn footer() -> [dmenu::Hit; 7] {
 
 /// The Save data menu's place: in the simple footer too, so importing a save is found
 /// without the full bar (Albagon, 12-17).
-fn save_data_spot() -> BarSpot {
+pub(super) fn save_data_spot() -> BarSpot {
     BarSpot::Menu(BAR_MENUS.iter().position(|m| m.id == BarMenuId::SaveData).unwrap_or(0))
 }
 
@@ -1849,6 +1852,12 @@ pub(super) fn ask_to_quit(s: &mut State) {
     }
     let at = entries_of(spot).iter().position(|e| matches!(e, Some(Entry::Run(Item::SaveQuit))));
     s.menu.look.open = at.map(|at| (spot, at));
+}
+
+/// What is said beside the rows.
+#[cfg(test)]
+pub(super) fn said_beside(s: &State) -> String {
+    view(s).help_text
 }
 
 #[cfg(test)]
@@ -2030,7 +2039,8 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
         }
         Item::ResetAll => super::tools::reset_all(s),
         Item::ExportSave => super::tools::export_save(s),
-        Item::ImportSave => super::tools::open_import(s),
+        Item::ImportSave => super::tools::open_import(s, super::tools::For::Player),
+        Item::CommunitySave => super::tools::open_import(s, super::tools::For::Community),
         Item::KeybindPresets => super::tools::open_keybinds(),
         Item::AutoDetect => super::tools::run_auto(s),
         Item::ZipLogs => super::tools::zip_logs(s),
@@ -2168,6 +2178,7 @@ fn entry_line(entry: &Option<Entry>) -> dmenu::BarLine {
                 Item::AddPlayer => (format!("{}\u{2026}", label(Item::AddPlayer)), String::new(), dmenu::EntryLook::UnderRadios),
                 Item::Import => (format!("{}\u{2026}", label(Item::Import)), String::new(), dmenu::EntryLook::Plain),
                 Item::ImportSave => (t("look.bar.import_save").to_owned(), t("look.bar.import_save_hint").to_owned(), dmenu::EntryLook::Plain),
+                Item::CommunitySave => (t("look.bar.community").to_owned(), t("look.bar.community_hint").to_owned(), dmenu::EntryLook::Plain),
                 Item::ExportSave => (t("look.bar.export_save").to_owned(), t("look.bar.export_save_hint").to_owned(), dmenu::EntryLook::Plain),
                 Item::ResetAll => (label(Item::ResetAll), String::new(), dmenu::EntryLook::Warn),
                 item => (label(item), String::new(), dmenu::EntryLook::Plain),
@@ -2296,6 +2307,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::ExportControls
         | Item::ImportControls
         | Item::ImportSave
+        | Item::CommunitySave
         | Item::KeybindPresets
         | Item::AutoDetect
         | Item::ZipLogs
@@ -2964,7 +2976,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             }
             // The menu's actions are on the bar, not in a tab's rows; one put there would act
             // as on the bar.
-            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::TvGame | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::CommunitySave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::TvGame | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
                 if act & CONFIRM != 0 {
                     run_action(s, item, armed);
                 } else if act & RESET != 0 && item == Item::TvGame {
@@ -3424,7 +3436,7 @@ fn view(s: &State) -> View {
                         pending,
                     }
                 }
-                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::TvGame | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
+                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::CommunitySave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::TvGame | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
                     let key = action_key(item).unwrap_or_default();
                     let says = match crate::television::copy::chosen() {
                         Some(game) if item == Item::TvGame => super::share::shorten_end(&game.name, 30),
@@ -3739,7 +3751,7 @@ fn view(s: &State) -> View {
                 notes,
             )
         }
-        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::TvGame | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::CommunitySave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::BugBundle | Item::PhonePhotos | Item::Benchmark | Item::TvGame | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
             let key = tools_action(item).unwrap_or_default();
             (t(&format!("{key}.label")).to_owned(), t(&format!("{key}.about")).to_owned(), Vec::new(), Vec::new())
         }
@@ -4292,7 +4304,10 @@ fn view(s: &State) -> View {
         }
         view.help_text.push_str(if chinese { TRAINER_CREDIT_ZH } else { TRAINER_CREDIT });
     }
-    if let Some(target) = s.menu.look.shortcut {
+    // (A list explains itself, also over the bar it was opened from.)
+    if let Some(target) = s.menu.look.shortcut
+        && !super::tools::list_open()
+    {
         let (name, help) = match target {
             dmenu::Hit::Optimize => ("Auto Optimize", t("look.basic.optimize.about")),
             dmenu::Hit::More => (t("look.basic.more"), t("look.basic.more.about")),

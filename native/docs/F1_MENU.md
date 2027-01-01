@@ -706,6 +706,7 @@ Needs `darner-coop`, `darner-mp` in the native program. Settings: `online\menyoo
 | Settings: auto-detect run again, with its list and UNDO | `rig` | nat-menu (needs the card and processor facts of `rig`) |
 | Settings: reset all to play defaults | all rows | nat-menu |
 | Save data: import a save (list), export the save | data folder | works (`src/player/`) |
+| Save data: play a shared save (the same list) | profile `p999` | works (`src/player/`) |
 | Shaders: preload and restart | `look.preload` | works: looks for what is missing at the next start |
 | Shaders: clear and restart | `look.clear_shaders` | works: compiled pipelines only |
 | Zip logs for a bug report | `darner zip-logs` | works; on the bar, in the simple view's footer ("Zip logs"), and a row under Folders in both views |

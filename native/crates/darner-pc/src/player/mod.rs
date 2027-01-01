@@ -107,7 +107,7 @@ pub fn import_save(name: &str, sure: bool) -> std::io::Result<Done> {
 
 fn import(data: &Path, share: &Path, name: &str, sure: bool) -> std::io::Result<Done> {
     if !saves_to(share, name) {
-        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{name} is not in {}", share.display())));
+        return Err(not_there(share, name));
     }
     if !sure && has_a_save(data) {
         return Ok(Done::AsksFirst("This save takes the place of the one you have. That one is zipped into the Saves folder first."));
@@ -115,6 +115,36 @@ fn import(data: &Path, share: &Path, name: &str, sure: bool) -> std::io::Result<
     save_share::stage(data, share, name)?;
     tracing::info!("the save {name} takes the place of the one there is at the next start");
     Ok(Done::Yes)
+}
+
+/// Has the save `name` of `Saves` wait for the community profile, which is made if there is none yet: the profile to begin again as. The save of who
+/// plays now is not touched. `None`: there is no room for one more profile.
+pub fn import_for_community(name: &str) -> std::io::Result<Option<Profile>> {
+    let (playing, share) = save_folders()?;
+    for_community(shared()?, &playing, &share, name)
+}
+
+fn for_community(data: &Path, playing: &Path, share: &Path, name: &str) -> std::io::Result<Option<Profile>> {
+    if !saves_to(share, name) {
+        return Err(not_there(share, name));
+    }
+    if !profiles::community_fits(data) {
+        return Ok(None);
+    }
+    let own = profiles::folder(data, profiles::COMMUNITY);
+    save_share::stage(&own, share, name)?;
+    // (The game's picture and sound as the player has them. Without them it asks for them anew, which is no reason not to play.)
+    if let Err(e) = save_share::settings_too(playing, &own) {
+        tracing::warn!("the game's settings did not come along to the community profile: {e}");
+    }
+    // (In the list last: a save that could not be read leaves no profile behind.)
+    let profile = profiles::community(data)?;
+    tracing::info!("the save {name} waits for the community profile's next start");
+    Ok(profile)
+}
+
+fn not_there(share: &Path, name: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::NotFound, format!("{name} is not in {}", share.display()))
 }
 
 /// (Only what is offered: a name is no path to somewhere else.)
@@ -213,6 +243,63 @@ mod tests {
         assert_eq!(import(&data, &share, "theirs", true).unwrap(), Done::Yes);
         assert!(save_share::staged(&data) && std::fs::read_to_string(data.join("saves/a/0")).unwrap() == "mine");
         assert!(import(&data, &share, r"..\data", true).is_err());
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+
+    #[test]
+    fn a_shared_save_plays_in_the_community_profile_and_the_players_own_stays() {
+        const HOME: &str = "saves/0009000000000001/00000000-0000-0000-0000-00007952987a";
+        const SLOT: &str = "SARC0001~f3a9b5e1a0576e49/v3/0";
+        const SETTINGS: &str = "SettingsProfileSettings~0b4e25fca06268d0/v5/0";
+        let at = std::env::temp_dir().join(format!("darner-community-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        let (data, share) = (at.join("data"), at.join("share"));
+        let put = |path: &Path, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        let (mine, theirs) = (data.join(HOME), profiles::folder(&data, profiles::COMMUNITY).join(HOME));
+        put(&mine.join(SLOT), "my progress");
+        put(&mine.join(SETTINGS), "my settings");
+        for (name, text) in [("01 - one", "one"), ("02 - two", "two")] {
+            put(&share.join(name).join(HOME).join(SLOT), text);
+            put(&share.join(name).join(HOME).join(SETTINGS), "their settings");
+        }
+        put(&share.join("broken.zip"), "no zip");
+        let own = profiles::folder(&data, profiles::COMMUNITY);
+        let zips = || save_share::exports(&share).into_iter().filter(|name| name.starts_with("backup")).collect::<Vec<_>>();
+
+        // What is no save, or not in `Saves`, leaves no profile behind.
+        assert!(for_community(&data, &data, &share, "broken.zip").is_err() && for_community(&data, &data, &share, r"..\data").is_err());
+        assert_eq!(profiles::load(&data).len(), 1);
+
+        let plays = for_community(&data, &data, &share, "01 - one").unwrap().unwrap();
+        assert_eq!((plays.id.as_str(), profiles::load(&data).len()), (profiles::COMMUNITY, 2));
+        assert!(save_share::staged(&own) && !save_share::staged(&data));
+        save_share::apply(&own, &share, "t1").unwrap().unwrap();
+        assert_eq!((read(&theirs.join(SLOT)), read(&theirs.join(SETTINGS))), ("one".into(), "my settings".into()));
+        // Only settings were there: no save to keep, and no empty zip among the player's.
+        assert_eq!(zips(), Vec::<String>::new());
+
+        // Played on, other settings chosen there, and another one taken while that profile plays: what was played is kept, and so are the settings.
+        put(&theirs.join(SLOT), "one, played on");
+        put(&theirs.join(SETTINGS), "settings there");
+        assert_eq!(for_community(&data, &own, &share, "02 - two").unwrap(), Some(plays));
+        save_share::apply(&own, &share, "t2").unwrap().unwrap();
+        assert_eq!((read(&theirs.join(SLOT)), read(&theirs.join(SETTINGS))), ("two".into(), "settings there".into()));
+        assert_eq!(zips(), ["backup before import t2.zip"]);
+        let kept = zip::read(&std::fs::read(share.join(&zips()[0])).unwrap()).unwrap();
+        assert!(kept.iter().any(|(_, bytes)| bytes == b"one, played on"));
+
+        // No room for the profile: nothing waits for it.
+        assert!(profiles::remove(&data, profiles::COMMUNITY).unwrap());
+        while profiles::add(&data).unwrap().is_some() {}
+        assert_eq!(for_community(&data, &data, &share, "01 - one").unwrap(), None);
+        assert!(!own.exists());
+        // Nothing of the player's own has changed in all that.
+        assert_eq!((read(&mine.join(SLOT)), read(&mine.join(SETTINGS))), ("my progress".into(), "my settings".into()));
+        assert!(!save_share::staged(&data));
         std::fs::remove_dir_all(&at).unwrap();
     }
 }

@@ -63,7 +63,7 @@ Press **F1** in game (on a controller: **Create** / **View** + **Options** / **M
 
 - **Tabs:** Quick, Picture, Screen effects, Lighting, Shadows, Memory, Frame generation, Display and info, Stats panel (F3), Controls, Trainer, Tools, Advanced (for tests). Q / E (LB / RB) switch tabs.
 - **Search:** press **/** and type to search every setting.
-- **Bar under the list:** **Profile** (players), **Settings** (import, export, auto-detect again, reset all), **Save data** (import / export a save), **Shaders** (preload, clear), **Zip logs for a bug report**, **Close**, **Save**.
+- **Bar under the list:** **Profile** (players), **Settings** (import, export, auto-detect again, reset all), **Save data** (import / export a save, play a shared one), **Shaders** (preload, clear), **Zip logs for a bug report**, **Close**, **Save**.
 - **Quitting to Windows:** open the **Save** button's menu (the arrow beside it) and pick **Save and close game**. Use this rather than ending the process: a killed game can lose the shader cache the driver was still writing, and the next start compiles again.
 
 ### What the first start picks
@@ -125,6 +125,8 @@ Saves from earlier Darner builds and other ports of the title use the same Xbox 
 **Through the F1 menu (simplest):**
 1. Put the save into a folder named **`Saves`** in your game folder: a zip made by **Export save**, a zip of the `saves` and `storage` folders, or the save folder itself.
 2. In game: **F1 > Save data > Import save**, pick it, and press Enter twice. The game restarts and puts it in place. Your old save is zipped into `Saves` first, and your game settings are kept.
+
+**A save another player shared:** put it into `Saves` the same way, but pick it in **F1 > Save data > Play a shared save**. The game restarts with it in a profile of its own, **Community**. Your own saves are not touched: **F1 > Profile** switches back to them. From then on each start asks who plays. Picking another one zips what was played in that profile into `Saves` first.
 
 **By hand:**
 1. **Close the game completely.**

@@ -18,6 +18,9 @@ pub const MAIN: &str = "main";
 /// Whoever plays the menu's benchmark (`panels/f1/base/optimise.rs`): a folder like any other profile's, in no list. Only `DARNER_PROFILE` names it.
 pub const BENCHMARK: &str = "benchmark";
 
+/// Who plays the saves others share ([`super::import_for_community`]). A number no profile the player adds comes to, so it is found again under any name.
+pub const COMMUNITY: &str = "p999";
+
 pub fn benchmark() -> Profile {
     Profile { id: BENCHMARK.to_owned(), colour: 0, name: "Benchmark".to_owned() }
 }
@@ -109,6 +112,28 @@ pub fn add(data: &Path) -> std::io::Result<Option<Profile>> {
     let name = (n..).map(|k| format!("Player {k}")).find(|name| !taken(name)).unwrap_or_default();
     let colour = (0..COLOURS).find(|c| !profiles.iter().any(|p| p.colour == *c)).unwrap_or(0);
     let profile = Profile { id: format!("p{n}"), colour, name };
+    profiles.push(profile.clone());
+    save(data, &profiles)?;
+    Ok(Some(profile))
+}
+
+/// Whether the community profile is there, or there is room for it.
+pub fn community_fits(data: &Path) -> bool {
+    let profiles = load(data);
+    profiles.len() < MOST || profiles.iter().any(|p| p.id == COMMUNITY)
+}
+
+/// The community profile, added to the list if it is not in it; `None` when there are [`MOST`] others.
+pub fn community(data: &Path) -> std::io::Result<Option<Profile>> {
+    let mut profiles = load(data);
+    if let Some(there) = profiles.iter().find(|p| p.id == COMMUNITY) {
+        return Ok(Some(there.clone()));
+    }
+    if profiles.len() >= MOST {
+        return Ok(None);
+    }
+    let colour = (0..COLOURS).find(|c| !profiles.iter().any(|p| p.colour == *c)).unwrap_or(0);
+    let profile = Profile { id: COMMUNITY.to_owned(), colour, name: "Community".to_owned() };
     profiles.push(profile.clone());
     save(data, &profiles)?;
     Ok(Some(profile))
@@ -280,5 +305,24 @@ mod tests {
         assert_eq!(profiles.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [MAIN, "p2"]);
         assert_eq!((profiles[0].name.as_str(), profiles[0].colour), ("Me", 1));
         assert_eq!(profiles[1].name, "Real");
+    }
+
+    #[test]
+    fn the_community_profile_is_one_and_takes_nobodys_place() {
+        let data = std::env::temp_dir().join(format!("darner-community-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let there = community(&data).unwrap().unwrap();
+        assert_eq!((there.id.as_str(), load(&data).len()), (COMMUNITY, 2));
+        // Found again under another name, and the numbers of the player's own go on as they did.
+        assert!(rename(&data, COMMUNITY, "Others").unwrap());
+        assert_eq!(community(&data).unwrap().unwrap().name, "Others");
+        assert_eq!(add(&data).unwrap().unwrap().id, "p2");
+        while add(&data).unwrap().is_some() {}
+        assert!(community_fits(&data) && community(&data).unwrap().is_some());
+        // No room: nobody is put out.
+        assert!(remove(&data, COMMUNITY).unwrap() && add(&data).unwrap().is_some());
+        assert!(!community_fits(&data));
+        assert_eq!((community(&data).unwrap(), load(&data).len()), (None, MOST));
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

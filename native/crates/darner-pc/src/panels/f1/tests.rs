@@ -305,7 +305,7 @@ fn the_mouse_reaches_the_lines_of_a_list(output: [u32; 2]) {
         look::click(state().as_mut().unwrap(), hit);
     };
     let again = i18n::text("look.import_save.again");
-    tools::open_import_of(&["one.zip", "two.zip"]);
+    tools::open_import_of(&["one.zip", "two.zip"], tools::For::Player);
     // The first click picks and asks; on another line it asks again.
     click(1);
     assert_eq!((picked(), note().as_deref()), (Some(1), Some(again)));
@@ -323,15 +323,70 @@ fn the_mouse_reaches_the_lines_of_a_list(output: [u32; 2]) {
     click(2);
     assert_eq!(picked(), None);
     // Without a save the line that says so does nothing.
-    tools::open_import_of(&[]);
+    tools::open_import_of(&[], tools::For::Player);
     click(0);
     assert_eq!(picked(), Some(1));
     click(1);
     assert_eq!(picked(), None);
     // Another tab leaves the list.
-    tools::open_import_of(&["one.zip"]);
+    tools::open_import_of(&["one.zip"], tools::For::Player);
     look::click(state().as_mut().unwrap(), Hit::Tab(0));
     assert_eq!(picked(), None);
+}
+
+/// (Part of the test below: the menu is open.) No game has begun here, so there are no folders of saves, and nothing is imported.
+fn a_shared_save_is_picked_for_a_profile_of_its_own(output: [u32; 2], pictures: Option<&Path>) {
+    use overlay::dmenu::{Hit, hit_at};
+    use tools::For;
+    let act = |what| look::act_on(state().as_mut().unwrap(), what);
+    let list = || tools::list_view(state().as_ref().unwrap());
+    let note = || state().as_ref().unwrap().menu.note.clone();
+    let says = |key: &str| note().as_deref() == Some(i18n::text(key));
+    let paint = |name: &str| {
+        menu::show(state().as_ref().unwrap());
+        let pane = overlay::painted((output[0], output[1])).unwrap();
+        if let Some(to) = pictures {
+            png(&to.join(format!("community-{name}.png")), output, &pane);
+        }
+        pane
+    };
+    // On the bar it is the second entry of Save data.
+    look::click(state().as_mut().unwrap(), Hit::Bar(look::save_data_spot()));
+    let pane = paint("bar");
+    let points = (0..pane.size[1]).step_by(6).flat_map(|y| (0..pane.size[0]).step_by(12).map(move |x| (x, y)));
+    let entry = points.map(|(x, y)| (pane.at[0] + x, pane.at[1] + y)).filter_map(hit_at).find(|hit| *hit == Hit::Entry(1)).expect("the entry is in the picture");
+    look::click(state().as_mut().unwrap(), entry);
+    assert!(says("look.save_folders_unknown"), "{:?}", note());
+
+    // Its list has texts of its own. (A text there is none of comes out as its key.)
+    let names = ["one.zip", "two.zip"];
+    tools::open_import_of(&names, For::Player);
+    let own = list().unwrap();
+    act(CONFIRM);
+    assert!(says("look.import_save.again"));
+    tools::open_import_of(&names, For::Community);
+    let shared = list().unwrap();
+    assert!(own.title != shared.title && own.about != shared.about && own.rows == shared.rows);
+    assert!([&shared.title, &shared.about].iter().all(|text| !text.contains("look.")));
+    // The bar it was opened from has the focus again when the list goes, but until then the list is what is explained.
+    assert_eq!(look::said_beside(state().as_ref().unwrap()), shared.about);
+    // What was confirmed in the other list counts for nothing in this one, nor does another save.
+    act(CONFIRM);
+    assert!(says("look.community.again"));
+    paint("list");
+    act(DOWN);
+    state().as_mut().unwrap().menu.note = None;
+    act(CONFIRM);
+    assert!(says("look.community.again"));
+    // The second time it is taken, and not for the player's own profile: that import looks for the folders first and says so.
+    act(CONFIRM);
+    assert!(says("look.import_save.invalid"), "{:?}", note());
+    tools::open_import_of(&names, For::Player);
+    act(CONFIRM);
+    act(CONFIRM);
+    assert!(says("look.save_folders_unknown"), "{:?}", note());
+    act(BACK);
+    assert!(list().is_none());
 }
 
 fn the_mouse_finds_the_way_back_from_a_trainer_page(output: [u32; 2]) {
@@ -413,6 +468,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     words_of_an_input_method_reach_the_search(&mut panels);
     the_search_leads_to_the_benchmark(&mut panels);
     the_mouse_reaches_the_lines_of_a_list(output);
+    a_shared_save_is_picked_for_a_profile_of_its_own(output, pictures.as_deref());
     the_mouse_finds_the_way_back_from_a_trainer_page(output);
     let mut key = |vk, down| panels.turn(Some(crate::panels::Event::Key { vk, down }), std::time::Instant::now());
     let page = || look::page_now(state().as_ref().unwrap());
