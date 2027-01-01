@@ -1891,28 +1891,10 @@ fn open_footer_menu(s: &mut State, spot: BarSpot) {
     open_menu(s, spot);
 }
 
-/// The menu beside SAVE, with "Save and close game" chosen: one more press closes the game, and its text says what is lost.
-pub(super) fn ask_to_quit(s: &mut State) {
-    let spot = BarSpot::SaveMore;
-    if s.menu.look.expert {
-        s.menu.look.choosing = None;
-        open_menu(s, spot);
-    } else {
-        open_footer_menu(s, spot);
-    }
-    let at = entries_of(spot).iter().position(|e| matches!(e, Some(Entry::Run(Item::SaveQuit))));
-    s.menu.look.open = at.map(|at| (spot, at));
-}
-
 /// What is said beside the rows.
 #[cfg(test)]
 pub(super) fn said_beside(s: &State) -> String {
     view(s).help_text
-}
-
-#[cfg(test)]
-pub(super) fn quit_is_chosen(s: &State) -> bool {
-    s.menu.look.open.is_some_and(|(from, at)| matches!(entries_of(from).get(at), Some(Some(Entry::Run(Item::SaveQuit)))))
 }
 
 /// A footer menu that closed (picked, back, clicked shut): the footer has the focus again

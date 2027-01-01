@@ -30,8 +30,8 @@ Settings entry:
 
 - **Achievements** opens the achievements page.
 - **Darner menu** opens Darner's F1 menu over the pause menu; the game stays paused.
-- **Quit game** closes the pause menu and opens the F1 menu with **Save and close game**
-  chosen: one more press closes the game. Progress since your last game save is lost. It works with a gamepad.
+- **Quit game** closes the game: the first press says so at the top of the picture, a second press within
+  six seconds does it. Progress since your last game save is lost. It works with a gamepad.
 
 All three are copies of the title's own Settings entry, made with the title's
 own menu code. Darner checks the code bytes at each address it uses before it

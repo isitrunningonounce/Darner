@@ -2353,6 +2353,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Başarımlar",
         "achievements.pause_menu_entry": "Darner menüsü",
+        "achievements.pause_quit_again": "Oyunu kapatmak için bir daha bas. Son kayıttan sonraki ilerleme kaybolur.",
         "achievements.pause_quit_entry": "Oyundan çık",
         "achievements.title": "Başarımlar",
         "achievements.hub.all": "Tümü",

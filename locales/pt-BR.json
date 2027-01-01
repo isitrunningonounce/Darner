@@ -2352,6 +2352,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Conquistas",
         "achievements.pause_menu_entry": "Menu do Darner",
+        "achievements.pause_quit_again": "Pressione de novo para fechar o jogo. O progresso desde o último salvamento será perdido.",
         "achievements.pause_quit_entry": "Sair do jogo",
         "achievements.title": "Conquistas",
         "achievements.hub.all": "Todas",

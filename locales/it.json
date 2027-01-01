@@ -2353,6 +2353,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Obiettivi",
         "achievements.pause_menu_entry": "Menu Darner",
+        "achievements.pause_quit_again": "Premi di nuovo per chiudere il gioco. I progressi dall'ultimo salvataggio andranno persi.",
         "achievements.pause_quit_entry": "Esci dal gioco",
         "achievements.title": "Obiettivi",
         "achievements.hub.all": "Tutti",

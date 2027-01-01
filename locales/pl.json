@@ -2352,6 +2352,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Osiągnięcia",
         "achievements.pause_menu_entry": "Menu Darnera",
+        "achievements.pause_quit_again": "Naciśnij jeszcze raz, aby zamknąć grę. Postęp od ostatniego zapisu przepadnie.",
         "achievements.pause_quit_entry": "Wyjdź z gry",
         "achievements.title": "Osiągnięcia",
         "achievements.hub.all": "Wszystkie",

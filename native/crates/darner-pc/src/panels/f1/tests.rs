@@ -671,15 +671,6 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
         };
         assert!(there() || (0..500).any(waited), "{}", kept());
     }
-    // The pause menu's "Quit game" opens it with closing the game chosen; opened again it is as ever.
-    for quits in [true, false] {
-        menu::close(state().as_mut().unwrap());
-        if quits {
-            asks_to_quit();
-        }
-        menu::open_now(state().as_mut().unwrap());
-        assert_eq!(look::quit_is_chosen(state().as_ref().unwrap()), quits);
-    }
     // F7 and the game's own prompt switch the view: the row says so when the menu is opened after that.
     let view = option("first_person");
     for (shown, line) in [(Some(1), "first_person = on"), (Some(0), "first_person = off")] {

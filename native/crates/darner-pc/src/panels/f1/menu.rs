@@ -811,9 +811,6 @@ pub(super) fn open_now(s: &mut State) {
     s.menu.open = true;
     super::set_menu_open(true);
     s.menu.swallow = None;
-    if super::QUITS.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        super::look::ask_to_quit(s);
-    }
 }
 
 pub(super) fn close(s: &mut State) {

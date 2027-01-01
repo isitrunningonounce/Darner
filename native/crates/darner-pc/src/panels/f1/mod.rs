@@ -128,13 +128,6 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Whoever opens the menu next wants to close the game (the pause menu's "Quit game").
-static QUITS: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn asks_to_quit() {
-    QUITS.store(true, Ordering::Relaxed);
-}
-
 pub(crate) fn menu_open() -> bool {
     MENU_OPEN.load(Ordering::Relaxed)
 }

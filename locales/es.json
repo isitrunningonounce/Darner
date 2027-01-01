@@ -2354,6 +2354,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Logros",
         "achievements.pause_menu_entry": "Menú de Darner",
+        "achievements.pause_quit_again": "Pulsa otra vez para cerrar el juego. Se pierde el progreso desde tu última partida guardada.",
         "achievements.pause_quit_entry": "Salir del juego",
         "achievements.title": "Logros",
         "achievements.hub.all": "Todos",

@@ -2356,6 +2356,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Erfolge",
         "achievements.pause_menu_entry": "Darner-Menü",
+        "achievements.pause_quit_again": "Noch einmal drücken, um das Spiel zu beenden. Fortschritt seit dem letzten Speichern geht verloren.",
         "achievements.pause_quit_entry": "Spiel beenden",
         "achievements.title": "Erfolge",
         "achievements.hub.all": "Alle",

@@ -2356,6 +2356,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "成就",
         "achievements.pause_menu_entry": "Darner 菜单",
+        "achievements.pause_quit_again": "再按一次即可关闭游戏。上次存档之后的进度会丢失。",
         "achievements.pause_quit_entry": "退出游戏",
         "achievements.title": "成就",
         "achievements.hub.all": "全部",

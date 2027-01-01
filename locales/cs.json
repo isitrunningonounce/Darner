@@ -2352,6 +2352,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Úspěchy",
         "achievements.pause_menu_entry": "Menu Darneru",
+        "achievements.pause_quit_again": "Stiskni znovu a hra se zavře. Postup od posledního uložení se ztratí.",
         "achievements.pause_quit_entry": "Ukončit hru",
         "achievements.title": "Úspěchy",
         "achievements.hub.all": "Vše",

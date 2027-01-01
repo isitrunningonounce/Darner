@@ -2353,6 +2353,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Achievements",
         "achievements.pause_menu_entry": "Darner menu",
+        "achievements.pause_quit_again": "Press it again to close the game. Progress since your last save is lost.",
         "achievements.pause_quit_entry": "Quit game",
         "achievements.title": "Achievements",
         "achievements.hub.all": "All",

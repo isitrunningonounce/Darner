@@ -157,14 +157,6 @@ pub(crate) fn open_menu() {
     }
 }
 
-/// The same, with closing the game chosen.
-pub(crate) fn open_menu_to_quit() {
-    if there_are_any() && !OPEN.load(Relaxed) {
-        f1::asks_to_quit();
-        tell(Event::Menu);
-    }
-}
-
 /// The achievements' page was opened, or shows something else.
 pub(crate) fn page_changed() {
     tell(Event::Page);

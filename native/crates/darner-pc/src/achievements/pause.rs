@@ -1,5 +1,5 @@
 //! Three entries in the game's pause menu, before its Settings row: "Achievements" opens their page ([`super::page`]), "Darner menu" the settings',
-//! "Quit game" the same with its "Save and close game" chosen, which waits for a second press.
+//! "Quit game" closes the game with a second press ([`Quits`]): the first one says so over the picture.
 //! (Darner's `achievements/pause.rs`, GPL-3.0-or-later.) `DARNER_PAUSE_ENTRIES=0`: none; `achievements`: that one alone; without achievements
 //! the other two.
 //!
@@ -1105,38 +1105,32 @@ fn confirm() -> Option<Entry> {
     }
 }
 
-/// How the settings' menu opens from here: once the press is let go, over the pause menu, so that the world stays still. To close the game it
-/// leaves the pause menu first: the game gets Menu, and has a moment for that.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Resume {
-    LetGo,
-    Press(Instant),
-    Settle(Instant),
-}
+/// "Quit game" was pressed once, then.
+#[derive(Default)]
+struct Quits(Option<Instant>);
 
-const PRESS: Duration = Duration::from_millis(120);
-const SETTLE: Duration = Duration::from_millis(400);
+impl Quits {
+    /// A second press counts as long as the first one's words are seen, but not at once: a button can bounce, and a player can press twice in haste.
+    const FROM: Duration = Duration::from_millis(400);
+    const TO: Duration = Duration::from_secs(6);
 
-impl Resume {
-    /// What the frame at `now` gets, and what comes after; none: the menu opens. `leaves`: the pause menu closes before.
-    fn step(self, held: bool, leaves: bool, now: Instant) -> (Look, Option<Resume>) {
-        match self {
-            Resume::LetGo if held => (Look::Ours, Some(self)),
-            Resume::LetGo if !leaves => (Look::Ours, None),
-            Resume::LetGo => (Look::Menu, Some(Resume::Press(now + PRESS))),
-            Resume::Press(until) if now < until => (Look::Menu, Some(self)),
-            Resume::Press(_) => (Look::Games, Some(Resume::Settle(now + SETTLE))),
-            Resume::Settle(until) if now < until => (Look::Games, Some(self)),
-            Resume::Settle(_) => (Look::Games, None),
+    /// "Quit game" is pressed: whether that closes the game.
+    fn press(&mut self, now: Instant) -> bool {
+        let since = self.0.map(|at| now.saturating_duration_since(at));
+        if since.is_some_and(|since| since < Self::FROM) {
+            return false;
         }
+        let closes = since.is_some_and(|since| since <= Self::TO);
+        self.0 = (!closes).then_some(now);
+        closes
     }
 }
 
 struct First {
     confirmed: bool,
-    resume: Option<Resume>,
-    /// The menu opens to close the game.
-    quits: bool,
+    /// The settings' menu opens once the press is let go, over the pause menu, so that the world stays still.
+    opens: bool,
+    quits: Quits,
 }
 
 impl First {
@@ -1148,27 +1142,34 @@ impl First {
 
 /// A frame's input before the game has it ([`darner_input::Host::first_look`]): a press that confirms one of our entries is ours.
 pub(crate) fn first_look(confirms: bool, held: bool) -> Look {
-    static FIRST: Mutex<First> = Mutex::new(First { confirmed: false, resume: None, quits: false });
+    static FIRST: Mutex<First> = Mutex::new(First { confirmed: false, opens: false, quits: Quits(None) });
     let mut first = FIRST.lock().unwrap_or_else(PoisonError::into_inner);
     let new = first.is_new(confirms);
-    if let Some(step) = first.resume {
-        let (look, next) = step.step(held, first.quits, Instant::now());
-        first.resume = next;
-        if next.is_none() {
-            if std::mem::take(&mut first.quits) {
-                crate::panels::open_menu_to_quit();
-            } else {
-                crate::panels::open_menu();
-            }
+    if first.opens {
+        if !held {
+            first.opens = false;
+            crate::panels::open_menu();
         }
-        return look;
+        return Look::Ours;
     }
     if !new || !ENABLED.load(Ordering::Relaxed) || crate::panels::open() {
         return Look::Games;
     }
-    match confirm() {
+    let entry = confirm();
+    if entry != Some(Entry::Quit) {
+        first.quits = Quits(None);
+    }
+    match entry {
         Some(Entry::Achievements) => super::page::open(),
-        Some(entry @ (Entry::DarnerMenu | Entry::Quit)) => (first.resume, first.quits) = (Some(Resume::LetGo), entry == Entry::Quit),
+        Some(Entry::DarnerMenu) => first.opens = true,
+        Some(Entry::Quit) => {
+            let before = first.quits.0;
+            if first.quits.press(Instant::now()) {
+                crate::system::ending::end("the pause menu's Quit game");
+            } else if first.quits.0 != before {
+                crate::panels::notice(super::text("achievements.pause_quit_entry"), super::text("achievements.pause_quit_again"));
+            }
+        }
         None => return Look::Games,
     }
     Look::Ours
@@ -1198,7 +1199,7 @@ mod tests {
 
     #[test]
     fn every_press_that_confirms_is_looked_at_once() {
-        let mut first = First { confirmed: false, resume: None, quits: false };
+        let mut first = First { confirmed: false, opens: false, quits: Quits(None) };
         let frames = [false, true, true, false, false, true, false, true, true];
         assert_eq!(frames.map(|confirms| first.is_new(confirms)), [false, true, false, false, false, true, false, true, false]);
     }
@@ -1236,18 +1237,14 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_opens_over_the_pause_menu_and_to_close_the_game_after_it() {
-        let t = Instant::now();
+    fn the_second_press_of_quit_game_closes_it_while_the_first_ones_words_are_seen() {
+        let (t, mut quits) = (Instant::now(), Quits::default());
         let at = |ms| t + Duration::from_millis(ms);
-        assert_eq!(Resume::LetGo.step(true, false, t), (Look::Ours, Some(Resume::LetGo)));
-        assert_eq!(Resume::LetGo.step(false, false, t), (Look::Ours, None), "the game never hears of it, and stays paused");
-        assert_eq!(Resume::LetGo.step(true, true, t), (Look::Ours, Some(Resume::LetGo)));
-        let (look, next) = Resume::LetGo.step(false, true, t);
-        assert_eq!((look, next), (Look::Menu, Some(Resume::Press(at(120)))));
-        let (look, next) = next.unwrap().step(false, true, at(120));
-        assert_eq!((look, next), (Look::Games, Some(Resume::Settle(at(520)))));
-        assert_eq!(next.unwrap().step(true, true, at(519)).1, next);
-        assert_eq!(next.unwrap().step(false, true, at(520)), (Look::Games, None));
+        assert!(!quits.press(at(0)));
+        assert!(!quits.press(at(100)), "the same press, bounced");
+        assert!(quits.press(at(2_000)));
+        assert!(!quits.press(at(3_000)), "it begins anew");
+        assert!(!quits.press(at(9_100)), "too late: the words are gone, and come again");
+        assert!(quits.press(at(9_600)));
     }
-
 }

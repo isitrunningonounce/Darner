@@ -2350,6 +2350,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Достижения",
         "achievements.pause_menu_entry": "Меню Darner",
+        "achievements.pause_quit_again": "Нажмите ещё раз, чтобы закрыть игру. Прогресс с последнего сохранения будет потерян.",
         "achievements.pause_quit_entry": "Выйти из игры",
         "achievements.title": "Достижения",
         "achievements.hub.all": "Все",

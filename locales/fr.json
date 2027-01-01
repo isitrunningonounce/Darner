@@ -2356,6 +2356,7 @@
         "achievements.unlocked.line": "{0} · {1} G",
         "achievements.pause_entry": "Succès",
         "achievements.pause_menu_entry": "Menu Darner",
+        "achievements.pause_quit_again": "Appuie encore une fois pour fermer le jeu. La progression depuis ta dernière sauvegarde sera perdue.",
         "achievements.pause_quit_entry": "Quitter le jeu",
         "achievements.title": "Succès",
         "achievements.hub.all": "Tous",
