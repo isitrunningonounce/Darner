@@ -84,7 +84,7 @@ fn line([frames, parts, moved, left, many]: [u32; COUNTS]) -> Option<String> {
     let each = |n: u32| f64::from(n) / f64::from(frames.max(1));
     (moved + left + many > 0).then(|| {
         format!(
-            "frame generation: the interface's signs, in {frames} frames: {:.1} parts a frame, {:.1} drawn on their way, {:.1} left where the engine drew them for a doubt; more than {MOVING} moved in {many} frames, and none was drawn on its way",
+            "frame generation: the interface's signs, in {frames} frames: {:.1} parts a frame, {:.1} drawn on their way, {:.1} left where the engine drew them for a doubt; all were left there in {many} frames, where more than {MOVING} moved",
             each(parts),
             each(moved),
             each(left)
