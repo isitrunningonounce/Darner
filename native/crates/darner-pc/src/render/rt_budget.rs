@@ -78,11 +78,32 @@ pub(super) fn frame(sample: Option<[u64; 2]>) {
         let tail = RESERVE_FRAMES.load(Relaxed).saturating_sub(1);
         RESERVE_FRAMES.store(if preflight { 24 } else { tail }, Relaxed);
     }
-    let burst = if room < 512 * MIB && (rising || issued >= 32 * MIB) { 6 } else { left };
+    let (burst, target) = file_budget(room, rising, issued, left);
     BURST_FRAMES.store(burst, Relaxed);
+    TARGET.store(target, Relaxed);
+}
+
+fn file_budget(room: u64, rising: bool, issued: u64, left: u64) -> (u64, u64) {
+    let burst = if room < 512 * MIB && (rising || issued >= 32 * MIB) { 6 } else { left };
     let next = if burst != 0 && room < 256 * MIB { 16 }
         else if room < 512 * MIB { 32 } else { 64 };
-    TARGET.store(next * MIB, Relaxed);
+    (burst, next * MIB)
+}
+
+#[test]
+fn file_budget_tightens_on_a_burst_and_recovers_after_quiet_frames() {
+    let tight = 255 * MIB;
+    assert_eq!(file_budget(tight, false, 0, 0), (0, 32 * MIB));
+    let (mut left, target) = file_budget(tight, false, 32 * MIB, 0);
+    assert_eq!((left, target), (6, 16 * MIB));
+    for _ in 0..5 {
+        let (remaining, target) = file_budget(tight, false, 0, left - 1);
+        assert_eq!(target, 16 * MIB);
+        left = remaining;
+    }
+    assert_eq!(file_budget(tight, false, 0, left - 1), (0, 32 * MIB));
+    assert_eq!(file_budget(256 * MIB, true, 0, 0), (6, 32 * MIB));
+    assert_eq!(file_budget(512 * MIB, true, 0, 0), (0, 64 * MIB));
 }
 
 // Successful prebuild sizes are a throughput signal, not physical residency.
