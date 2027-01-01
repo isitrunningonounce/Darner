@@ -184,8 +184,6 @@ pub(in super::super) struct Generation {
     next: AtomicU64,
     distances: Mutex<Distances>,
     car_mask: Mutex<CarMask>,
-    /// None: its pictures are given as they are (HDR).
-    rim: Option<Mutex<Rim>>,
 }
 
 #[derive(Default)]
@@ -219,92 +217,6 @@ struct Distances {
     broken: bool,
 }
 
-/// The darker rim the engine gives the picture, measured and kept out of what the library gets: what drives by leaves the picture at its sides, there
-/// the library has the older of two pictures alone, in which it was nearer to the middle and lighter; so a frame of light stood around the picture.
-#[derive(Default)]
-struct Rim {
-    passes: Option<[Pass; 4]>,
-    /// What the places say, and the curve through that: now and before.
-    told: Option<ID3D12Resource>,
-    curves: Vec<ID3D12Resource>,
-    now: usize,
-    /// Nothing is known any more: after a cut.
-    anew: bool,
-    /// The picture without it and what the library makes of that, by size.
-    plain: Vec<([u32; 2], [ID3D12Resource; 2])>,
-}
-
-/// In what the library gets its pictures without a rim: finer than the window's, as they are darker.
-const FINER: DXGI_FORMAT = DXGI_FORMAT_R10G10B10A2_UNORM;
-
-/// Whether the rim is kept out of pictures of a format. Not while passes of the library's are swapped for ours (`fgcar`): one of them sees to the
-/// picture's sides itself, and with the other the pictures before, by which the rim is measured, are not kept.
-fn without_rim(format: DXGI_FORMAT, bright: bool, swapped: super::super::fgcar::swap::Wanted) -> bool {
-    !swapped.any() && colours(format, bright).0 == SRGB && matches!(format, DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_R10G10B10A2_UNORM)
-}
-
-impl Rim {
-    fn made(&mut self, device: &ID3D12Device) -> Result<(), String> {
-        if self.passes.is_none() {
-            let lay = include_bytes!("../../shaders/rim_lay.dxil");
-            self.passes = Some([
-                Pass::new(device, include_bytes!("../../shaders/rim_measure.dxil"), EARLIER_DEPTH_WORDS as u32, 4, 1)?,
-                Pass::new(device, include_bytes!("../../shaders/rim_solve.dxil"), 1, 2, 1)?,
-                Pass::new(device, lay, 3, 2, 1)?,
-                Pass::new(device, lay, 3, 2, 1)?,
-            ]);
-            self.told = Some(passes::texture(device, [64, 36], DXGI_FORMAT_R32G32B32A32_FLOAT)?);
-            for _ in 0..2 {
-                self.curves.push(passes::texture(device, [1, 1], DXGI_FORMAT_R32G32B32A32_FLOAT)?);
-            }
-        }
-        Ok(())
-    }
-
-    /// Records a look at two pictures: what [`Distances::record`] has, in the state programs read it in.
-    fn measure(&mut self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, words: &[u32], seen: &[Option<passes::Seen>]) -> Result<(), String> {
-        self.made(device)?;
-        let (Some([measure, solve, ..]), Some(told)) = (&mut self.passes, &self.told) else { return Err("no program for it".into()) };
-        let four = DXGI_FORMAT_R32G32B32A32_FLOAT;
-        let (last, next) = (&self.curves[self.now], &self.curves[1 - self.now]);
-        passes::turn(list, told, Is::Home, Is::Written);
-        measure.run(device, list, words, seen, &[(told, four)], [8, 5]);
-        passes::turn(list, told, Is::Written, Is::Read);
-        passes::turn(list, last, Is::Home, Is::Read);
-        passes::turn(list, next, Is::Home, Is::Written);
-        solve.run(device, list, &[u32::from(self.anew)], &[Some((told, four)), Some((last, four))], &[(next, four)], [1, 1]);
-        passes::turn(list, next, Is::Written, Is::Home);
-        passes::turn(list, last, Is::Read, Is::Home);
-        passes::turn(list, told, Is::Read, Is::Home);
-        self.now = 1 - self.now;
-        self.anew = false;
-        Ok(())
-    }
-
-    /// Records `from` without the rim into `to`, or with it (`back`). All at home, before it and behind it.
-    fn lay(&mut self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, from: (&ID3D12Resource, DXGI_FORMAT), to: (&ID3D12Resource, DXGI_FORMAT), size: [u32; 2], back: bool) {
-        let (Some(passes), curve) = (&mut self.passes, &self.curves[self.now]) else { return };
-        let way = if self.anew { 0.0f32 } else if back { 1.0 } else { -1.0 };
-        [from.0, curve].iter().for_each(|t| passes::turn(list, t, Is::Home, Is::Read));
-        passes::turn(list, to.0, Is::Home, Is::Written);
-        let words = [size[0], size[1], way.to_bits()];
-        passes[2 + usize::from(back)].run(device, list, &words, &[Some(from), Some((curve, DXGI_FORMAT_R32G32B32A32_FLOAT))], &[to], size.map(|n| n.div_ceil(8)));
-        passes::turn(list, to.0, Is::Written, Is::Home);
-        [from.0, curve].iter().for_each(|t| passes::turn(list, t, Is::Read, Is::Home));
-    }
-
-    /// The two pictures of a size the library works with.
-    fn plain(&mut self, device: &ID3D12Device, size: [u32; 2]) -> Result<[ID3D12Resource; 2], String> {
-        self.made(device)?;
-        if let Some((_, both)) = self.plain.iter().find(|(of, _)| *of == size) {
-            return Ok(both.clone());
-        }
-        let both = [passes::texture(device, size, FINER)?, passes::texture(device, size, FINER)?];
-        self.plain.push((size, both.clone()));
-        Ok(both)
-    }
-}
-
 const EARLIER_DEPTH: &[u8] = include_bytes!("../../shaders/earlier_depth.dxil");
 const EARLIER_DEPTH_WORDS: usize = 24;
 
@@ -329,7 +241,7 @@ fn scale(said: &Said) -> [f32; 2] {
 
 impl Distances {
     /// Records both. All is at home, before it and behind it.
-    fn record(&mut self, list: &ID3D12GraphicsCommandList7, copies: &Copies, picture: &ID3D12Resource, words: &[u32], render: [u32; 2], rim: Option<&mut Rim>) -> Result<[ID3D12Resource; 2], String> {
+    fn record(&mut self, list: &ID3D12GraphicsCommandList7, copies: &Copies, picture: &ID3D12Resource, words: &[u32], render: [u32; 2]) -> Result<[ID3D12Resource; 2], String> {
         let reads = [&copies.depth, &copies.vectors];
         // SAFETY: plain questions.
         let descs = reads.map(|t| unsafe { t.GetDesc() });
@@ -359,10 +271,8 @@ impl Distances {
         reads.iter().chain(&pictures).for_each(|t| passes::turn(list, t, Is::Home, Is::Read));
         into.iter().for_each(|t| passes::turn(list, t, Is::Home, Is::Written));
         pass.run(&device, list, &words, &seen, &[(&into[0], DXGI_FORMAT_R32_FLOAT), (&into[1], DXGI_FORMAT_R16G16_FLOAT)], render.map(|n| n.div_ceil(8)));
-        let looked = rim.filter(|_| before.is_some()).map_or(Ok(()), |rim| rim.measure(&device, list, &words, &seen));
         into.iter().for_each(|t| passes::turn(list, t, Is::Written, Is::Home));
         reads.iter().chain(&pictures).for_each(|t| passes::turn(list, t, Is::Read, Is::Home));
-        looked?;
         Ok(into.clone())
     }
 
@@ -483,13 +393,11 @@ impl Generation {
     pub(super) fn of(library: &'static Library, device: &ID3D12Device, of: For, marks: u32) -> Result<Generation, String> {
         let inverted = marks & DEPTH_INVERTED != 0;
         let wanted = super::super::fgcar::wanted();
-        // (Marks say HDR by the format and the screen alike.)
-        let rimless = without_rim(of.format, marks & HDR != 0, wanted);
         let make = || {
             let mut backend = Backend { header: alone(BACKEND), device: device.as_raw() };
             let mut version = Version { header: Header { kind: VERSION, next: &mut backend.header }, version: HEADERS };
             let mut create =
-                Create { header: Header { kind: CREATE, next: &mut version.header }, flags: marks, display: of.size, render: of.render, format: number(if rimless { FINER } else { of.format }) };
+                Create { header: Header { kind: CREATE, next: &mut version.header }, flags: marks, display: of.size, render: of.render, format: number(of.format) };
             let mut context = std::ptr::null_mut();
             // SAFETY: a chain of our descriptions, there for the call.
             let said = unsafe { (library.create)(&mut context, &mut create.header, std::ptr::null()) };
@@ -513,7 +421,6 @@ impl Generation {
             next: AtomicU64::new(0),
             distances: Mutex::default(),
             car_mask: Mutex::default(),
-            rim: rimless.then(Mutex::default),
         };
         let (mut provider, mut bytes) = (Provider { header: alone(PROVIDER), id: 0, name: std::ptr::null() }, [0u64; 2]);
         let mut memory = Memory { header: alone(MEMORY), bytes: &mut bytes };
@@ -556,33 +463,20 @@ impl Generation {
         let copies = &work.inputs.copies;
         let [depth, vectors] = earlier.as_ref().map_or([&copies.depth, &copies.vectors], |[depth, vectors]| [depth, vectors]);
         let (home, read, written) = (D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        let mut rim = self.rim.as_ref().map(|r| r.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut device: Option<ID3D12Device> = None;
-        // SAFETY: a plain question.
-        unsafe { work.picture.GetDevice(&mut device) }.map_err(crate::d3d::err("the card of a texture"))?;
-        let device = device.ok_or("a texture without a card")?;
-        let plain = rim.as_mut().map(|rim| rim.plain(&device, self.size)).transpose()?;
-        if let (Some(rim), Some([without, _])) = (&mut rim, &plain) {
-            rim.lay(&device, list, (work.picture, passes::plain(self.format)), (without, FINER), self.size, false);
-        }
-        let (picture, made) = plain.as_ref().map_or((work.picture, work.into), |[without, made]| (without, std::slice::from_ref(made)));
-        let mut reads = vec![picture, depth, vectors];
+        let mut reads = vec![work.picture, depth, vectors];
         if earlier.is_some() && self.patched.car() {
             reads.push(&copies.depth);
             reads.push(&copies.vectors);
         }
-        let writes: Vec<_> = made.iter().collect();
+        let writes: Vec<_> = work.into.iter().collect();
         // SAFETY: the caller's.
         unsafe {
             old(list, &reads, home, read);
             old(list, &writes, home, written);
             let distortion = self.car_distortion(list, work);
-            let done = self.calls(list, work, picture, made, depth, vectors, distortion.as_ref());
+            let done = self.calls(list, work, depth, vectors, distortion.as_ref());
             old(list, &writes, written, home);
             old(list, &reads, read, home);
-            if let (Some(rim), Some([_, made]), Some(into)) = (&mut rim, &plain, work.into.first()) {
-                rim.lay(&device, list, (made, FINER), (into, passes::plain(self.format)), self.size, true);
-            }
             done
         }
     }
@@ -655,12 +549,7 @@ impl Generation {
         if words.is_none() {
             distances.left = None;
         }
-        let mut rim = self.rim.as_ref().map(|r| r.lock().unwrap_or_else(|e| e.into_inner()));
-        // (A cut, or no camera to compare with: what was known of the rim is of another picture.)
-        if let Some(rim) = rim.as_mut().filter(|_| words.is_none()) {
-            rim.anew = true;
-        }
-        let made = words.map(|words| distances.record(list, copies, work.picture, &words, said.render, rim.as_deref_mut())).transpose();
+        let made = words.map(|words| distances.record(list, copies, work.picture, &words, said.render)).transpose();
         let made = made.and_then(|made| distances.keep(list, work.picture).map(|()| made));
         distances.broken = made.is_err();
         made.inspect_err(|why| tracing::warn!("frame generation: FSR gets each frame's depth and movements as they are from now on: {why}")).ok().flatten()
@@ -670,7 +559,7 @@ impl Generation {
     ///
     /// # Safety
     /// As [`Self::record`], but what the library reads is there for compute programs to read, and what it writes for them to write.
-    unsafe fn calls(&self, list: &ID3D12GraphicsCommandList7, work: &Work, picture: &ID3D12Resource, made: &[ID3D12Resource], depth: &ID3D12Resource, vectors: &ID3D12Resource, distortion: Option<&ID3D12Resource>) -> Result<(), String> {
+    unsafe fn calls(&self, list: &ID3D12GraphicsCommandList7, work: &Work, depth: &ID3D12Resource, vectors: &ID3D12Resource, distortion: Option<&ID3D12Resource>) -> Result<(), String> {
         let said = &work.inputs.said;
         let frame = self.next.fetch_add(1, Relaxed);
         let part = part(self.size);
@@ -723,14 +612,14 @@ impl Generation {
         // SAFETY: as above; the list and the textures are the caller's.
         well("a frame's depth and movements", unsafe { (self.library.dispatch)(&mut context, &prepare.header) })?;
         let mut into = [NONE; 4];
-        into.iter_mut().zip(made).for_each(|(named, texture)| *named = describe(texture, WRITTEN));
+        into.iter_mut().zip(work.into).for_each(|(named, texture)| *named = describe(texture, WRITTEN));
         let (colours, nits) = colours(self.format, work.bright);
         let generate = Generate {
             header: alone(GENERATE),
             list: list.as_raw(),
-            picture: describe(picture, READ),
+            picture: describe(work.picture, READ),
             into,
-            count: made.len().min(4) as u32,
+            count: work.into.len().min(4) as u32,
             reset: work.reset,
             colours,
             nits,
