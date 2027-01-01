@@ -105,40 +105,44 @@ float3 light_round(int2 pix, int2 last, uint kind, float3 N, float3 pos, float z
     const int apart = leaves || frames > 2 || EARLY == 1 ? 2 : 3;
     const float invZ = 1.0f / max(9.99999975e-06f, z);
     float4 sum = float4(own, 1.0f);
-    for (int i = 0; i < side * side; ++i)
+    // (Row and column apart, as the one index was split before: the same points in the same order, without a division an iteration.)
+    for (int y = 0; y < side; ++y)
     {
-        const int2 off = apart * (int2(i % side, i / side) - side / 2);
-        const int2 at = pix + off;
-        if (all(off == 0) || any(at < 0) || any(at > last))
+        for (int x = 0; x < side; ++x)
         {
-            continue;
-        }
-        const float depth = depthTex.Load(int3(at, 0)).x;
-        const uint flags = gbufMatTex.Load(int3(at, 0)).y;
-        const uint low = flags & 7u;
-        const uint its = (low & 3u) == 1u ? 1u : low == 2u ? 2u : (low == 3u || (flags & 64u) != 0u) ? 3u : 0u;
-        if (depth == 0.0f || its != kind)
-        {
-            continue;
-        }
-        const float away = toDepth.x / ((toDepth.y + 1.0f) - depth);
-        float w;
-        if (leaves)
-        {
-            w = 1.0f - saturate(20.0f * invZ * abs(away - z));
-        }
-        else
-        {
-            // (Two hundredths of the depth out of the plane is too far, and so is a direction sixty degrees off.)
-            const float3 there = away * (ray + (float)off.x * right + (float)off.y * down);
-            const uint3 n8 = uint3(255.0f * gbufNormTex.Load(int3(at, 0)).xyz);
-            const uint n24 = n8.x | (n8.y << 8u) | (n8.z << 16u);
-            const float alike = dot(N, decode_oct(mad(0.000488400517f, float2(n24 & 4095u, (n24 >> 12u) & 4095u), -1.0f)));
-            w = (1.0f - saturate(50.0f * invZ * abs(dot(N, there - pos)))) * saturate(4.0f * alike - 2.0f);
-        }
-        if (w > 0.0f)
-        {
-            sum += w * float4(light_pressed(max(curDiffTex.Load(int3(at, 0)).xyz * exposure, 0.0f)), 1.0f);
+            const int2 off = apart * (int2(x, y) - side / 2);
+            const int2 at = pix + off;
+            if (all(off == 0) || any(at < 0) || any(at > last))
+            {
+                continue;
+            }
+            const float depth = depthTex.Load(int3(at, 0)).x;
+            const uint flags = gbufMatTex.Load(int3(at, 0)).y;
+            const uint low = flags & 7u;
+            const uint its = (low & 3u) == 1u ? 1u : low == 2u ? 2u : (low == 3u || (flags & 64u) != 0u) ? 3u : 0u;
+            if (depth == 0.0f || its != kind)
+            {
+                continue;
+            }
+            const float away = toDepth.x / ((toDepth.y + 1.0f) - depth);
+            float w;
+            if (leaves)
+            {
+                w = 1.0f - saturate(20.0f * invZ * abs(away - z));
+            }
+            else
+            {
+                // (Two hundredths of the depth out of the plane is too far, and so is a direction sixty degrees off.)
+                const float3 there = away * (ray + (float)off.x * right + (float)off.y * down);
+                const uint3 n8 = uint3(255.0f * gbufNormTex.Load(int3(at, 0)).xyz);
+                const uint n24 = n8.x | (n8.y << 8u) | (n8.z << 16u);
+                const float alike = dot(N, decode_oct(mad(0.000488400517f, float2(n24 & 4095u, (n24 >> 12u) & 4095u), -1.0f)));
+                w = (1.0f - saturate(50.0f * invZ * abs(dot(N, there - pos)))) * saturate(4.0f * alike - 2.0f);
+            }
+            if (w > 0.0f)
+            {
+                sum += w * float4(light_pressed(max(curDiffTex.Load(int3(at, 0)).xyz * exposure, 0.0f)), 1.0f);
+            }
         }
     }
     return lerp(own, sum.xyz / sum.w, leaves || EARLY == 1 ? 1.0f : saturate((float)(EARLY + 1 - frames) / 3.0f));
