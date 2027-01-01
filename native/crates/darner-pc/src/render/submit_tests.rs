@@ -433,3 +433,204 @@ fn copies_that_are_done_are_waited_for_once() {
     // (The card goes on: what it waited for was there.)
     gpu.run(|_| {});
 }
+
+/// A compute list tagged `after_move` waits on queue 0's `moves_fence` even when queued while queue 0 is gated; a wasted move list still
+/// signals `moves_fence` and records the epoch as lost so compute queues never hang and pending swaps abort.
+#[test]
+fn compute_queue_waits_for_move_epoch_and_lost_move_unblocks() {
+    let Some(b) = Bench::new() else { return };
+    b.put(&[42, 0, 0]);
+    let gate = Box::leak(Box::new(AtomicU64::new(0)));
+    let gate_addr = gate.as_ptr() as u64;
+    let done = [Arc::new(Word::default()), Arc::new(Word::default())];
+
+    let epoch = b.s.reserve_move();
+    assert_eq!(epoch, 1);
+    b.s.publish_move(epoch);
+    assert_eq!(b.s.move_epoch(), 1);
+
+    // Queue 0 copies slot 0 -> 1 behind `gate`, signaling `move_epoch = 1`.
+    let Order::Run(mut move_list) = b.copy(false, 0, 1) else { unreachable!() };
+    move_list.sync.move_epoch = epoch;
+    b.s.go(0, vec![Order::Wait { address: gate_addr, value: 1 }, Order::Run(move_list)]);
+    b.s.signal(0, &done[0], 1);
+
+    // Queue 1 copies slot 1 -> 2 with `after_move = 1`: must wait for queue 0's move copy!
+    let Order::Run(mut comp_list) = b.copy(true, 1, 2) else { unreachable!() };
+    comp_list.sync.after_move = epoch;
+    b.s.go(1, vec![Order::Run(comp_list)]);
+    b.s.signal(1, &done[1], 1);
+
+    // While queue 0 is gated, queue 1 must NOT have completed yet.
+    std::thread::sleep(Duration::from_millis(15));
+    b.s.land();
+    assert_eq!((done[0].now(), done[1].now(), b.s.move_done()), (0, 0, 0));
+
+    // Release gate: queue 0 copies 42 -> slot 1, signals moves_fence = 1, then queue 1 copies slot 1 -> slot 2.
+    b.s.told(gate_addr, 1);
+    b.until("both queues finish after move", || done[0].now() == 1 && done[1].now() == 1);
+    assert_eq!(b.has(3), [42, 42, 42]);
+    assert!(b.s.move_done() >= 1);
+
+    // A wasted move list for epoch 2 must still unblock queue 1 and mark epoch 2 as lost.
+    let epoch2 = b.s.reserve_move();
+    assert_eq!(epoch2, 2);
+    b.s.publish_move(epoch2);
+    let mut lost = b.s.open(false).unwrap();
+    lost.sync.move_epoch = epoch2;
+    // SAFETY: closing our fresh test list before wasting it.
+    unsafe { lost.list.Close().unwrap() };
+    b.s.waste(lost);
+    assert!(b.s.move_lost(epoch2));
+    assert!(!b.s.move_lost(epoch2));
+
+    let Order::Run(mut comp2) = b.copy(true, 0, 2) else { unreachable!() };
+    comp2.sync.after_move = epoch2;
+    b.s.go(1, vec![Order::Run(comp2)]);
+    b.s.signal(1, &done[1], 2);
+    b.until("compute queue unblocked after wasted move", || done[1].now() == 2);
+    b.quiet();
+}
+
+/// A graphics move list returning a texture written on a compute queue waits only for that compute list's `BesideWrite` fence
+/// before copying (and unblocks immediately if a compute list carrying a `BesideWrite` fence is wasted).
+#[test]
+fn graphics_move_waits_for_compute_beside_write() {
+    let Some(b) = Bench::new() else { return };
+    b.put(&[99, 0, 0]);
+    let gate = Box::leak(Box::new(AtomicU64::new(0)));
+    let gate_addr = gate.as_ptr() as u64;
+    let done = [Arc::new(Word::default()), Arc::new(Word::default())];
+
+    // Queue 1 (compute) writes slot 0 -> 1 behind `gate`, tagged with an exclusive `BesideWrite` token.
+    let w1 = b.s.reserve_beside_write().expect("beside write fence");
+    let Order::Run(mut comp_write) = b.copy(true, 0, 1) else { unreachable!() };
+    comp_write.sync.beside_write = Some(w1.clone());
+    b.s.go(1, vec![Order::Wait { address: gate_addr, value: 1 }, Order::Run(comp_write)]);
+    b.s.signal(1, &done[1], 1);
+
+    // Also include a wasted compute list's `BesideWrite` token to verify CPU-signaled waste never hangs queue 0.
+    let w_lost = b.s.reserve_beside_write().expect("lost beside write fence");
+    let mut lost_comp = b.s.open(true).unwrap();
+    lost_comp.sync.beside_write = Some(w_lost.clone());
+    // SAFETY: closing our fresh test list before wasting it.
+    unsafe { lost_comp.list.Close().unwrap() };
+    b.s.waste(lost_comp);
+
+    // Queue 0 (graphics) copies slot 1 -> 2 waiting on `[w1, w_lost]`: must wait for queue 1's write, not hang on `w_lost`.
+    let epoch = b.s.reserve_move();
+    let Order::Run(mut gfx_move) = b.copy(false, 1, 2) else { unreachable!() };
+    gfx_move.sync.move_epoch = epoch;
+    gfx_move.sync.wait_beside_writes = vec![w1, w_lost];
+    b.s.go(0, vec![Order::Run(gfx_move)]);
+    b.s.signal(0, &done[0], 1);
+
+    // While queue 1 is gated, queue 0 must wait.
+    std::thread::sleep(Duration::from_millis(15));
+    b.s.land();
+    assert_eq!((done[0].now(), done[1].now()), (0, 0));
+
+    // Release gate: queue 1 writes 99 -> slot 1, then queue 0 copies 99 -> slot 2.
+    b.s.told(gate_addr, 1);
+    b.until("graphics move finishes behind compute write", || done[0].now() == 1 && done[1].now() == 1);
+    assert_eq!(b.has(3), [99, 99, 99]);
+    b.quiet();
+}
+
+/// Regression test for the two-compute-list deadlock:
+/// - Compute list 1 writes texture X beside the card (`w1`) and is flushed on queue 1.
+/// - Graphics move list M is recorded at frame N's end waiting on `w1`, not yet flushed on queue 0.
+/// - Before queue 0 flushes M, compute list 2 (frame N+1) writes another texture Y beside the card (`w2`),
+///   waits for a later graphics list G2 (which sits behind M on queue 0), and flushes on queue 1.
+/// - Queue 0 then flushes M followed by G2 (which writes the signal compute list 2 waits on).
+/// Reading a queue-wide `beside_written_sent` at flush time deadlocks (M waits for C2, C2 waits for G2, G2 sits behind M);
+/// waiting only on `w1` completes cleanly.
+#[test]
+fn graphics_move_ignores_later_compute_beside_write_waiting_on_later_graphics() {
+    let Some(b) = Bench::new() else { return };
+    b.put(&[77, 0, 0, 0, 0]);
+    let gfx_word = Box::leak(Box::new(AtomicU64::new(0)));
+    let gfx_addr = gfx_word.as_ptr() as u64;
+    let done = [Arc::new(Word::default()), Arc::new(Word::default())];
+
+    // Frame N compute list 1 writes slot 0 -> 1 (`w1`) and flushes on queue 1.
+    let w1 = b.s.reserve_beside_write().expect("w1");
+    let Order::Run(mut comp1) = b.copy(true, 0, 1) else { unreachable!() };
+    comp1.sync.beside_write = Some(w1.clone());
+    b.s.go(1, vec![Order::Run(comp1)]);
+    b.s.signal(1, &done[1], 1);
+
+    // Frame N move list M is recorded waiting only on `w1`, NOT flushed on queue 0 yet.
+    let epoch = b.s.reserve_move();
+    let Order::Run(mut gfx_move) = b.copy(false, 1, 2) else { unreachable!() };
+    gfx_move.sync.move_epoch = epoch;
+    gfx_move.sync.wait_beside_writes = vec![w1];
+
+    // Frame N+1 compute list 2 writes slot 0 -> 3 (`w2`), waits for later graphics list G2 (`gfx_addr == 1`),
+    // and flushes on queue 1 BEFORE queue 0 flushes M.
+    let w2 = b.s.reserve_beside_write().expect("w2");
+    let Order::Run(mut comp2) = b.copy(true, 0, 3) else { unreachable!() };
+    comp2.sync.beside_write = Some(w2);
+    b.s.go(1, vec![Order::Wait { address: gfx_addr, value: 1 }, Order::Run(comp2)]);
+    b.s.signal(1, &done[1], 2);
+
+    // Queue 0 now flushes M followed by G2 (which copies slot 2 -> 4 and signals `gfx_addr = 1` for C2).
+    let Order::Run(gfx_later) = b.copy(false, 2, 4) else { unreachable!() };
+    b.s.go(0, vec![Order::Run(gfx_move), Order::Run(gfx_later), Order::Write { address: gfx_addr, value: 1 }]);
+    b.s.signal(0, &done[0], 1);
+
+    // Must finish without deadlocking (bounded by `Bench::until`'s timeout).
+    b.until("move + later graphics + later compute finish without deadlock", || done[0].now() == 1 && done[1].now() == 2);
+    assert_eq!(b.has(5), [77, 77, 77, 77, 77]);
+    b.quiet();
+}
+
+/// Wasting move epoch 2 while move epoch 1 is still unflushed must not signal `moves_fence` ahead of epoch 1
+/// (which would falsely report epoch 1 complete and then move `moves_fence` backwards when epoch 1 flushes).
+#[test]
+fn wasted_move_out_of_order_does_not_regress_or_complete_earlier_epoch() {
+    let Some(b) = Bench::new() else { return };
+    b.put(&[55, 0, 0]);
+    let gate = Box::leak(Box::new(AtomicU64::new(0)));
+    let gate_addr = gate.as_ptr() as u64;
+    let done = [Arc::new(Word::default()), Arc::new(Word::default())];
+
+    let epoch1 = b.s.reserve_move();
+    let epoch2 = b.s.reserve_move();
+    assert_eq!((epoch1, epoch2), (1, 2));
+
+    // Waste epoch 2 BEFORE epoch 1 has even been flushed on queue 0.
+    let mut lost2 = b.s.open(false).unwrap();
+    lost2.sync.move_epoch = epoch2;
+    // SAFETY: closing our fresh test list before wasting it.
+    unsafe { lost2.list.Close().unwrap() };
+    b.s.waste(lost2);
+
+    // `moves_fence` must still be 0 because epoch 1 has not executed yet.
+    assert_eq!(b.s.move_done(), 0);
+
+    // Submit epoch 1 behind `gate` on queue 0, and a compute list waiting on epoch 2 on queue 1.
+    let Order::Run(mut move1) = b.copy(false, 0, 1) else { unreachable!() };
+    move1.sync.move_epoch = epoch1;
+    b.s.go(0, vec![Order::Wait { address: gate_addr, value: 1 }, Order::Run(move1)]);
+    b.s.signal(0, &done[0], 1);
+
+    let Order::Run(mut comp) = b.copy(true, 1, 2) else { unreachable!() };
+    comp.sync.after_move = epoch2;
+    b.s.go(1, vec![Order::Run(comp)]);
+    b.s.signal(1, &done[1], 1);
+
+    std::thread::sleep(Duration::from_millis(15));
+    b.s.land();
+    assert_eq!((done[0].now(), done[1].now(), b.s.move_done()), (0, 0, 0));
+
+    // Releasing `gate` executes epoch 1, then monotonically advances `moves_fence` to 2 (covering wasted epoch 2),
+    // unblocking the compute list without any fence regression.
+    b.s.told(gate_addr, 1);
+    b.until("epoch 1 executes and advances fence past wasted epoch 2", || done[0].now() == 1 && done[1].now() == 1);
+    assert_eq!(b.has(3), [55, 55, 55]);
+    assert_eq!(b.s.move_done(), 2);
+    assert!(!b.s.move_lost(epoch1));
+    assert!(b.s.move_lost(epoch2));
+    b.quiet();
+}

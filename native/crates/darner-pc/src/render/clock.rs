@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
-use super::recorder::Open;
+use super::recorder::{MoveSync, Open};
 use crate::d3d::err;
 
 /// Timestamps of a list at most: what comes behind the last but one counts for the kind before. (The longest lists change their kind of work 890 times.
@@ -258,7 +258,7 @@ thread_local! {
 /// Runs `f`, which records a list of our own into `open`: what it does counts by its parts ([`part`]).
 pub(crate) fn parts(clock: Option<&'static Clock>, open: &mut Open, f: impl FnOnce()) {
     let Some(clock) = clock else { return f() };
-    let lent = Open { list: open.list.clone(), number: open.number, name: open.name, marks: std::mem::take(&mut open.marks), crumbs: Vec::new() };
+    let lent = Open { list: open.list.clone(), number: open.number, name: open.name, marks: std::mem::take(&mut open.marks), crumbs: Vec::new(), sync: MoveSync::default() };
     OWN.set(Some((clock, lent)));
     f();
     open.marks = OWN.take().map_or_else(Vec::new, |(_, lent)| lent.marks);
@@ -438,7 +438,7 @@ mod tests {
         for number in [3usize, 7] {
             let mut marks = Vec::new();
             gpu.run(|list| {
-                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() };
                 clock.mark(&mut open, 11, || "a large copy".into());
                 // SAFETY: buffers of this size; nobody else uses them.
                 unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };
@@ -513,7 +513,7 @@ mod tests {
         let mut all = Vec::new();
         for (number, kinds) in [(0usize, 0u64), (7, 9), (8, 2)] {
             gpu.run(|list| {
-                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() };
                 (0..kinds).for_each(|kind| clock.mark(&mut open, kind, || format!("kind {kind}")));
                 clock.close(&mut open);
                 all.push((number, open.marks));
@@ -541,7 +541,7 @@ mod tests {
             let with = round % 2;
             let mut marks = Vec::new();
             gpu.run(|list| {
-                let mut open = Open { list: list.cast().unwrap(), number: with, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+                let mut open = Open { list: list.cast().unwrap(), number: with, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() };
                 clock.mark(&mut open, 1000, String::new);
                 for i in 0..4000u64 {
                     if with == 1 {
@@ -567,7 +567,7 @@ mod tests {
         let clock = Clock::new(&gpu.device, (MARKS, 8, NAMED)).expect("a clock");
         let mut marks = Vec::new();
         gpu.run(|list| {
-            let mut open = Open { list: list.cast().unwrap(), number: 1, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+            let mut open = Open { list: list.cast().unwrap(), number: 1, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() };
             (0..900).for_each(|kind| clock.mark(&mut open, kind, || "one of many".into()));
             clock.close(&mut open);
             marks = open.marks;
@@ -583,7 +583,7 @@ mod tests {
         let clock: &'static Clock = Box::leak(Box::new(Clock::new(&gpu.device, (MARKS, 8, NAMED)).expect("a clock")));
         let mut marks = Vec::new();
         gpu.run(|list| {
-            let mut open = Open { list: list.cast().unwrap(), number: 5, name: 0, marks: Vec::new(), crumbs: Vec::new() };
+            let mut open = Open { list: list.cast().unwrap(), number: 5, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() };
             clock.mark(&mut open, ASIDE, || "lists of our own".into());
             parts(Some(clock), &mut open, || ["one", "another", "another"].into_iter().for_each(part));
             part("nobody's");

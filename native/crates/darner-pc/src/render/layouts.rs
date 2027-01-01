@@ -405,6 +405,8 @@ pub(crate) struct Tracker {
     pub(crate) counts: Counts,
     /// It is a compute queue's.
     compute: bool,
+    /// Textures lying beside the card that this compute list wrote.
+    wrote_beside: Vec<Arc<Tex>>,
 }
 
 /// A compute queue's list wrote depth that rests where only the graphics queue may take it from: said once.
@@ -451,7 +453,17 @@ impl Tracker {
         self.entry_for(tex, true)
     }
 
+    #[inline]
+    fn note_beside_write(&mut self, tex: &Arc<Tex>) {
+        if self.compute && tex.beside && !self.wrote_beside.iter().any(|t| t.id == tex.id) {
+            self.wrote_beside.push(tex.clone());
+        }
+    }
+
     fn entry_for(&mut self, tex: &Arc<Tex>, touch: bool) -> &mut State {
+        if touch {
+            self.note_beside_write(tex);
+        }
         self.states.entry(tex.id).or_insert_with(|| {
             if touch {
                 tex.touch();
@@ -531,6 +543,7 @@ impl Tracker {
     fn visit_as(&mut self, tex: &Arc<Tex>, range: Range, touch: bool) {
         if touch {
             tex.touch();
+            self.note_beside_write(tex);
         }
         if let Some(state) = self.states.get_mut(&tex.id) {
             Self::turn(&mut self.pending, &mut self.memory, state, range, |_| Layout::Home);
@@ -550,6 +563,7 @@ impl Tracker {
         }
         if touch {
             tex.touch();
+            self.note_beside_write(tex);
         }
         self.entry_for(tex, touch);
         let state = self.states.get_mut(&tex.id).expect("just there");
@@ -608,14 +622,23 @@ impl Tracker {
     pub(crate) fn enter(&mut self) {
         self.memory = true;
         self.settled = false;
+        self.wrote_beside.clear();
         debug_assert!(self.pending.changes.is_empty());
         for state in self.states.values_mut() {
             if state.want.iter().any(|w| *w != Layout::Home) {
+                if self.compute && state.tex.beside && !self.wrote_beside.iter().any(|t| t.id == state.tex.id) {
+                    self.wrote_beside.push(state.tex.clone());
+                }
                 self.counts.entered += 1;
                 let (whole, want) = (Range::whole(&state.tex), state.want.clone());
                 Self::turn(&mut self.pending, &mut self.memory, state, whole, |i| want[i]);
             }
         }
+    }
+
+    /// Textures lying beside the card that this compute list wrote (reset on read).
+    pub(crate) fn take_wrote_beside(&mut self) -> Vec<Arc<Tex>> {
+        std::mem::take(&mut self.wrote_beside)
     }
 
     /// A list ends: everything goes home. Its [`Self::written`].
@@ -637,6 +660,7 @@ impl Tracker {
         self.pending.before.clear();
         self.pending.batch = 0;
         self.memory = false;
+        self.wrote_beside.clear();
     }
 
     /// The textures that left home in this segment.

@@ -45,6 +45,8 @@ struct AtOnce {
     ran: Arc<Mutex<Ran>>,
     open: Mutex<HashMap<usize, (ID3D12CommandAllocator, Instant)>>,
     next: AtomicUsize,
+    move_epoch: AtomicU64,
+    move_done: AtomicU64,
 }
 
 impl Lists for AtOnce {
@@ -56,7 +58,7 @@ impl Lists for AtOnce {
             let list: ID3D12GraphicsCommandList = self.gpu.device.CreateCommandList(0, kind, &a, None).unwrap();
             let number = self.next.fetch_add(1, Relaxed);
             self.open.lock().unwrap().insert(number, (a, Instant::now()));
-            Ok(Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() })
+            Ok(Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() })
         }
     }
     fn send(&self, open: Open, token: usize) {
@@ -64,8 +66,17 @@ impl Lists for AtOnce {
         listing::ran(open.name, 0);
         super::super::handed::over(open.name);
         self.gpu.execute(&open.list);
+        if open.sync.move_epoch != 0 {
+            self.move_done.fetch_max(open.sync.move_epoch, Relaxed);
+        }
         drop(allocator);
         self.ran.lock().unwrap().tokens.push(token);
+    }
+    fn reserve_move(&self) -> u64 {
+        self.move_epoch.fetch_add(1, Relaxed) + 1
+    }
+    fn move_done(&self) -> u64 {
+        self.move_done.load(Relaxed)
     }
     fn waste(&self, open: Open) {
         super::super::handed::lost(open.name);
@@ -232,7 +243,14 @@ impl Desk {
             Duration::from_secs(20),
         );
         let ran = Arc::new(Mutex::new(Ran::default()));
-        let lists = AtOnce { gpu: gpu.clone(), ran: ran.clone(), open: Mutex::default(), next: AtomicUsize::new(0) };
+        let lists = AtOnce {
+            gpu: gpu.clone(),
+            ran: ran.clone(),
+            open: Mutex::default(),
+            next: AtomicUsize::new(0),
+            move_epoch: AtomicU64::new(0),
+            move_done: AtomicU64::new(0),
+        };
         let r = Arc::new(Renderer::new(&gpu.device, engine, space, textures, views, programs, Arc::new(lists)).expect("the renderer"));
         let ctx = m.take(CONTEXT);
         put(ctx + at::STATUS, m.take(4));
@@ -1578,6 +1596,53 @@ fn a_picture_nobody_writes_lies_beside_a_full_card_until_it_is_written() {
     ago(&d, 2 * OLD);
     ends(&mut d, Some(super::super::stale::Need::Full(now)));
     assert_eq!(looks(&d), (true, 0xff00_00ff));
+    d.quiet();
+}
+
+/// Deferred card -> beside moves stay on the card until the GPU copy fence completes, abort cleanly if the texture is written or the copy list is
+/// lost while in flight, and swap cleanly once the fence passes.
+#[test]
+fn deferred_beside_move_waits_for_gpu_copy_and_aborts_if_written() {
+    use super::super::stale::OLD;
+    let Some(mut d) = Desk::new("deferred-beside", &[], &[]) else { return };
+    let (_, a_obj, a_shape) = d.texture(28, TARGET | UNORDERED, 1, false, 0x9_2000_0000);
+    let (_, b_obj, b_shape) = d.texture(28, TARGET | UNORDERED, 1, false, 0x9_2100_0000);
+    let (_, c_obj, c_shape) = d.texture(28, TARGET | UNORDERED, 1, false, 0x9_2200_0000);
+    let a_old = d.r.textures.of(a_obj, &a_shape).unwrap();
+    let b_old = d.r.textures.of(b_obj, &b_shape).unwrap();
+    let c_old = d.r.textures.of(c_obj, &c_shape).unwrap();
+    let now = 40 * OLD;
+    for t in [&a_old, &b_old, &c_old] {
+        t.used.was(now - OLD);
+    }
+    let a_new = d.r.textures.elsewhere(&a_old).unwrap();
+    let b_new = d.r.textures.elsewhere(&b_old).unwrap();
+    let c_new = d.r.textures.elsewhere(&c_old).unwrap();
+    d.r.textures.defer_move(a_obj, a_old.clone(), a_new.clone(), a_old.used.last(), 1);
+    d.r.textures.defer_move(b_obj, b_old.clone(), b_new.clone(), b_old.used.last(), 1);
+    d.r.textures.defer_move(c_obj, c_old.clone(), c_new.clone(), c_old.used.last(), 2);
+
+    // Before epoch 1 completes on the GPU, nothing swaps and in-flight textures are not selected again.
+    assert!(d.r.textures.finish_moves(0, |_| false).is_empty());
+    assert!(!d.r.textures.get(a_obj).unwrap().beside && !d.r.textures.get(b_obj).unwrap().beside);
+    assert!(d.r.textures.moves(Some(super::super::stale::Need::Full(now))).is_empty());
+
+    // `b_old` is written while epoch 1 is in flight: epoch 1 must abort `b` and keep `b_old` on the card, while swapping untouched `a`.
+    b_old.used.was(now);
+    let moved = d.r.textures.finish_moves(1, |_| false);
+    assert_eq!(moved.len(), 1);
+    assert!(moved.contains_key(&a_old.id));
+    assert!(d.r.textures.get(a_obj).unwrap().beside);
+    assert!(!d.r.textures.get(b_obj).unwrap().beside && d.r.textures.get(b_obj).unwrap().id == b_old.id);
+    // Epoch 2 is still pending.
+    assert!(d.r.textures.has_pending_moves());
+    assert!(!d.r.textures.get(c_obj).unwrap().beside);
+
+    // If epoch 2 was lost/wasted, `c` must not swap.
+    let moved2 = d.r.textures.finish_moves(2, |e| e == 2);
+    assert!(moved2.is_empty());
+    assert!(!d.r.textures.has_pending_moves());
+    assert!(!d.r.textures.get(c_obj).unwrap().beside && d.r.textures.get(c_obj).unwrap().id == c_old.id);
     d.quiet();
 }
 

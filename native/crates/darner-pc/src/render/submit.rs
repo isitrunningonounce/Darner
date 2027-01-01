@@ -12,8 +12,8 @@
 //!
 //! A list and its memory are used again when the card is through with their batch. What was used last is used next, so that few are in use. To begin
 //! them anew takes the driver up to half a millisecond after a long list, so a thread of its own does it ahead ([`Submission::make_ready`]).
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::AcqRel, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,7 @@ use super::files::word;
 use super::labels;
 use super::mapper::Mapper;
 use super::objects;
-use super::recorder::{Lists, Open};
+use super::recorder::{BesideWrite, Lists, MoveSync, Open};
 use super::slow::{self, On};
 use super::textures::Textures;
 use super::views::Views;
@@ -149,8 +149,9 @@ struct Pair {
     allocator: ID3D12CommandAllocator,
     list: ID3D12GraphicsCommandList7,
     kind: usize,
-    /// It is begun, and the card is not through with it; and whether it was sent to a queue.
+    /// It is begun, and the card is not through with it; whether it is still open for recording; and whether it was sent to a queue.
     begun: bool,
+    recording: bool,
     sent: bool,
     since: Instant,
 }
@@ -166,6 +167,13 @@ struct Going {
     signalled: u64,
     /// What the queue has to wait for before the next call's lists ([`super::work`]).
     behind: u8,
+    /// Cross-queue sync for texture relocations in this batch.
+    move_epoch: u64,
+    wait_beside_writes: Vec<Arc<BesideWrite>>,
+    after_move: u64,
+    beside_writes: Vec<Arc<BesideWrite>>,
+    /// Keeps `BesideWrite` fences alive until the queue's next batch signal completes on the GPU.
+    keep_beside: Vec<Arc<BesideWrite>>,
 }
 
 /// What happens when a queue has come to signal `n`.
@@ -174,8 +182,17 @@ struct Landing {
     /// The pairs that are free again, and what was in them ([`Open::marks`]).
     ran: Vec<(usize, Vec<u64>)>,
     notes: Vec<(u64, u32)>,
+    keep_beside: Vec<Arc<BesideWrite>>,
     word: Arc<Word>,
     value: u64,
+}
+
+/// Ordered signaling state for `moves_fence` on queue 0 (always locked behind `cards[0].going` when signaling).
+#[derive(Default)]
+struct MovesState {
+    signaled: u64,
+    lost_pending: HashSet<u64>,
+    lost_unconsumed: HashSet<u64>,
 }
 
 /// One of the card's queues.
@@ -185,6 +202,8 @@ struct Card {
     done: ID3D12Fence,
     /// How far it has waited for the other queue's copies ([`Submission::behind`]).
     copies_seen: AtomicU64,
+    /// Highest `moves_fence` epoch this compute queue has waited for.
+    moves_seen: AtomicU64,
     going: Mutex<Going>,
     landing: Mutex<VecDeque<Landing>>,
 }
@@ -227,6 +246,15 @@ pub(crate) struct Submission {
     /// Whether there are more of the first kind since [`Self::make_ready`] looked.
     more: (Mutex<bool>, Condvar),
     cards: [Card; QUEUES],
+    /// Monotonic fence signaled on queue 0 after each `move_pictures` copy list.
+    moves_fence: ID3D12Fence,
+    moves_reserved: AtomicU64,
+    moves_published: AtomicU64,
+    moves: Mutex<MovesState>,
+    /// Number of compute command lists currently open for recording (opened and not yet sent or wasted).
+    open_compute: AtomicUsize,
+    /// Pool of reusable `(fence, last_signaled_value)` entries for exclusive `BesideWrite` tokens.
+    beside_pool: Arc<Mutex<Vec<(ID3D12Fence, u64)>>>,
     signals: Signals,
     pub(crate) counts: Counts,
 }
@@ -237,13 +265,23 @@ impl Submission {
         let card = |queue: ID3D12CommandQueue, kind| -> Result<Card, String> {
             // SAFETY: a plain creation.
             let done = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("a fence for our lists"))?;
-            Ok(Card { queue, kind, done, copies_seen: AtomicU64::new(0), going: Mutex::default(), landing: Mutex::default() })
+            Ok(Card {
+                queue,
+                kind,
+                done,
+                copies_seen: AtomicU64::new(0),
+                moves_seen: AtomicU64::new(0),
+                going: Mutex::default(),
+                landing: Mutex::default(),
+            })
         };
         let compute = || {
             let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_COMPUTE, ..Default::default() };
             // SAFETY: a plain creation.
             card(unsafe { device.CreateCommandQueue(&desc) }.map_err(err("a queue for dispatches"))?, 1)
         };
+        // SAFETY: a plain creation.
+        let moves_fence = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("a fence for relocated pictures"))?;
         Ok(Submission {
             cards: [card(graphics, 0)?, compute()?, compute()?, compute()?, compute()?],
             device: device.cast().map_err(err("a device that waits for several fences"))?,
@@ -255,6 +293,12 @@ impl Submission {
             free: Default::default(),
             ready: Default::default(),
             more: Default::default(),
+            moves_fence,
+            moves_reserved: AtomicU64::new(0),
+            moves_published: AtomicU64::new(0),
+            moves: Mutex::default(),
+            open_compute: AtomicUsize::new(0),
+            beside_pool: Arc::new(Mutex::new(Vec::new())),
             signals: Signals::new(device)?,
             counts: Counts::default(),
         })
@@ -293,6 +337,24 @@ impl Submission {
         true
     }
 
+    /// `true`: this compute queue was told to wait for queue 0's `move_pictures` copies up to `need`.
+    fn sees_moves(&self, card: &Card, need: u64) -> bool {
+        if card.kind == 0 || need <= card.moves_seen.load(Relaxed) {
+            return false;
+        }
+        // SAFETY: a plain query of our own fence.
+        let done = unsafe { self.moves_fence.GetCompletedValue() };
+        if done == u64::MAX {
+            return false;
+        }
+        if done < need {
+            // SAFETY: a fence of the same device; either this wait or the signal on queue 0 may come first.
+            let _ = unsafe { card.queue.Wait(&self.moves_fence, need) };
+        }
+        card.moves_seen.store(need, Relaxed);
+        true
+    }
+
     /// The card's queue for one of the engine's.
     pub(crate) fn queue(&self, which: usize) -> &ID3D12CommandQueue {
         &self.cards[which].queue
@@ -307,21 +369,36 @@ impl Submission {
                 Order::Run(open) => {
                     let kind = {
                         let pair = &mut lock(&self.pairs)[open.number];
+                        if std::mem::replace(&mut pair.recording, false) && pair.kind == 1 {
+                            self.open_compute.fetch_sub(1, AcqRel);
+                        }
                         pair.sent = true;
                         pair.kind
                     };
                     match open.list.cast::<ID3D12CommandList>() {
                         Ok(list) if kind == card.kind => {
+                            if which == 0 && !open.sync.wait_beside_writes.is_empty() && !g.group.is_empty() {
+                                self.flush(which, &mut g);
+                            }
+                            if which != 0 && open.sync.after_move > card.moves_seen.load(Relaxed) && !g.group.is_empty() {
+                                self.flush(which, &mut g);
+                            }
                             super::listing::ran(open.name, which);
                             super::handed::over(open.name);
                             super::bundle::HERE.ran(open.name);
                             labels::went("run", which, open.name, 0);
+                            g.move_epoch = g.move_epoch.max(open.sync.move_epoch);
+                            g.wait_beside_writes.extend(open.sync.wait_beside_writes);
+                            g.after_move = g.after_move.max(open.sync.after_move);
+                            if let Some(w) = open.sync.beside_write {
+                                g.beside_writes.push(w);
+                            }
                             g.group.push(Some(list));
                             g.names.push(open.name);
                             g.ran.push((open.number, open.marks));
                             self.counts.ran[which].fetch_add(1, Relaxed);
                         }
-                        _ => self.lost(open, &self.counts.wrong),
+                        _ => self.lost_in_go(which, open, &self.counts.wrong),
                     }
                 }
                 Order::Wait { address, value } => {
@@ -367,12 +444,40 @@ impl Submission {
             }
         }
         let behind = std::mem::take(&mut g.behind);
+        let move_epoch = std::mem::take(&mut g.move_epoch);
+        let wait_beside_writes = std::mem::take(&mut g.wait_beside_writes);
+        let after_move = std::mem::take(&mut g.after_move);
+        let beside_writes = std::mem::take(&mut g.beside_writes);
+        if which == 0 && !wait_beside_writes.is_empty() {
+            for w in &wait_beside_writes {
+                // SAFETY: plain query of our own fence.
+                let done = unsafe { w.fence.GetCompletedValue() };
+                if done != u64::MAX && done < w.value {
+                    // SAFETY: fence of the same device; either the compute queue's signal or this wait may come first.
+                    let _ = unsafe { queue.Wait(&w.fence, w.value) };
+                }
+            }
+            g.keep_beside.extend(wait_beside_writes);
+        }
+        if which != 0 && after_move > 0 {
+            self.sees_moves(&self.cards[which], after_move);
+        }
         if which == 0 {
             super::lead::sent(g.signalled + 1);
             super::work::given(g.ran[g.ran.len().saturating_sub(g.group.len())..].iter().map(|(number, _)| *number), behind);
         }
         // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
         unsafe { queue.ExecuteCommandLists(&g.group) };
+        if which == 0 && move_epoch > 0 {
+            self.advance_moves_signal(move_epoch);
+        }
+        if which != 0 && !beside_writes.is_empty() {
+            for w in &beside_writes {
+                // SAFETY: our own exclusive fence signaled on this compute queue.
+                let _ = unsafe { queue.Signal(&w.fence, w.value) };
+            }
+            g.keep_beside.extend(beside_writes);
+        }
         // (Not before: the thread that shows a picture takes what these lists wrote as soon as it is told, and a list of its own would reach the
         // card first. Found by StayPRO.)
         for name in g.names.drain(..) {
@@ -394,8 +499,8 @@ impl Submission {
         g.signalled += 1;
         let n = g.signalled;
         labels::went("ends", which, word.address(), value);
-        let (ran, notes) = (std::mem::take(&mut g.ran), std::mem::take(&mut g.notes));
-        lock(&card.landing).push_back(Landing { n, ran, notes, word: word.clone(), value });
+        let (ran, notes, keep_beside) = (std::mem::take(&mut g.ran), std::mem::take(&mut g.notes), std::mem::take(&mut g.keep_beside));
+        lock(&card.landing).push_back(Landing { n, ran, notes, keep_beside, word: word.clone(), value });
         self.counts.signals.fetch_add(1, Relaxed);
         // SAFETY: the queue's own fence. (If it fails the device is gone, and the next call says it.)
         let _ = unsafe { card.queue.Signal(&card.done, n) };
@@ -453,6 +558,7 @@ impl Submission {
                     }
                     self.give_back(*pair);
                 }
+                drop(l.keep_beside);
                 for &(address, value) in &l.notes {
                     if word(address & !7).is_some() {
                         // SAFETY: memory of the title's, which its card's queue was told to write.
@@ -509,7 +615,7 @@ impl Submission {
     fn give_back(&self, pair: usize) {
         let kind = {
             let pair = &mut lock(&self.pairs)[pair];
-            (pair.begun, pair.sent) = (false, false);
+            (pair.begun, pair.recording, pair.sent) = (false, false, false);
             self.counts.longest.fetch_max(pair.since.elapsed().as_micros() as u64, Relaxed);
             pair.kind
         };
@@ -559,10 +665,65 @@ impl Submission {
         }
     }
 
+    /// Advances `moves_fence` monotonically on queue 0. Caller MUST hold `self.cards[0].going`.
+    fn advance_moves_signal(&self, executed_epoch: u64) {
+        let mut m = lock(&self.moves);
+        let mut target = if executed_epoch > m.signaled {
+            m.lost_pending.retain(|&e| e > executed_epoch);
+            executed_epoch
+        } else {
+            m.signaled
+        };
+        while m.lost_pending.remove(&(target + 1)) {
+            target += 1;
+        }
+        if target > m.signaled {
+            m.signaled = target;
+            // SAFETY: caller holds `cards[0].going`, so signals on queue 0 are strictly monotonic and ordered behind all executed lists.
+            let _ = unsafe { self.cards[0].queue.Signal(&self.moves_fence, target) };
+        }
+    }
+
+    fn finish_recording(&self, number: usize) {
+        let mut pairs = lock(&self.pairs);
+        let p = &mut pairs[number];
+        if std::mem::replace(&mut p.recording, false) && p.kind == 1 {
+            self.open_compute.fetch_sub(1, AcqRel);
+        }
+    }
+
+    fn waste_inner(&self, open: Open, held_going_0: bool) {
+        self.finish_recording(open.number);
+        if let Some(w) = open.sync.beside_write {
+            // SAFETY: exclusive fence for this wasted compute list; CPU signal unblocks any queue 0 wait immediately without going backwards.
+            let _ = unsafe { w.fence.Signal(w.value) };
+        }
+        if open.sync.move_epoch != 0 {
+            let epoch = open.sync.move_epoch;
+            let _g = (!held_going_0).then(|| lock(&self.cards[0].going));
+            {
+                let mut m = lock(&self.moves);
+                m.lost_unconsumed.insert(epoch);
+                m.lost_pending.insert(epoch);
+            }
+            self.advance_moves_signal(0);
+        }
+        super::handed::lost(open.name);
+        if let Some(textures) = &self.textures {
+            textures.by_way.wasted(open.number);
+        }
+        self.give_back(open.number);
+    }
+
     /// A list of ours that will not run.
     fn lost(&self, open: Open, how: &AtomicU64) {
         how.fetch_add(1, Relaxed);
-        self.waste(open);
+        self.waste_inner(open, false);
+    }
+
+    fn lost_in_go(&self, which: usize, open: Open, how: &AtomicU64) {
+        how.fetch_add(1, Relaxed);
+        self.waste_inner(open, which == 0);
     }
 
     /// What the engine's list had in it when it began anew.
@@ -627,8 +788,11 @@ impl Lists for Submission {
         };
         if let Some(number) = number {
             let p = &mut lock(&self.pairs)[number];
-            (p.begun, p.since) = (true, Instant::now());
-            return Ok(Open { list: p.list.clone(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() });
+            (p.begun, p.recording, p.since) = (true, true, Instant::now());
+            if compute {
+                self.open_compute.fetch_add(1, AcqRel);
+            }
+            return Ok(Open { list: p.list.clone(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() });
         }
         let kind_of = [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE][kind];
         // SAFETY: plain creations.
@@ -638,11 +802,15 @@ impl Lists for Submission {
             (allocator, list.cast::<ID3D12GraphicsCommandList7>().map_err(err("a list that knows barriers"))?)
         };
         let mut pairs = lock(&self.pairs);
-        pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now() });
-        Ok(Open { list, number: pairs.len() - 1, name: 0, marks: Vec::new(), crumbs: Vec::new() })
+        pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, recording: true, sent: false, since: Instant::now() });
+        if compute {
+            self.open_compute.fetch_add(1, AcqRel);
+        }
+        Ok(Open { list, number: pairs.len() - 1, name: 0, marks: Vec::new(), crumbs: Vec::new(), sync: MoveSync::default() })
     }
 
     fn send(&self, open: Open, token: usize) {
+        self.finish_recording(open.number);
         // SAFETY: the list a context of the engine's has open.
         match unsafe { objects::List::at(token) } {
             Some(list) => list.put(Order::Run(open)),
@@ -651,11 +819,49 @@ impl Lists for Submission {
     }
 
     fn waste(&self, open: Open) {
-        super::handed::lost(open.name);
-        if let Some(textures) = &self.textures {
-            textures.by_way.wasted(open.number);
+        self.waste_inner(open, false);
+    }
+
+    fn reserve_move(&self) -> u64 {
+        self.moves_reserved.fetch_add(1, AcqRel) + 1
+    }
+
+    fn move_epoch(&self) -> u64 {
+        self.moves_published.load(Acquire)
+    }
+
+    fn publish_move(&self, epoch: u64) {
+        self.moves_published.fetch_max(epoch, Release);
+    }
+
+    fn move_done(&self) -> u64 {
+        // SAFETY: a plain query of our own fence.
+        let done = unsafe { self.moves_fence.GetCompletedValue() };
+        if done == u64::MAX { 0 } else { done }
+    }
+
+    fn move_lost(&self, epoch: u64) -> bool {
+        lock(&self.moves).lost_unconsumed.remove(&epoch)
+    }
+
+    fn reserve_beside_write(&self) -> Option<Arc<BesideWrite>> {
+        let mut pool = lock(&self.beside_pool);
+        if let Some(pos) = pool.iter().position(|(f, last)| {
+            // SAFETY: plain query of our own fence.
+            let done = unsafe { f.GetCompletedValue() };
+            done != u64::MAX && done >= *last
+        }) {
+            let (fence, last) = pool.swap_remove(pos);
+            return Some(BesideWrite::new(fence, last + 1, Arc::downgrade(&self.beside_pool)));
         }
-        self.give_back(open.number);
+        drop(pool);
+        // SAFETY: a plain creation.
+        let fence: ID3D12Fence = unsafe { self.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
+        Some(BesideWrite::new(fence, 1, Arc::downgrade(&self.beside_pool)))
+    }
+
+    fn has_open_compute(&self) -> bool {
+        self.open_compute.load(Acquire) != 0
     }
 
     fn still(&self, f: &mut dyn FnMut()) -> Result<(), [usize; 2]> {

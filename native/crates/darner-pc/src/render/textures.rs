@@ -6,10 +6,10 @@
 //! that; until then the views of it show nothing (`views.rs`). Between lists every one of them lies in the layout COMMON: shaders read it and copies take it
 //! there without a barrier, on any queue (`barriers.rs` moves it out and home within a list).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{
     AtomicBool, AtomicU8, AtomicU32, AtomicU64,
-    Ordering::{AcqRel, Acquire, Relaxed},
+    Ordering::{AcqRel, Acquire, Relaxed, Release},
 };
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Instant;
@@ -206,6 +206,9 @@ pub(crate) struct Tex {
     pub(super) used: stale::Used,
     /// It lies in the PC's own memory ([`Textures::moves`]).
     pub(crate) beside: bool,
+    /// Compute lists that wrote this texture while it lay beside the card (fast-path checked via `has_compute_writes`).
+    has_compute_writes: AtomicBool,
+    compute_writes: Mutex<Vec<Arc<super::recorder::BesideWrite>>>,
     /// How often it came back from there.
     back: u32,
     /// Another one has its place.
@@ -248,6 +251,27 @@ impl Tex {
                 stale::count(&self.memory(), false);
             }
         }
+    }
+
+    pub(super) fn record_compute_write(&self, write: Arc<super::recorder::BesideWrite>) {
+        let mut writes = self.compute_writes.lock().unwrap_or_else(|e| e.into_inner());
+        writes.retain(|existing| {
+            // SAFETY: plain query of our own fence.
+            let done = unsafe { existing.fence.GetCompletedValue() };
+            done != u64::MAX && done < existing.value
+        });
+        writes.push(write);
+        self.has_compute_writes.store(true, Release);
+    }
+
+    pub(super) fn take_compute_writes(&self) -> Vec<Arc<super::recorder::BesideWrite>> {
+        if !self.has_compute_writes.load(Acquire) {
+            return Vec::new();
+        }
+        let mut writes = self.compute_writes.lock().unwrap_or_else(|e| e.into_inner());
+        let out = std::mem::take(&mut *writes);
+        self.has_compute_writes.store(false, Release);
+        out
     }
 
     /// All that has memory of its own.
@@ -501,6 +525,15 @@ struct Gone {
 /// that, and nothing was done; so many lists were not sent, and so many the card had.
 type Room = dyn Fn(&HashSet<u32>) -> Result<(), [usize; 2]> + Send + Sync;
 
+/// A texture whose copy to memory beside the card is in flight on the graphics queue (`epoch`), waiting to swap once the GPU finishes copying.
+struct PendingMove {
+    object: usize,
+    old: Arc<Tex>,
+    new: Arc<Tex>,
+    last: u32,
+    epoch: u64,
+}
+
 /// See the module.
 pub(crate) struct Textures {
     cards: Cards,
@@ -532,6 +565,9 @@ pub(crate) struct Textures {
     left: OnceLock<Box<dyn Fn(u64, u64) + Send + Sync>>,
     /// Some may lie beside the card.
     beside: AtomicBool,
+    /// In-flight card -> beside copies waiting for the graphics queue's move fence before taking place.
+    pending: Mutex<Vec<PendingMove>>,
+    has_pending: AtomicBool,
     /// Those the log has heard of ([`Self::took_over`]).
     kinds: Mutex<HashSet<(Shape, bool)>>,
 }
@@ -557,6 +593,8 @@ pub(crate) struct Counts {
     /// Textures that came back to the card, and that went beside it; the bytes of both.
     moved: [AtomicU64; 2],
     moved_bytes: AtomicU64,
+    /// Frames' ends at which some would have come back to the card, but a compute list was being recorded: one after the other now, and at the most.
+    put_off: [AtomicU64; 2],
     /// Bytes given up so far.
     given_up: AtomicU64,
     /// Bytes made and given up until the frame before.
@@ -591,6 +629,8 @@ impl Textures {
             born: OnceLock::new(),
             left: OnceLock::new(),
             beside: AtomicBool::new(false),
+            pending: Mutex::default(),
+            has_pending: AtomicBool::new(false),
             kinds: Mutex::default(),
         })
     }
@@ -732,7 +772,7 @@ impl Textures {
                 let _ = unsafe { r.SetName(&name) };
             }
         }
-        Ok(Tex { resource, rest: rest(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), beside, back: 0, left: AtomicBool::new(false), let_go: AtomicBool::new(false) })
+        Ok(Tex { resource, rest: rest(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), beside, has_compute_writes: AtomicBool::new(false), compute_writes: Mutex::new(Vec::new()), back: 0, left: AtomicBool::new(false), let_go: AtomicBool::new(false) })
     }
 
     /// Which are to lie elsewhere from this frame's end on, and their objects: those beside the card that something was done with since they lie there,
@@ -745,6 +785,11 @@ impl Textures {
             these.extend(all.iter().filter(|(_, t)| t.beside && !t.used.is_least()).map(|(&o, t)| (o, t.clone())));
         }
         if let Some(need) = need {
+            let in_flight: HashSet<u32> = if self.has_pending.load(Acquire) {
+                self.pending.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|p| p.old.id).collect()
+            } else {
+                HashSet::new()
+            };
             // Compute `over_with` across all live textures first so active frame targets and overlapping engine addresses are visible.
             let all = self.all();
             let over = stale::over_with(&lies(&all), need.now());
@@ -752,7 +797,7 @@ impl Textures {
             let candidates: Vec<_> = all
                 .into_iter()
                 .zip(over)
-                .filter(|((_, t), _)| !t.beside && t.in_place.is_none() && t.title.samples == 1)
+                .filter(|((_, t), _)| !t.beside && t.in_place.is_none() && t.title.samples == 1 && !in_flight.contains(&t.id))
                 .collect();
             let idle: Vec<_> = candidates
                 .iter()
@@ -764,6 +809,57 @@ impl Textures {
             }
         }
         these
+    }
+
+    /// Some were to come back to the card at this frame's end: whether they have to wait for the next one.
+    pub(super) fn puts_off(&self, now: bool) {
+        let [row, most] = &self.counts.put_off;
+        if now {
+            most.fetch_max(row.fetch_add(1, Relaxed) + 1, Relaxed);
+        } else {
+            row.store(0, Relaxed);
+        }
+    }
+
+    /// Whether any card -> beside copy is waiting for the graphics queue's move fence.
+    #[inline]
+    pub(super) fn has_pending_moves(&self) -> bool {
+        self.has_pending.load(Acquire)
+    }
+
+    /// Records an in-flight card -> beside copy to be swapped once `epoch` completes on the GPU.
+    pub(super) fn defer_move(&self, object: usize, old: Arc<Tex>, new: Arc<Tex>, last: u32, epoch: u64) {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).push(PendingMove { object, old, new, last, epoch });
+        self.has_pending.store(true, Release);
+    }
+
+    /// Completes any pending card -> beside copies whose GPU copy (`epoch <= done_epoch`) has finished.
+    /// If a copy was lost or `old` was written/released while the copy was in flight, `new` is retired and `old` stays on the card.
+    pub(super) fn finish_moves(&self, done_epoch: u64, mut is_lost: impl FnMut(u64) -> bool) -> HashMap<u32, Arc<Tex>> {
+        let mut moved = HashMap::new();
+        if !self.has_pending.load(Acquire) {
+            return moved;
+        }
+        let ready: Vec<PendingMove> = {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            let (ready, rest): (Vec<_>, Vec<_>) = pending.drain(..).partition(|p| p.epoch <= done_epoch);
+            *pending = rest;
+            self.has_pending.store(!pending.is_empty(), Release);
+            ready
+        };
+        if ready.is_empty() {
+            return moved;
+        }
+        let mut lost_epochs: HashMap<u64, bool> = HashMap::new();
+        for p in ready {
+            let lost = *lost_epochs.entry(p.epoch).or_insert_with(|| is_lost(p.epoch));
+            if !lost && !p.old.let_go.load(Relaxed) && p.old.used.last() == p.last && self.takes_place(p.object, &p.old, &p.new) {
+                moved.insert(p.old.id, p.new);
+            } else {
+                self.retire(p.new);
+            }
+        }
+        moved
     }
 
     /// One like `t` for its place, beside the card if that lies on it, and on the card if not. (Nothing is in it yet.)
@@ -1119,8 +1215,8 @@ impl Textures {
         let most: Vec<String> = kinds.iter().take(8).map(|([w, h, d, f], n, bytes)| format!("{n}x {w}x{h}x{d} f{f} {}", bytes >> 20)).collect();
         let moved = [&self.counts.moved[1], &self.counts.moved[0], &self.counts.moved_bytes, &LATE].map(|n| n.load(Relaxed));
         format!(
-            "; {} with {} MiB nobody wrote for {} frames ({}); {} with {} MiB are surely over with, {} MiB go first when the card is full; {} with {} MiB lie beside the card ({} went there, {} came back, {} MiB in all, {} written too late)",
-            old[0], old[1] >> 20, stale::OLD, most.join(", "), over[0], over[1] >> 20, least >> 20, beside[0], beside[1] >> 20, moved[0], moved[1], moved[2] >> 20, moved[3]
+            "; {} with {} MiB nobody wrote for {} frames ({}); {} with {} MiB are surely over with, {} MiB go first when the card is full; {} with {} MiB lie beside the card ({} went there, {} came back, {} MiB in all, {} written too late; the way back put off for {} frames at the most)",
+            old[0], old[1] >> 20, stale::OLD, most.join(", "), over[0], over[1] >> 20, least >> 20, beside[0], beside[1] >> 20, moved[0], moved[1], moved[2] >> 20, moved[3], self.counts.put_off[1].load(Relaxed)
         )
     }
 

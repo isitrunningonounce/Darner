@@ -394,9 +394,12 @@ their slots show the new one from then on, so whoever still reads it finds the s
 of it, it lies on the card again at that frame's end, and it stays there twice as long each time. The log's line of the textures says how many lie beside the
 card, how many went and came back, and how many were written too late: by a list that still had the one before, whose bytes are lost. That was never seen.
 
-That is done only while everything runs on the graphics queue (`engine::threads::one_queue`), so with the added recording threads and async compute off. Where async compute
-runs on a queue of its own, with the title's own five threads (`DARNER_SUBRENDER_WORKERS=5`) or with the compute beside more of them (`engine/parallel.rs`), no picture is moved: a list of the graphics queue
-fills the new place, the views show it at once, and what runs on a compute queue would not wait for it. What leaves a full card is Windows' choice alone there.
+With compute lists on queues of their own (`engine/parallel.rs`, async compute) three things keep that in order (#1455). A picture that goes beside the card
+changes its place only once the card has made the copy, and only if nobody wrote into it meanwhile. One that comes back is copied by the graphics queue after
+exactly those compute lists that wrote it there (each signals a fence of its own, `BesideWrite`), and compute lists closed from then on wait for that copy
+(`Submission::sees_moves`). And none comes back at the end of a frame at which a compute list is still being recorded: it might have been closed with the
+number of a copy that a graphics list in front of that copy waits for. The log says for how many frames in a row that was put off at the most; a large number
+there means that a picture in use stayed in the PC's memory for so long.
 
 ### Steady indirect light
 
