@@ -1034,7 +1034,14 @@ extern "system" fn lod_init() {
     }
 }
 
+/// What a row at "default" means depends on the console, and the log's first lines do not say which one the menu chose.
+fn profile_said(console: crate::panels::console::Console) -> String {
+    format!("settings: the game runs as on a {}; rows at \"default\" have that one's values", console.name())
+}
+
 extern "system" fn apply(manager: usize, block: *mut u8, flag: u32) -> u64 {
+    static PROFILE: std::sync::Once = std::sync::Once::new();
+    PROFILE.call_once(|| tracing::info!("{}", profile_said(crate::panels::console::current())));
     let told = state().as_mut().map(|s| {
         let given = s.opts.iter().any(|o| o.def.at_launch() && o.value().is_some());
         // SAFETY: the engine's settings, which it is about to copy.
@@ -1343,6 +1350,12 @@ mod tests {
 
     use super::*;
     use std::os::windows::fs::OpenOptionsExt as _;
+
+    #[test]
+    fn the_log_says_which_console_the_defaults_are_of() {
+        use crate::panels::console::Console::*;
+        assert!(profile_said(SeriesS).contains("on a Series S;") && profile_said(SeriesX).contains("on a Series X;"));
+    }
 
     #[test]
     fn the_logs_line_has_what_somebody_chose() {

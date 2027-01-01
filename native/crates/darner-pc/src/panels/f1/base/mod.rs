@@ -300,6 +300,16 @@ pub(crate) mod console {
         let small = std::env::var("DARNER_CONSOLE").is_ok_and(|which| which.trim().eq_ignore_ascii_case("series-s"));
         if small { Console::SeriesS } else { Console::SeriesX }
     }
+
+    impl Console {
+        /// For the log.
+        pub(crate) fn name(self) -> &'static str {
+            match self {
+                Console::SeriesS => "Series S",
+                Console::SeriesX => "Series X",
+            }
+        }
+    }
 }
 
 pub(crate) mod firstperson {
