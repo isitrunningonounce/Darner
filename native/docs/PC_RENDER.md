@@ -1561,17 +1561,19 @@ the reason in the log; the other goes on only if none was named. A size a librar
   it a second time. What stands still was where the two cameras say; what moved otherwise by its movement keeps its depth. Without a camera before it, it is the frame's own.
   A shadow under a car lies on the road, whose movement it has, but goes with the car: FSR drew it again behind the car, with the exhausts over it. So where the picture
   before does not fit a standing place by its movement, and does by the movement of what drives above it or above and beside it (up to a fifth of the picture), the place
-  gets that one. Only where one of the two pictures has less than 0.7 of the other's light: stains on a road are not shadows, nor is the edge of a
-  lamp's light, which was not at the same place of the picture before. For this the last picture is kept (8 MB at 1920x1080).
+  gets that one. Only on the ground (its distance grows downwards alone, a guard rail's does not), near what drives, and where one of the two pictures has less than
+  0.7 of the other's light: stains on a road are not shadows, nor is the edge of a lamp's light, which was not at the same place of the picture before. A stripe of
+  paint is as light and dark as a shadow's edge, but keeps its light where the road goes, each place by its own movement. For this the last picture is kept (8 MB at 1920x1080).
 * FSR gets the picture without the engine's vignette, which stays with the screen while the street goes by. At the sides FSR has the older of two pictures alone, in which a place was
   nearer to the middle and lighter, so a frame of light stood around the picture. How dark the rim is, is measured (`shaders/rim_measure.hlsl`, `rim_solve.hlsl`): what stands still
   is in two pictures at two distances from the middle. What all of the picture got lighter or darker by is left out, so a fade is no rim. Where most places do not agree on one, or
-  nothing moves, it is given up within a few frames, and after a cut at once. `rim_lay.hlsl` takes it out of FSR's picture and lays it over the one FSR makes. The engine's own pictures stay as they are. Not
+  nothing moves, it is given up within a few frames, and after a cut at once. `rim_lay.hlsl` takes it out of FSR's picture and lays it over the one FSR makes, by the middle of
+  the two curves it was taken out of the two pictures with. It rests with `DARNER_FG_EDGE_FIX=1` or `DARNER_FG_CAR_FIX=1`, which are for passes that see to the same. The engine's own pictures stay as they are. Not
   for HDR. It takes two more pictures of ten bits (16 MB at 1920x1080).
 * Frame Warp stands aside while FSR makes them.
 
 Tested for FSR: what the library is given, and, where `DARNER_FSR_PATH` names a folder with it, that AMD's library puts a square that moves in the middle of its way and draws no
-second car on the road under one, leaves no trail of its shadow and no frame of light at the sides, and (`HUSTLER_DLSSG=fsr`) that a window nobody sees gets its pictures between ours. That was on an NVIDIA card, not in HDR.
+second car on the road under one, leaves no trail of its shadow, drags no paint or guard rail beside it along, and leaves no frame of light at the sides, and (`HUSTLER_DLSSG=fsr`) that a window nobody sees gets its pictures between ours. That was on an NVIDIA card, not in HDR.
 
 Tested for XeSS, with Intel's files of SDK 3.0.2 (`HUSTLER_DLSSG=xess`, `DARNER_XESS_PATH`), on an NVIDIA card: that a window nobody sees gets a picture to each of ours but the
 first after a pause, with black beside it too, that it can be chosen and left, and that Windows' debug layer has nothing to say. Not in HDR, and not on Intel's or AMD's cards.
