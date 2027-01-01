@@ -517,6 +517,27 @@ fn a_structure_of_instances_that_was_lost_comes_back_though_nothing_moves() {
     s.d.quiet();
 }
 
+/// The engine gives an address out again: its programs still name it, and there are triangles now.
+#[test]
+fn rays_do_not_go_through_a_structure_of_triangles() {
+    let Some(mut s) = Scene::new() else { return };
+    let plain = HIGH + 0x100;
+    s.d.write(plain, &corners(0.0, 5.0).iter().flatten().map(|f| f.to_bits()).collect::<Vec<_>>());
+    let own = s.geometry([0, 6], [0, 3], 0, 0, plain, 12);
+    let (a, at) = s.record(4, &[own], 0);
+    // SAFETY: a record of the test's.
+    unsafe { s.d.rec.build(&[a], &[at], &[0]) };
+    let (top, want) = (s.top(&[(0.0, 1, at)]), [hit(10000, 5.0, 1, 0.0), MISS]);
+    assert_eq!(s.hits()[..2], want);
+    assert!(s.d.r.whys.lock().unwrap().is_empty());
+    s.show(at);
+    assert!(s.hits().iter().all(|hit| *hit == MISS));
+    assert_eq!(std::mem::take(&mut *s.d.r.whys.lock().unwrap()).into_keys().collect::<Vec<_>>(), ["a structure of triangles where a program wants one of instances"]);
+    s.show(top);
+    assert_eq!(s.hits()[..2], want);
+    s.d.quiet();
+}
+
 /// Old places wait for one that is read, but not for any number of bytes.
 #[test]
 fn old_places_do_not_wait_when_they_are_too_many() {

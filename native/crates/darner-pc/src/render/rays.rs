@@ -288,6 +288,8 @@ pub(super) struct Built {
     pub(super) sum: u64,
     /// Made smaller since.
     pub(super) small: bool,
+    /// It is one of instances: the only kind a program can send rays through.
+    pub(super) top: bool,
 }
 
 /// The first of the structures' addresses have no memory: they are names of [`NAME`] bytes for structures of files, which lie elsewhere, and somewhere

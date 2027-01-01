@@ -76,7 +76,7 @@ pub(super) fn triangles(formats: [u32; 2], counts: [u32; 2], numbers_at: u64, co
 #[test]
 fn what_is_kept_beside_a_structure_follows_it() {
     let Some((_gpu, r)) = rays() else { return };
-    let is = Built { flags: ALLOW_COMPACTION, sum: 7, small: false };
+    let is = Built { flags: ALLOW_COMPACTION, sum: 7, small: false, top: false };
     let (a, b) = (r.take(4096).unwrap(), r.take(4096).unwrap());
     // SAFETY: the mapping of the test's own.
     let place = |at: u64| unsafe { ((r.places.cpu + ((at - r.structures.va) / ALIGN * 4) as usize) as *const u32).read() };

@@ -157,6 +157,12 @@ impl Recorder {
         let r = self.shared();
         // SAFETY: the caller's.
         match unsafe { self.structure_named(n, i, entry) } {
+            // (An address given out again, or one whose structure of instances could not be built and has an empty one of triangles: a program that gets
+            // such a one for its rays may take the card with it.)
+            Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some_and(|b| !b.top)) => {
+                r.why("a structure of triangles where a program wants one of instances");
+                [r.rays.nothing; 2]
+            }
             Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some()) => match r.rays.reads(at) {
                 Some(shown) => [at, shown],
                 None => {
@@ -397,7 +403,7 @@ impl Recorder {
         let mut build = Build { to: job.to, at: all.lies(job.to).map_or(job.to, |(at, _)| at), of: job.of, again, ours: false, instances, geometries: Vec::with_capacity(geometries.len()), notes: 0, size: None };
         let triangles: u32 = geometries.iter().map(Geometry::triangles).sum();
         let kept = if top { 4 * u64::from(job.of.count) } else { 4 * (geometries.len() as u64 + 2) + 36 * u64::from(triangles) };
-        let is = Built { flags: job.of.wanted(), sum, small: again && before.is_some_and(|b| b.small) };
+        let is = Built { flags: job.of.wanted(), sum, small: again && before.is_some_and(|b| b.small), top };
         let descriptions_kept = all.keeps(&job.of);
         let place = all.built(job.to, is, kept, top.then_some((self.number, descriptions_kept)));
 
