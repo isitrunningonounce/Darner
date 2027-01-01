@@ -2335,6 +2335,7 @@
         "bench.run.loading": "Benchmark • Wczytywanie zapisu benchmarku. F1 lub Esc anuluje.",
         "bench.run.no_restart": "Benchmark zatrzymany: gra nie mogła się ponownie uruchomić. Twoje ustawienia zostały przywrócone.",
         "bench.run.no_route": "Benchmark zatrzymany: brak trasy w tej wersji. Twoje ustawienia zostały przywrócone.",
+        "bench.run.no_save": "Benchmark potrzebuje zapisu: graj, aż gra raz zapisze stan, a potem uruchom go ponownie.",
         "bench.run.no_world": "Benchmark zatrzymany: zapis benchmarku się nie wczytał. Twoje ustawienia zostały przywrócone.",
         "bench.run.progress": "Benchmark {0}/{1} • {2} • zostało około {3} min",
         "bench.run.restart_for": "Benchmark • Restart dla {0} • zostało około {1} min",

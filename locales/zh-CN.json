@@ -2339,6 +2339,7 @@
         "bench.run.loading": "基准测试 • 正在加载基准测试存档。F1 或 Esc 取消。",
         "bench.run.no_restart": "基准测试已停止：游戏无法重启。已恢复你的设置。",
         "bench.run.no_route": "基准测试已停止：此版本没有路线。已恢复你的设置。",
+        "bench.run.no_save": "基准测试需要存档：请先游玩到游戏保存过一次，然后再启动。",
         "bench.run.no_world": "基准测试已停止：基准测试存档未能加载。已恢复你的设置。",
         "bench.run.progress": "基准测试 {0}/{1} • {2} • 剩余约 {3} 分钟",
         "bench.run.restart_for": "基准测试 • 为 {0} 重启 • 剩余约 {1} 分钟",

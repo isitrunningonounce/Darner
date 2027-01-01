@@ -2339,6 +2339,7 @@
         "bench.run.loading": "Benchmark • Chargement de la sauvegarde du benchmark. F1 ou Échap annule.",
         "bench.run.no_restart": "Benchmark arrêté : le jeu n'a pas pu redémarrer. Vos réglages ont été rétablis.",
         "bench.run.no_route": "Benchmark arrêté : pas de parcours dans cette version. Vos réglages ont été rétablis.",
+        "bench.run.no_save": "Le benchmark a besoin d'une sauvegarde : jouez jusqu'à la première sauvegarde, puis relancez-le.",
         "bench.run.no_world": "Benchmark arrêté : la sauvegarde du benchmark ne s'est pas chargée. Vos réglages ont été rétablis.",
         "bench.run.progress": "Benchmark {0}/{1} • {2} • encore environ {3} min",
         "bench.run.restart_for": "Benchmark • Redémarrage pour {0} • encore environ {1} min",

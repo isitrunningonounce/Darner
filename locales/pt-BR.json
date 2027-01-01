@@ -2335,6 +2335,7 @@
         "bench.run.loading": "Benchmark • Carregando save do benchmark. F1 ou Esc cancela.",
         "bench.run.no_restart": "Benchmark parado: falha ao reiniciar. Suas configurações foram restauradas.",
         "bench.run.no_route": "Benchmark parado: sem rota nesta versão. Suas configurações foram restauradas.",
+        "bench.run.no_save": "O benchmark precisa de um save: jogue até o jogo salvar uma vez e inicie de novo.",
         "bench.run.no_world": "Benchmark parado: o save não carregou. Suas configurações foram restauradas.",
         "bench.run.progress": "Benchmark {0}/{1} • {2} • faltam ~{3} min",
         "bench.run.restart_for": "Benchmark • Reiniciando para {0} • faltam ~{1} min",

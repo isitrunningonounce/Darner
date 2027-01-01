@@ -31,6 +31,9 @@ pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, c: &Choices, rep
     if !crate::system::saves_settle(Duration::from_secs(5)) {
         return Err("The game is still saving. Try again in a moment.".into());
     }
+    if bench::no_save() {
+        return Err(tr("bench.run.no_save").into());
+    }
     let mut job = studio::bench_job(s, goal, series_s, c, super::base::profiles::MAIN);
     job.replace = replace;
     let with = bench::ready(goal)?;

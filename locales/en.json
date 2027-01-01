@@ -2336,6 +2336,7 @@
         "bench.run.loading": "Benchmark • Loading the benchmark save. F1 or Esc cancels.",
         "bench.run.no_restart": "Benchmark stopped: the game could not restart. Your settings were restored.",
         "bench.run.no_route": "Benchmark stopped: no route in this build. Your settings were restored.",
+        "bench.run.no_save": "The benchmark needs a save: play until the game has saved once, then start it again.",
         "bench.run.no_world": "Benchmark stopped: the benchmark save did not load. Your settings were restored.",
         "bench.run.progress": "Benchmark {0}/{1} • {2} • about {3} min left",
         "bench.run.restart_for": "Benchmark • Restarting for {0} • about {1} min left",

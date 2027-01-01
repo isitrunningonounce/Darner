@@ -2338,6 +2338,7 @@
         "bench.run.loading": "基準測試 • 正在載入基準測試存檔。F1 或 Esc 取消。",
         "bench.run.no_restart": "基準測試已停止：遊戲無法重新啟動。已還原你的設定。",
         "bench.run.no_route": "基準測試已停止：此版本沒有路線。已還原你的設定。",
+        "bench.run.no_save": "基準測試需要存檔：請先遊玩到遊戲儲存過一次，然後再啟動。",
         "bench.run.no_world": "基準測試已停止：基準測試存檔未能載入。已還原你的設定。",
         "bench.run.progress": "基準測試 {0}/{1} • {2} • 剩餘約 {3} 分鐘",
         "bench.run.restart_for": "基準測試 • 為 {0} 重新啟動 • 剩餘約 {1} 分鐘",

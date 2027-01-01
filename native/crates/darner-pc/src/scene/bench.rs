@@ -364,6 +364,12 @@ fn copy(own: &Path, data: &Path) -> Result<PathBuf, String> {
     Ok(root)
 }
 
+/// Whether the player has no save yet. (A game that begins anew waits at its first notices for a press, and a run takes none: it would stand there until
+/// [`STUCK`] is over.)
+pub(crate) fn no_save() -> bool {
+    DATA.get().is_some_and(|own| crate::player::save_share::begins_anew(&own.join("saves")))
+}
+
 /// Makes the copy the benchmark plays in, and says with which variables the game has to be started for it. It ends by itself. The player's own data
 /// is only read.
 pub fn ready(goal: usize) -> Result<Vec<(&'static str, String)>, String> {

@@ -2337,6 +2337,7 @@
         "bench.run.loading": "Benchmark • Cargando la partida del benchmark. F1 o Esc cancela.",
         "bench.run.no_restart": "Benchmark detenido: el juego no pudo reiniciarse. Se restauraron tus ajustes.",
         "bench.run.no_route": "Benchmark detenido: no hay ruta en esta versión. Se restauraron tus ajustes.",
+        "bench.run.no_save": "El benchmark necesita una partida guardada: juega hasta que el juego guarde una vez y vuelve a iniciarlo.",
         "bench.run.no_world": "Benchmark detenido: la partida del benchmark no se cargó. Se restauraron tus ajustes.",
         "bench.run.progress": "Benchmark {0}/{1} • {2} • quedan unos {3} min",
         "bench.run.restart_for": "Benchmark • Reiniciando para {0} • quedan unos {1} min",

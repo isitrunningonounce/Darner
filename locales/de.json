@@ -2339,6 +2339,7 @@
         "bench.run.loading": "Benchmark • Der Benchmark-Spielstand wird geladen. F1 oder Esc bricht ab.",
         "bench.run.no_restart": "Benchmark gestoppt: Das Spiel konnte nicht neu starten. Deine Einstellungen wurden wiederhergestellt.",
         "bench.run.no_route": "Benchmark gestoppt: keine Route in diesem Build. Deine Einstellungen wurden wiederhergestellt.",
+        "bench.run.no_save": "Der Benchmark braucht einen Spielstand: Spiele, bis das Spiel einmal gespeichert hat, und starte ihn dann erneut.",
         "bench.run.no_world": "Benchmark gestoppt: Der Benchmark-Spielstand wurde nicht geladen. Deine Einstellungen wurden wiederhergestellt.",
         "bench.run.progress": "Benchmark {0}/{1} • {2} • noch etwa {3} Min.",
         "bench.run.restart_for": "Benchmark • Neustart für {0} • noch etwa {1} Min.",

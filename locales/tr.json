@@ -2336,6 +2336,7 @@
         "bench.run.loading": "Benchmark • Benchmark kaydı yükleniyor. F1 veya Esc iptal eder.",
         "bench.run.no_restart": "Benchmark durdu: oyun yeniden başlatılamadı. Ayarlarınız geri getirildi.",
         "bench.run.no_route": "Benchmark durdu: bu sürümde rota yok. Ayarlarınız geri getirildi.",
+        "bench.run.no_save": "Benchmark için bir kayıt gerekir: oyun bir kez kaydedene kadar oynayın, sonra yeniden başlatın.",
         "bench.run.no_world": "Benchmark durdu: benchmark kaydı yüklenmedi. Ayarlarınız geri getirildi.",
         "bench.run.progress": "Benchmark {0}/{1} • {2} • yaklaşık {3} dk kaldı",
         "bench.run.restart_for": "Benchmark • {0} için yeniden başlatılıyor • yaklaşık {1} dk kaldı",

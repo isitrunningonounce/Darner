@@ -2335,6 +2335,7 @@
         "bench.run.loading": "Benchmark • Načítá se uložená pozice benchmarku. F1 nebo Esc ruší.",
         "bench.run.no_restart": "Benchmark zastaven: hru se nepodařilo restartovat. Tvoje nastavení byla obnovena.",
         "bench.run.no_route": "Benchmark zastaven: v tomto sestavení není trasa. Tvoje nastavení byla obnovena.",
+        "bench.run.no_save": "Benchmark potřebuje uloženou hru: hraj, dokud se hra jednou neuloží, a pak ho spusť znovu.",
         "bench.run.no_world": "Benchmark zastaven: uložená pozice benchmarku se nenačetla. Tvoje nastavení byla obnovena.",
         "bench.run.progress": "Benchmark {0}/{1} • {2} • zbývá asi {3} min",
         "bench.run.restart_for": "Benchmark • Restart kvůli {0} • zbývá asi {1} min",

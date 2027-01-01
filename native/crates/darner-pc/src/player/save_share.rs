@@ -86,6 +86,11 @@ fn has_save(title: &Path) -> bool {
     folders(title).is_ok_and(|all| all.iter().filter_map(|f| f.file_name()?.to_str()).any(|name| is_container(name) && !is_settings(name)))
 }
 
+/// Whether the game would begin anew with these saves: there is none where it looks.
+pub(crate) fn begins_anew(saves: &Path) -> bool {
+    !has_save(&saves.join(USER).join(SCID))
+}
+
 /// Puts an import's save where the game reads it. Other programs that run the game may have another number for the player, or noughts for the title
 /// (whose id they did not know): the game never looks there, and began anew after such an import.
 fn bring_home(saves: &Path) -> io::Result<()> {
@@ -674,6 +679,17 @@ mod tests {
     }
 
     const SLOT: &str = "saves/0009000000000001/00000000-0000-0000-0000-00007952987a/Player~333dc56ddffd8ea0/v34/0";
+
+    #[test]
+    fn a_game_begins_anew_only_without_a_save_where_it_looks() {
+        let data = Scratch::new_in(&std::env::temp_dir(), "larp-save-share-t").unwrap();
+        let saves = data.path().join("saves");
+        assert!(begins_anew(&saves), "no folder at all");
+        put(&saves.join("0009000000000002/00000000-0000-0000-0000-00007952987a/SARC0001~f3a9b5e1a0576e49/v8/0"), "another player's");
+        assert!(begins_anew(&saves));
+        put(&saves.join("0009000000000001/00000000-0000-0000-0000-00007952987a/SARC0001~f3a9b5e1a0576e49/v8/0"), "ours");
+        assert!(!begins_anew(&saves));
+    }
 
     #[test]
     fn a_failed_import_keeps_the_pending_save() {

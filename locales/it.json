@@ -2336,6 +2336,7 @@
         "bench.run.loading": "Benchmark • Caricamento del salvataggio del benchmark. F1 o Esc annulla.",
         "bench.run.no_restart": "Benchmark interrotto: il gioco non è riuscito a riavviarsi. Le tue impostazioni sono state ripristinate.",
         "bench.run.no_route": "Benchmark interrotto: nessun percorso in questa build. Le tue impostazioni sono state ripristinate.",
+        "bench.run.no_save": "Il benchmark ha bisogno di un salvataggio: gioca finché il gioco non salva una volta, poi riavvialo.",
         "bench.run.no_world": "Benchmark interrotto: il salvataggio del benchmark non si è caricato. Le tue impostazioni sono state ripristinate.",
         "bench.run.progress": "Benchmark {0}/{1} • {2} • mancano circa {3} min",
         "bench.run.restart_for": "Benchmark • Riavvio per {0} • mancano circa {1} min",
