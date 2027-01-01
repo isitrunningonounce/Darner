@@ -814,6 +814,10 @@ pub(super) fn open_now(s: &mut State) {
 }
 
 pub(super) fn close(s: &mut State) {
+    // (The launcher has nothing else to show.)
+    if crate::panels::launcher::on() {
+        return;
+    }
     s.menu.open = false;
     s.menu.look.shortcut = None;
     s.menu.look.choosing = None;

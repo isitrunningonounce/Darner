@@ -1,0 +1,346 @@
+3840x2160 çözünürlükte, HUD'un da sabit kalması için açtıktan sonra oyunu yeniden başlatın.
+3840x2160 çözünürlükte, radar ve yazıların net kalması için açtıktan sonra oyunu yeniden başlatın.
+A 3840x2160, reinicia el juego después de activarlo para que la interfaz también se quede quieta.
+A 3840x2160, riavvia il gioco dopo averlo attivato, così anche l'interfaccia resta ferma.
+APPLIES AFTER A RESTART.
+APPLIES AFTER A RESTART: THE GAME READS IT ONCE WHEN IT STARTS.
+APPLIES AT NEXT START.
+APPLIES AT THE NEXT START.
+Ab dem nächsten Start.
+Activarlo se aplica al instante;
+Alcune modifiche richiedono un riavvio.
+Algumas alterações exigem reiniciar.
+Algunos cambios necesitan reiniciar.
+Anında değişir.
+Aplicado na hora.
+Applicato subito.
+Applied at once.
+Applies at once to the people who come next;
+Applies at once to the vehicles that come next;
+Applies at once.
+Applies immediately.
+Applies live and saves without restarting.
+Appliqué aussitôt.
+Appliqué tout de suite.
+At 3840x2160, restart the game after turning it on, so that the HUD stays still too.
+At 3840x2160, restart the game after turning it on, so that the radar and texts stay clear.
+Attivarla ha effetto subito, disattivarla del tutto solo dopo un riavvio del gioco.
+Açmak hemen etkili olur, kapatmak ancak oyun yeniden başlatılınca tam etkili olur.
+Bascule en direct.
+Bazı değişiklikler yeniden başlatma gerektirir.
+Bei 3840x2160 nach dem Einschalten das Spiel neu starten, damit auch das HUD stillsteht.
+Bei Neustarts aus diesem Menü erscheint es nie.
+Bir sonraki başlatmada etkili olur.
+Bir sonraki başlatmada geçerli olur.
+Bir sonraki başlatmada uygulanır.
+Bir sonraki başlatmada uygulanır;
+Bu menüden yeniden başlatmada görünmez.
+BİR SONRAKİ BAŞLANGIÇTA GEÇERLİ OLUR.
+CAMBIA AL INSTANTE.
+CAMBIA AL PROSSIMO AVVIO.
+CAMBIA EN EL PRÓXIMO INICIO.
+CAMBIA SUBITO.
+CHANGE AU PROCHAIN LANCEMENT.
+CHANGE AUSSITÔT.
+CHANGES AT ONCE.
+CHANGES AT THE NEXT START.
+Cambia al instante.
+Cambia al momento.
+Cambia subito.
+Certains changements demandent un redémarrage.
+Changes at once.
+Counts at once.
+DZIAŁA OD NASTĘPNEGO STARTU.
+DZIAŁA OD NASTĘPNEGO URUCHOMIENIA.
+Dal prossimo avvio.
+Desde el próximo inicio.
+Działa natychmiast.
+Działa od następnego uruchomienia, które raz potrwa kilka sekund dłużej.
+Działa od następnego uruchomienia.
+Działa od następnego uruchomienia;
+Działa od razu dla osób, które pojawią się później;
+Działa od razu dla pojazdów, które pojawią się później;
+Działa od razu dla samplerów tworzonych od tej chwili.
+Działa od razu i zapisuje się bez ponownego uruchamiania.
+Działa od razu i zapisuje się bez restartu.
+Działa od razu.
+Działa od razu;
+Działa po ponownym uruchomieniu gry.
+Działa po ponownym uruchomieniu.
+Dès le prochain lancement.
+Efecto inmediato.
+Efeito imediato.
+Effet immédiat.
+Effetto al prossimo avvio.
+Effetto immediato.
+Ein Neustart des Spiels ist erforderlich.
+Einschalten wirkt sofort, Ausschalten ganz erst nach einem Neustart des Spiels.
+Elle n'apparaît pas lors d'un redémarrage depuis ce menu.
+Em 3840x2160, reinicie o jogo depois de ativar para que a interface também fique parada.
+En 3840x2160, redémarrez le jeu après l'avoir activé pour que l'interface reste immobile elle aussi.
+From the next start.
+GILT AB DEM NÄCHSTEN START.
+Gilt ab dem nächsten Start.
+Gilt ab dem nächsten Start;
+Gilt sofort für die Fahrzeuge, die als Nächstes erscheinen;
+Gilt sofort für die Menschen, die als Nächstes erscheinen;
+Gilt sofort.
+HEMEN DEĞİŞİR.
+Ha effetto al prossimo avvio, che una volta dura qualche secondo in più.
+Ha effetto al prossimo avvio.
+Ha effetto dal prossimo avvio.
+Ha effetto dopo il riavvio del gioco.
+Ha effetto subito.
+Hemen değişir.
+Hemen etki eder.
+Hemen etkili olur.
+Hemen etkili;
+Hemen geçerli olur.
+Hemen uygulanır, yeniden başlatmadan kaydedilir.
+Hemen uygulanır.
+Immédiat ;
+L'activation est immédiate ;
+Ligar vale na hora;
+Manche Änderungen brauchen einen Neustart.
+Muda na hora.
+Mění se okamžitě.
+NEUSTART NÖTIG.
+Neustart erforderlich.
+Nie pojawia się przy restarcie z tego menu.
+Niektóre zmiany wymagają ponownego uruchomienia.
+No aparece al reiniciar desde este menú.
+Non appare ai riavvii da questo menu.
+Não aparece ao reiniciar por este menu.
+Některé změny vyžadují restart.
+O andan sonra oluşturulan örnekleyicilere hemen uygulanır.
+Od następnego uruchomienia.
+Od příštího spuštění.
+Oyun yeniden başlatıldıktan sonra etkili olur.
+Oyunu yeniden başlatmak gerekir.
+PRIS EN COMPTE AU PROCHAIN LANCEMENT.
+PROJEVÍ SE IHNED.
+PROJEVÍ SE PO RESTARTU.
+PROJEVÍ SE PŘI DALŠÍM SPUŠTĚNÍ.
+PROJEVÍ SE PŘI PŘÍŠTÍM SPUŠTĚNÍ.
+Platí hned.
+Platí ihned pro lidi, kteří přijdou;
+Platí ihned pro nově vytvořené vzorkovače.
+Platí ihned pro vozidla, která přijedou;
+Platí ihned.
+Pokud je funkce aktivní, lze ji přepínat za běhu.
+Prend effet après un redémarrage du jeu.
+Prend effet au prochain démarrage, plus long de quelques secondes une fois.
+Prend effet au prochain démarrage.
+Pris au prochain démarrage ;
+Pris en compte au prochain démarrage.
+Projeví se až po restartu hry.
+Projeví se hned a uloží se bez restartu.
+Projeví se hned.
+Projeví se ihned.
+Projeví se po restartu.
+Projeví se při příštím spuštění, které jednou potrvá o několik sekund déle.
+Projeví se při příštím spuštění.
+Przełączane na żywo.
+Při 3840x2160 hru po zapnutí restartujte, aby na místě zůstalo i rozhraní.
+Při restartu z této nabídky se nezobrazí.
+REDÉMARREZ POUR APPLIQUER.
+REINICIA PARA APLICAR.
+RESTART TO APPLY.
+RIAVVIA PER APPLICARE.
+Redémarrage du jeu requis.
+Redémarrage requis.
+Requer reiniciar.
+Requiere reiniciar el juego.
+Requiere reiniciar.
+Requires a game restart.
+Restart required.
+Restarts from this menu never show it.
+Richiede il riavvio del gioco.
+Richiede il riavvio.
+S'APPLIQUE AU PROCHAIN LANCEMENT.
+S'applique aussitôt aux personnes qui arrivent ensuite ;
+S'applique aussitôt aux véhicules qui arrivent ensuite ;
+S'applique aussitôt aux échantillonneurs créés ensuite.
+S'applique aussitôt.
+SE APLICA EN EL PRÓXIMO INICIO.
+SI APPLICA AL PROSSIMO AVVIO.
+SONRAKİ AÇILIŞTA UYGULANIR.
+SONRAKİ BAŞLATMADA DEĞİŞİR.
+Se aplica al instante y se guarda sin reiniciar.
+Se aplica al instante.
+Se aplica al momento a la gente que aparezca después;
+Se aplica al momento a los samplers creados desde entonces.
+Se aplica al momento a los vehículos que aparezcan después;
+Se aplica al momento y se guarda sin reiniciar.
+Se aplica al momento.
+Se aplica al momento;
+Se aplica al reiniciar el juego.
+Se aplica en el próximo inicio, que tarda unos segundos más una vez.
+Se aplica en el próximo inicio.
+Se aplica en el próximo inicio;
+Si applica subito ai veicoli che arrivano dopo;
+Si applica subito alle persone che arrivano dopo;
+Si applica subito e si salva senza riavviare.
+Si applica subito.
+Si attiva e disattiva subito quando è agganciato.
+Sofort umschaltbar.
+Some changes require a restart.
+Sonra gelen araçlara hemen uygulanır;
+Sonra gelen insanlara hemen uygulanır;
+Sonraki başlatmadan itibaren.
+Stosowane od razu.
+Subito;
+Switches live.
+S’applique aussitôt et s’enregistre sans redémarrer.
+S’applique immédiatement et s’enregistre sans redémarrer.
+S’applique immédiatement.
+Taken at the next start;
+Takes effect after a restart of the game.
+Takes effect after a restart.
+Takes effect at once for the samplers made from then on.
+Takes effect at once;
+Takes effect at the next start, which takes some seconds longer once.
+Takes effect at the next start.
+Takes effect immediately.
+They apply at once.
+Toggles live when hooked.
+Turning it on counts at once, turning it off fully only after a restart of the game.
+UYGULAMAK İÇİN YENİDEN BAŞLATIN.
+VALE DAL PROSSIMO AVVIO.
+Vale a partir da próxima inicialização, que demora alguns segundos a mais uma vez.
+Vale a partir do próximo início.
+Vale depois de reiniciar o jogo.
+Vale na hora para novas texturas.
+Vale na hora.
+Vale na próxima inicialização.
+Vale subito per i sampler creati da allora.
+Vale subito.
+Viene letta al prossimo avvio;
+Vyžaduje restart hry.
+Vyžaduje restart.
+W 3840x2160 po włączeniu uruchom grę ponownie, aby interfejs też pozostał nieruchomy.
+WIRKT BEIM NÄCHSTEN START.
+WIRKT SOFORT.
+WYMAGA RESTARTU.
+Wird sofort angewendet.
+Wirkt ab dem nächsten Start.
+Wirkt beim nächsten Start, der einmal einige Sekunden länger dauert.
+Wirkt beim nächsten Start.
+Wirkt erst nach einem Neustart des Spiels.
+Wirkt nach einem Neustart.
+Wirkt sofort für die danach erstellten Sampler.
+Wirkt sofort und wird ohne Neustart gespeichert.
+Wirkt sofort.
+Wirkt sofort;
+Wymaga ponownego uruchomienia gry.
+Wymagany restart.
+Włączenie działa od razu, wyłączenie w pełni dopiero po ponownym uruchomieniu gry.
+YENİDEN BAŞLATMADAN SONRA UYGULANIR.
+YENİDEN BAŞLATMADAN SONRA UYGULANIR: OYUN BUNU AÇILIŞTA BİR KEZ OKUR.
+Yeniden başlatma gerekir.
+ZMIANA PRZY NASTĘPNYM URUCHOMIENIU.
+ZMIENIA SIĘ OD RAZU.
+ZMĚNA PŘI DALŠÍM SPUŠTĚNÍ.
+Zapnutí se projeví hned, vypnutí naplno až po restartu hry.
+Zmienia się od razu.
+Změna platí hned.
+Změna se projeví a uloží bez restartu.
+Změna se projeví hned.
+Změna se projeví ihned a uloží se bez restartu.
+Změna se projeví ihned.
+Změna se projeví po restartu.
+Změní se hned.
+anında uygulanır.
+aplica na hora.
+applies at once.
+bir sonraki başlatmada geçerli olur.
+desactivarlo, del todo solo tras reiniciar el juego.
+desligar só vale por completo depois de reiniciar o jogo.
+działa od następnego uruchomienia.
+działa od razu.
+gilt ab dem nächsten Start.
+ha effetto dal prossimo avvio.
+la désactivation n'est complète qu'après un redémarrage du jeu.
+platí ihned.
+prend effet au prochain démarrage.
+projeví se při příštím spuštění.
+s'applique immédiatement.
+se aplica al instante.
+se aplica en el próximo inicio.
+si applica subito.
+takes effect at the next start.
+vale a partir do próximo início.
+wirkt sofort.
+ÄNDERT SICH SOFORT.
+É preciso reiniciar o jogo.
+Включение действует сразу, выключение полностью только после перезапуска игры.
+ДЕЙСТВУЕТ СО СЛЕДУЮЩЕГО ЗАПУСКА.
+Действует после перезапуска игры.
+Действует со следующего запуска (один раз дольше на несколько секунд).
+Действует со следующего запуска.
+Действует сразу для сэмплеров, созданных после этого.
+Действует сразу для тех, кто появится дальше;
+Действует сразу для тех, что появятся дальше;
+Действует сразу и сохраняется без перезапуска.
+Действует сразу.
+Действует сразу;
+Для некоторых изменений нужен перезапуск.
+МЕНЯЕТСЯ СРАЗУ.
+Меняется сразу.
+Нужен перезапуск игры.
+Нужен перезапуск.
+ПРИМЕНЯЕТСЯ ПОСЛЕ ПЕРЕЗАПУСКА.
+ПРИМЕНЯЕТСЯ ПРИ СЛЕДУЮЩЕМ ЗАПУСКЕ.
+Переключается на лету при активных хуках.
+При 3840x2160 после включения перезапустите игру, чтобы интерфейс тоже оставался на месте.
+При перезапуске из этого меню не появляется.
+Применяется после перезапуска.
+Применяется при следующем запуске.
+Применяется при следующем запуске;
+Применяется сразу и сохраняется без перезапуска.
+Применяется сразу.
+Со следующего запуска.
+Требуется перезапуск игры.
+действует со следующего запуска.
+применяется сразу.
+下次启动时生效。
+下次启动时生效，该次启动会多花几秒钟。
+下次启动时生效；
+下次启动生效。
+下次啟動時生效。
+下次啟動時生效，該次啟動會多花幾秒鐘。
+下次啟動時生效；
+从本菜单重新启动时不会显示。
+修改后立即生效。
+修改後立即生效。
+即时切换生效。
+即时生效。
+在 3840x2160 下，开启后请重新启动游戏，界面才会同样保持不动。
+在 3840x2160 下，開啟後請重新啟動遊戲，介面才會同樣保持不動。
+对之后创建的采样器立即生效。
+對之後建立的取樣器立即生效。
+已挂钩时实时生效。
+已掛鉤時即時生效。
+开启立即生效，关闭则要重启游戏后才完全生效。
+從本選單重新啟動時不會顯示。
+此项立即生效。
+立即作用于之后出现的人；
+立即作用于之后出现的车辆；
+立即作用於之後出現的人；
+立即作用於之後出現的車輛；
+立即套用。
+立即生效。
+立即生效，无需重启即可保存。
+立即生效，無需重新啟動即可儲存。
+立即生效；
+部分更改需要重启。
+部分變更需要重新啟動。
+重启后生效。
+重启游戏后生效。
+重新啟動後生效。
+重新啟動遊戲後生效。
+開啟立即生效，關閉則要重新啟動遊戲後才完全生效。
+需要重启游戏。
+需要重新啟動遊戲。
+需重启游戏。
+需重新啟動遊戲。

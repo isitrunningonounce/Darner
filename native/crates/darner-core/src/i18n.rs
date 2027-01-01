@@ -168,7 +168,20 @@ fn upper_in(tag: &str, text: &str) -> String {
     if tag == "tr" { text.replace('i', "İ").to_uppercase() } else { text.to_uppercase() }
 }
 
+/// What a program of its own says in place of the menu's texts ([`say_instead`]).
+static INSTEAD: std::sync::OnceLock<fn(&str) -> Option<&'static str>> = std::sync::OnceLock::new();
+
+/// From now on `of` is asked first for every text, by its key. (It reads the texts as they are with [`plain`].)
+pub fn say_instead(of: fn(&str) -> Option<&'static str>) {
+    let _ = INSTEAD.set(of);
+}
+
 pub fn lookup(key: &str) -> Option<&'static str> {
+    INSTEAD.get().and_then(|of| of(key)).or_else(|| plain(key))
+}
+
+/// A text as the language has it.
+pub fn plain(key: &str) -> Option<&'static str> {
     lookup_in(current_catalog(), key)
 }
 

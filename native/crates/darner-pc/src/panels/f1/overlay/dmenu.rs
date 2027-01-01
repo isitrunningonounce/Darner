@@ -13,6 +13,8 @@
 
 use std::sync::Mutex;
 
+mod sheet;
+
 use super::dfont::{Canvas, Face, Rgb, border, layout_scale, mix, theme, ui_scale};
 
 /// What a value is, for its colour (Darner's `value_colour`).
@@ -403,6 +405,8 @@ const DOCK_SEARCH: f32 = 40.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Geo {
     dock: bool,
+    /// Where the picture of the keyboard begins.
+    left: f32,
     w: f32,
     h: f32,
     list_right: f32,
@@ -424,6 +428,7 @@ impl Geo {
     fn boxed() -> Self {
         Geo {
             dock: false,
+            left: LIST_LEFT,
             w: BOX_W,
             h: BOX_H,
             list_right: LIST_RIGHT,
@@ -438,28 +443,6 @@ impl Geo {
             foot_text: FOOT_TEXT,
             shift: 0.0,
         }
-    }
-
-    /// The launcher owns the whole client area between its two bars. Fit the base
-    /// controls uniformly, then give any extra width to both columns and any extra
-    /// height to the list. The same coordinates are used to paint and hit-test.
-    fn launcher(width: u32, height: u32) -> (f32, Self) {
-        let k = (width.max(1) as f32 / BOX_W).min(height.max(1) as f32 / BOX_H);
-        let mut g = Self::boxed();
-        g.w = width as f32 / k;
-        g.h = height as f32 / k;
-        let wider = (g.w - BOX_W) * 0.65;
-        g.list_right += wider;
-        g.about_left += wider;
-        let taller = (g.h - BOX_H).max(0.0);
-        let extra = (taller / ROW_H).floor() as usize;
-        g.rows += extra;
-        g.rows_over_bar += extra;
-        g.bar_top += taller;
-        g.menus_top += taller;
-        g.foot_line += taller;
-        g.foot_text += taller;
-        (k, g)
     }
 
     /// The column for an output `out_h` units high: the search on its own row, the list over
@@ -477,6 +460,7 @@ impl Geo {
         let rows = ((room * 0.55 / ROW_H).floor() as usize).max(4);
         Geo {
             dock: true,
+            left: LIST_LEFT,
             w: DOCK_W,
             h,
             list_right: DOCK_W - 40.0,
@@ -673,6 +657,18 @@ impl Hits {
             back: back.is_some_and(|(l, r)| at.0 >= l && at.0 < r),
             tag: tag.is_some_and(|(l, r)| at.0 >= l && at.0 < r),
         })
+    }
+}
+
+/// Where that is, in pixels of the output.
+#[cfg(test)]
+pub fn place_of(hit: Hit) -> Option<[u32; 4]> {
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let hits = last.as_ref()?;
+    match hit {
+        Hit::Tab(tab) => hits.tabs.iter().find(|(of, _)| *of == tab).map(|(_, at)| *at),
+        Hit::Bar(spot) => hits.bar.iter().find(|(of, _)| *of == spot).map(|(_, at)| *at),
+        hit => hits.shortcuts.iter().find(|(of, _)| *of == hit).map(|(_, at)| *at),
     }
 }
 
@@ -1057,26 +1053,19 @@ fn draw_menu(c: &mut Canvas, menu: &BarMenu, places: &BarPlaces, text: f32, k: f
 
 /// The box's picture for a picture `height` lines high: its size and the canvas.
 fn render(v: &MenuView, height: u32) -> Option<(Canvas, Hits)> {
-    render_in(v, height, height, None)
+    render_in(v, height, height)
 }
 
 /// [`render`] on an output `out_h` pixels high (the column takes its whole height).
-fn render_in(v: &MenuView, height: u32, out_h: u32, launcher_width: Option<u32>) -> Option<(Canvas, Hits)> {
-    let (k, g, width, box_h) = if let Some(width) = launcher_width {
-        let (k, g) = Geo::launcher(width, out_h);
-        (k, g, width, out_h)
+fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
+    let (k, width, box_h) = layout(height);
+    let (g, width, box_h) = if v.dock {
+        let g = Geo::docked(out_h as f32 / k);
+        (g, (g.w * k).round() as u32, out_h.max(1))
     } else {
-        let (k, width, box_h) = layout(height);
-        if v.dock {
-            let g = Geo::docked(out_h as f32 / k);
-            (k, g, (g.w * k).round() as u32, out_h.max(1))
-        } else {
-            (k, Geo::boxed(), width, box_h)
-        }
+        (Geo::boxed(), width, box_h)
     };
-    if !crate::panels::launcher::on() {
-        DOCK_ROWS.store(if g.dock { g.rows } else { 0 }, std::sync::atomic::Ordering::Relaxed);
-    }
+    DOCK_ROWS.store(if g.dock { g.rows } else { 0 }, std::sync::atomic::Ordering::Relaxed);
     let rect = |x0: f32, y0: f32, x1: f32, y1: f32| {
         [
             (x0 * k).round().max(0.0) as u32,
@@ -1106,41 +1095,36 @@ fn render_in(v: &MenuView, height: u32, out_h: u32, launcher_width: Option<u32>)
     c.stroke_border(border(pct), box_h, theme::BORDER);
     c.shade((0.0, 0.0, p(w), p(4.0)), theme::PINK, theme::CYAN, 1.0, 1.0);
 
-    // The launcher already carries the dragonfly, name and version in its own header.
-    if launcher_width.is_none() {
-        // Draw the four tapered wings in menu units so the logo scales with the text.
-        for (side, ink) in [(-1.0, theme::PINK), (1.0, theme::CYAN)] {
-            for i in 0..22 {
-                let d = i as f32;
-                let x = 48.0 + side * (3.0 + d);
-                let half = (d / 22.0 * std::f32::consts::PI).sin() * 3.5;
-                for y in [40.0 - d * 0.46, 42.0 + d * 0.21] {
-                    c.shade((p(x), p(y - half), p(x + 1.2), p(y + half + 0.5)), ink, ink, 1.0, 1.0);
-                }
+    // Draw the four tapered wings in menu units so the logo scales with the text.
+    for (side, ink) in [(-1.0, theme::PINK), (1.0, theme::CYAN)] {
+        for i in 0..22 {
+            let d = i as f32;
+            let x = 48.0 + side * (3.0 + d);
+            let half = (d / 22.0 * std::f32::consts::PI).sin() * 3.5;
+            for y in [40.0 - d * 0.46, 42.0 + d * 0.21] {
+                c.shade((p(x), p(y - half), p(x + 1.2), p(y + half + 0.5)), ink, ink, 1.0, 1.0);
             }
         }
-        for i in 0..6 {
-            let y = 36.0 + i as f32 * 4.8;
-            c.round_rect((p(46.5), p(y), p(50.5), p(y + 4.0)), p(1.5), theme::PINK, theme::CYAN, 1.0, None);
-        }
-        c.text_mid(
-            px(84.0),
-            px(44.0),
-            &v.title,
-            font(32.0, true),
-            theme::TEXT,
-            false,
-        );
-        // The version under it, small: what a player is asked for first.
-        let version = font(12.0, false);
-        let build = cut(&mut c, &v.build, version, px(200.0));
-        c.text_mid(px(84.0), px(63.5), &build, version, theme::MUTED, false);
     }
+    for i in 0..6 {
+        let y = 36.0 + i as f32 * 4.8;
+        c.round_rect((p(46.5), p(y), p(50.5), p(y + 4.0)), p(1.5), theme::PINK, theme::CYAN, 1.0, None);
+    }
+    c.text_mid(
+        px(84.0),
+        px(44.0),
+        &v.title,
+        font(32.0, true),
+        theme::TEXT,
+        false,
+    );
+    // The version under it, small: what a player is asked for first.
+    let version = font(12.0, false);
+    let build = cut(&mut c, &v.build, version, px(200.0));
+    c.text_mid(px(84.0), px(63.5), &build, version, theme::MUTED, false);
     // The search box right of the title: what was typed, or how to open it.
     let title_end = px(84.0) + c.text_size(&v.title, font(32.0, true)).0;
-    let (sx0, sx1, sy0, sy1) = if launcher_width.is_some() {
-        (px(LIST_LEFT), px((w * 0.37).min(620.0)), px(25.0), px(63.0))
-    } else if g.dock {
+    let (sx0, sx1, sy0, sy1) = if g.dock {
         // The column: the search under the title, across the column.
         (px(LIST_LEFT), px(w - LIST_LEFT), px(72.0), px(104.0))
     } else {
@@ -1983,9 +1967,6 @@ fn render_in(v: &MenuView, height: u32, out_h: u32, launcher_width: Option<u32>)
         let at = |x0: f32, x1: f32, dx0: f32, dx1: f32| {
             if g.dock {
                 (dx0, dx1)
-            } else if launcher_width.is_some() {
-                let x = |n: f32| 28.0 + (n - 28.0) * (w - 56.0) / (BOX_W - 56.0);
-                (x(x0), x(x1))
             } else {
                 (x0, x1)
             }
@@ -2073,6 +2054,17 @@ fn render_in(v: &MenuView, height: u32, out_h: u32, launcher_width: Option<u32>)
         }
     }
 
+    draw_over(&mut c, v, (w, h), k, &mut hits);
+    Some((c, hits))
+}
+
+/// The reset question and the text box, over the middle of a picture `w` x `h` units large.
+fn draw_over(c: &mut Canvas, v: &MenuView, (w, h): (f32, f32), k: f32, hits: &mut Hits) {
+    let p = |x: f32| x * k;
+    let px = |x: f32| (x * k).round() as i32;
+    let font = |size: f32, bold: bool| Face::ui(((size * v.text.clamp(0.8, 1.6) * k).round() as u32).max(8), bold);
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32| [x0, y0, x1, y1].map(|x| (x * k).round().max(0.0) as u32);
+    let body = font(17.0, false);
     // The reset question over the middle of the box.
     if let Some(q) = &v.question {
         let half = (w / 2.0 - 16.0).min(300.0);
@@ -2107,7 +2099,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32, launcher_width: Option<u32>)
             false,
         );
         let mut at = px(y0 + 70.0);
-        for line in wrapped(&mut c, &q.text, body, px(x1 - x0 - 56.0)) {
+        for line in wrapped(c, &q.text, body, px(x1 - x0 - 56.0)) {
             let lh = c.text_size(&line, body).1;
             c.text_mid(px(x0 + 28.0), at + lh / 2, &line, body, theme::LABEL, false);
             at += lh + px(2.0);
@@ -2183,11 +2175,10 @@ fn render_in(v: &MenuView, height: u32, out_h: u32, launcher_width: Option<u32>)
             c.text_mid(px((bx0 + bx1) / 2.0 - tw / 2.0), px((by0 + by1) / 2.0), label, key_face, if on { theme::BG } else { theme::TEXT }, false);
         }
         let hy = ky0 + 6.0 * (kh + 4.0) + 14.0;
-        for (n, line) in wrapped(&mut c, &tb.hint, body, px(x1 - x0 - 48.0)).into_iter().enumerate() {
+        for (n, line) in wrapped(c, &tb.hint, body, px(x1 - x0 - 48.0)).into_iter().enumerate() {
             c.text_mid(px(x0 + 24.0), px(hy) + n as i32 * px(18.0), &line, body, theme::LABEL, false);
         }
     }
-    Some((c, hits))
 }
 
 /// The picture of the keyboard: from the line under the tabs to the keys, from them to the words under them, and between two keys.
@@ -2225,16 +2216,18 @@ fn draw_key_map(c: &mut Canvas, map: &KeyMap, g: &Geo, text: f32, k: f32, hits: 
     let hair = p(1.0).max(1.0);
     let (line, end) = (124.0 + g.shift, g.w - LIST_LEFT);
     let (top, floor) = (line + MAP_TOP, if g.dock { g.menus_top - 30.0 } else { g.menus_top - 12.0 });
-    c.shade((p(2.0), p(line) + 2.0 * hair, p(g.w - 2.0), p(floor)), theme::BG, theme::ROW_HI, 1.0, 1.0);
+    if g.left == LIST_LEFT {
+        c.shade((p(2.0), p(line) + 2.0 * hair, p(g.w - 2.0), p(floor)), theme::BG, theme::ROW_HI, 1.0, 1.0);
+    }
 
     // The keys, as large as there is room.
     let far = |from: usize| map.caps.iter().map(|cap| cap.at[from] + cap.at[from + 2]).fold(1.0, f32::max);
     let (across, down) = (far(0), far(1));
     let least = if g.dock { MAP_UNDER_DOCKED } else { MAP_UNDER };
-    let widest = (end - LIST_LEFT) / across;
+    let widest = (end - g.left) / across;
     let high = widest.min((floor - top - least) / down);
     let wide = widest.min(high * MAP_FLAT);
-    let left = (g.w - across * wide) / 2.0;
+    let left = (g.left + end - across * wide) / 2.0;
     for (i, cap) in map.caps.iter().enumerate() {
         let [x, y, w, h] = cap.at;
         let [x, y, w, h] = [x * wide, y * high, w * wide, h * high];
@@ -2269,11 +2262,11 @@ fn draw_key_map(c: &mut Canvas, map: &KeyMap, g: &Geo, text: f32, k: f32, hits: 
     // are right under the keys, and the other is at the foot.
     let under = top + down * high;
     let small = font(14.0, false);
-    let (mut x, mut y) = if g.dock { (LIST_LEFT, under + 18.0) } else { (g.about_left, floor - (map.legend.len() as f32 - 0.5) * MAP_LINE) };
+    let (mut x, mut y) = if g.dock { (g.left, under + 18.0) } else { (g.about_left, floor - (map.legend.len() as f32 - 0.5) * MAP_LINE) };
     for (tone, says) in &map.legend {
         // (In the column side by side, in a second line what has no room in the first.)
-        if g.dock && x > LIST_LEFT && x + 21.0 + c.text_width(says, small) as f32 / k > end {
-            (x, y) = (LIST_LEFT, y + MAP_LEGEND);
+        if g.dock && x > g.left && x + 21.0 + c.text_width(says, small) as f32 / k > end {
+            (x, y) = (g.left, y + MAP_LEGEND);
         }
         let (ground, alpha, edge, _) = cap_colours(*tone);
         let at = (p(x), p(y - 7.0), p(x + 14.0), p(y + 7.0));
@@ -2284,7 +2277,7 @@ fn draw_key_map(c: &mut Canvas, map: &KeyMap, g: &Geo, text: f32, k: f32, hits: 
     }
     let said = font(16.0, true);
     let ink = if map.waiting.is_some() { theme::AMBER } else { theme::CYAN };
-    let from = if g.dock { LIST_LEFT } else { g.about_left };
+    let from = if g.dock { g.left } else { g.about_left };
     let lines = wrapped(c, &map.says, said, px(end - from));
     let first = if g.dock { floor - 22.0 * lines.len() as f32 + 11.0 } else { under + MAP_WORDS };
     for (n, line) in lines.iter().enumerate() {
@@ -2293,20 +2286,20 @@ fn draw_key_map(c: &mut Canvas, map: &KeyMap, g: &Geo, text: f32, k: f32, hits: 
 
     // The key, and what it does where.
     let (mut y, foot, end) = if g.dock { (y + 32.0, first - 20.0, end) } else { (under + MAP_WORDS, floor - 8.0, g.about_left - 30.0) };
-    let name = cut(c, &map.name, font(22.0, true), px(end - LIST_LEFT));
-    c.text_mid(px(LIST_LEFT), px(y), &name, font(22.0, true), theme::TEXT, false);
+    let name = cut(c, &map.name, font(22.0, true), px(end - g.left));
+    c.text_mid(px(g.left), px(y), &name, font(22.0, true), theme::TEXT, false);
     y += 29.0;
     let (place_face, what_face) = (font(15.0, true), font(15.0, false));
     for (place, what) in &map.lines {
         let place = cut(c, place, place_face, px(MAP_PLACES - 10.0));
-        for (n, line) in wrapped(c, what, what_face, px(end - LIST_LEFT - MAP_PLACES)).iter().enumerate() {
+        for (n, line) in wrapped(c, what, what_face, px(end - g.left - MAP_PLACES)).iter().enumerate() {
             if y > foot {
                 return;
             }
             if n == 0 {
-                c.text_mid(px(LIST_LEFT), px(y), &place, place_face, theme::CYAN, false);
+                c.text_mid(px(g.left), px(y), &place, place_face, theme::CYAN, false);
             }
-            c.text_mid(px(LIST_LEFT + MAP_PLACES), px(y), line, what_face, theme::TEXT, false);
+            c.text_mid(px(g.left + MAP_PLACES), px(y), line, what_face, theme::TEXT, false);
             y += MAP_LINE;
         }
     }
@@ -2345,7 +2338,10 @@ fn paint_scaled(
     (width, height): (u32, u32),
     scale: u32,
 ) -> Option<((u32, u32, Vec<[u8; 4]>), Hits)> {
-    let (c, mut hits) = render_in(v, scale, height, crate::panels::launcher::on().then_some(width))?;
+    if crate::panels::launcher::on() {
+        return sheet::paint(v, (width, height));
+    }
+    let (c, mut hits) = render_in(v, scale, height)?;
     if c.width > width.max(1) || c.height > height.max(1) {
         // A picture smaller than the box (a small window): the box at the scale it fits.
         let fits = (scale as f32 * width as f32 / c.width as f32)

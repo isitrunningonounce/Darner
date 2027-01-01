@@ -1155,6 +1155,10 @@ fn tabs(s: &State) -> Vec<Tab> {
                                 return Some(Item::Text);
                             }
                             if k == "*fetch" {
+                                // (The launcher has buttons of its own for the files.)
+                                if crate::panels::launcher::on() {
+                                    return None;
+                                }
                                 return lacks(s).map(|files| Item::Restart(files.restart()));
                             }
                             if k == "*heap" {
@@ -1217,8 +1221,8 @@ fn tabs(s: &State) -> Vec<Tab> {
     });
     // The trainer's tab, after Controls and its keys (`super::trainer`).
     let after_controls = tabs.iter().position(|t| t.name == KEYS).map_or(tabs.len(), |i| i + 1);
-    // Don't tempt me: no Trainer tab.
-    if !crate::panels::f1::base::trainer::locked() {
+    // Don't tempt me: no Trainer tab. Nor before the game: what it does, it does to a game that runs.
+    if !crate::panels::f1::base::trainer::locked() && !crate::panels::launcher::on() {
         let title = super::trainer::page().map_or(TRAINER_OPTIONS, super::trainer::section_key);
         tabs.insert(after_controls, Tab { name: TRAINER, sections: vec![Section { title, items: headed(s, super::trainer::page().is_some(), trainer_rows()) }] });
     }
@@ -1846,9 +1850,13 @@ fn entries(from: BarSpot, profiles: &[(String, bool)]) -> Vec<Option<Entry>> {
         BarSpot::SaveMore => SAVE_MORE,
         spot => bar_menu(spot).map_or(&[][..], |m| m.entries),
     };
-    let own = own.iter().map(|e| e.map(Entry::Run));
+    let mut own: Vec<Option<Entry>> = own.iter().map(|e| e.map(Entry::Run)).collect();
+    if crate::panels::launcher::on() && bar_menu(from).is_some_and(|m| m.id == BarMenuId::Settings) {
+        // (In the game it is in the save button's menu, which the launcher has not.)
+        own.extend([None, Some(Entry::Run(Item::Restart("look.no_mods")))]);
+    }
     if !is_profile(from) {
-        return own.collect();
+        return own;
     }
     let names = profiles.iter().map(|(name, playing)| Some(Entry::Profile { name: name.clone(), playing: *playing }));
     let divider = (!profiles.is_empty()).then_some(None);
@@ -1868,6 +1876,20 @@ fn spot_item(spot: BarSpot) -> Option<Item> {
 /// The Profile menu's place on the bar.
 fn profile_spot() -> BarSpot {
     BarSpot::Menu(BAR_MENUS.iter().position(|m| m.id == BarMenuId::Profile).unwrap_or(0))
+}
+
+/// Whether the whole bar is under the list and not the simple view's footer.
+fn whole_bar(s: &State) -> bool {
+    s.menu.look.expert || searching(s) || crate::panels::launcher::on()
+}
+
+/// The bar's places, left to right. The launcher has nothing to close, and keeps every change by itself.
+fn bar_order() -> Vec<BarSpot> {
+    let mut all = BarSpot::order(BAR_MENUS.len());
+    if crate::panels::launcher::on() {
+        all.retain(|spot| matches!(spot, BarSpot::Menu(_) | BarSpot::Zip));
+    }
+    all
 }
 
 /// The simple view's footer, left to right: the profile playing (its menu: switch, add),
@@ -2033,6 +2055,8 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
         Item::Restart(key) => Item::Restart(restart_of(key, lacks(s), Files::failed)),
         other => other,
     };
+    // (Nothing is lost by it where no game runs.)
+    let armed = armed || crate::panels::launcher::on() && matches!(item, Item::Restart("look.preload" | "look.no_mods"));
     match item {
         Item::Export => s.menu.note = Some(super::share::export(s)),
         Item::Import => s.menu.note = Some(super::share::start_import(s)),
@@ -2105,7 +2129,7 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
 /// Into the bar from the list: at its first place going down, at the save button going up
 /// (where the old buttons' wrap from the top landed).
 fn enter_bar(s: &mut State, up: bool) {
-    if !s.menu.look.expert && !searching(s) {
+    if !whole_bar(s) {
         s.menu.look.shortcut = Some(if up { dmenu::Hit::Bar(BarSpot::Save) } else { dmenu::Hit::More });
         s.menu.look.editing = false;
         return;
@@ -2114,7 +2138,8 @@ fn enter_bar(s: &mut State, up: bool) {
 }
 
 fn enter_full_bar(s: &mut State, up: bool) {
-    s.menu.look.bar = Some(if up { BarSpot::Save } else { BarSpot::order(BAR_MENUS.len())[0] });
+    let order = bar_order();
+    s.menu.look.bar = Some(if up && order.contains(&BarSpot::Save) { BarSpot::Save } else { order[0] });
     s.menu.look.open = None;
     s.menu.look.editing = false;
 }
@@ -2136,7 +2161,7 @@ fn bar_act(s: &mut State, act: u32, armed: bool, rows: usize, tabs: usize) {
         }
         return;
     }
-    let order = BarSpot::order(BAR_MENUS.len());
+    let order = bar_order();
     let place = order.iter().position(|&b| b == spot).unwrap_or(0);
     let tab = s.menu.look.tab;
     if act & LEFT != 0 {
@@ -2164,6 +2189,8 @@ fn bar_act(s: &mut State, act: u32, armed: bool, rows: usize, tabs: usize) {
 
 /// The bar as the painter takes it: its labels in the language shown, the focus, the menu.
 fn action_bar(s: &State, chinese: bool) -> dmenu::ActionBar {
+    // (The launcher's are written as its other words.)
+    let chinese = chinese || crate::panels::launcher::on();
     let open = s.menu.look.open.map(|(from, focus)| {
         let list = entries_of(from);
         dmenu::BarMenu {
@@ -2490,7 +2517,7 @@ fn hover(s: &mut State, point: Option<(u32, u32)>) -> bool {
             }
         }
         Some(target @ (dmenu::Hit::Optimize | dmenu::Hit::More | dmenu::Hit::Bar(BarSpot::Zip | BarSpot::Close | BarSpot::Save | BarSpot::SaveMore | BarSpot::Menu(_))))
-            if !s.menu.look.expert && s.menu.look.bar.is_none() && !searching(s) => {
+            if !whole_bar(s) && s.menu.look.bar.is_none() => {
                 changed |= s.menu.look.shortcut != Some(target);
                 s.menu.look.shortcut = Some(target);
             }
@@ -2671,14 +2698,14 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
             if s.menu.look.bar != Some(spot) {
                 s.menu.note = None;
             }
-            if !s.menu.look.expert && s.menu.look.bar.is_none() && !searching(s)
+            if !whole_bar(s) && s.menu.look.bar.is_none()
                 && matches!(spot, BarSpot::Zip | BarSpot::Close | BarSpot::Save)
             {
                 s.menu.look.choosing = None;
                 run_action(s, spot_item(spot).unwrap(), false);
                 return;
             }
-            if !s.menu.look.expert && s.menu.look.bar.is_none() && !searching(s)
+            if !whole_bar(s) && s.menu.look.bar.is_none()
                 && (spot == BarSpot::SaveMore || is_profile(spot) || spot == save_data_spot())
             {
                 open_footer_menu(s, spot);
@@ -2790,7 +2817,7 @@ fn page_up(s: &mut State, tab: usize, name: &str) -> bool {
 /// The new look's share of a press: `act`, the actions pressed or repeating.
 pub(super) fn act_on(s: &mut State, act: u32) {
     if studio::active(s){studio::act(s,act);return}
-    if act==RESET_ALL && s.menu.look.pad && s.menu.look.tab==0 && s.menu.look.bar.is_none() &&
+    if act==RESET_ALL && s.menu.look.pad && !crate::panels::launcher::on() && s.menu.look.tab==0 && s.menu.look.bar.is_none() &&
         !s.menu.look.ask_reset && !s.menu.look.ask_tempt && !super::tools::list_open() && s.menu.look.choosing.is_none(){
         studio::launch(s,false);
         return
@@ -2858,7 +2885,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         return;
     }
     // The header and compact footer use the same action targets as mouse clicks.
-    let quick = tabs[tab].name == QUICK && !searching(s);
+    let quick = tabs[tab].name == QUICK && !searching(s) && !crate::panels::launcher::on();
     if let Some(target) = s.menu.look.shortcut.take() {
         use dmenu::Hit::{Bar, Expert, Optimize};
         let footer = footer();
@@ -3415,7 +3442,8 @@ fn menu_layout(s: &State) -> String {
 }
 
 fn upper(text: &str, chinese: bool) -> String {
-    if chinese { text.to_owned() } else { crate::panels::f1::base::core::i18n::upper(text) }
+    // (The launcher speaks quietly.)
+    if chinese || crate::panels::launcher::on() { text.to_owned() } else { crate::panels::f1::base::core::i18n::upper(text) }
 }
 
 /// The sizes of the new look's text, smallest first: kept value, message key, scale (as
@@ -3476,7 +3504,7 @@ fn view(s: &State) -> View {
             let found = crate::panels::f1::base::core::i18n::format("look.search.found", &[&section.items.len(), &words.trim()]);
             lines.push(Line::Heading(upper(&found, chinese)));
         } else {
-            lines.push(Line::Heading(upper(t(section.title), chinese || !s.menu.look.expert)));
+            lines.push(Line::Heading(upper(t(section.title), chinese || !s.menu.look.expert || crate::panels::launcher::on())));
         }
         for item in &section.items {
             if n == at {
@@ -3756,7 +3784,7 @@ fn view(s: &State) -> View {
                                 || crate::settings::interface_waits(opt.def.key);
                             pending_any |= pending;
                             let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
-                            let value = if !s.menu.look.expert && opt.wanted.is_none() {
+                            let value = if (!s.menu.look.expert || crate::panels::launcher::on()) && opt.wanted.is_none() {
                                 let name=match opt.def.key {
                                     "upscaler"=>t("look.basic.automatic").to_owned(),
                                     _ if opt.def.target.layer_default()==Some("off")=>t("look.basic.off_default").into(),
@@ -3776,6 +3804,16 @@ fn view(s: &State) -> View {
                 line => line,
             };
             lines.push(line);
+        }
+    }
+    // (Before the game nothing waits for its next start.)
+    let before = crate::panels::launcher::on();
+    if before {
+        pending_any = false;
+        for line in &mut lines {
+            if let Line::Row { pending, .. } = line {
+                *pending = false;
+            }
         }
     }
     // What the description beside the list is about: the bar's focus, else the row picked.
@@ -3950,7 +3988,7 @@ fn view(s: &State) -> View {
         Some(&Item::Neural(k)) => {
             let r = neural::row(k);
             let options = r.values.into_iter().enumerate().map(|(i,v)| (neural::choice_label(&v), i == r.at)).collect();
-            (neural::label(k), r.help, options, vec![crate::panels::f1::base::gpu::dlss::neural::status()])
+            (neural::label(k), r.help, options, if before { Vec::new() } else { vec![crate::panels::f1::base::gpu::dlss::neural::status()] })
         }
         Some(Item::Heap) => {
             let read = super::extra::heap();
@@ -4008,7 +4046,7 @@ fn view(s: &State) -> View {
                 // Darner's fourth value, which the row's text came before.
                 notes.push(t("look.controls.dualsense_about").to_owned());
             }
-            if o.key == "fg_backend" {
+            if o.key == "fg_backend" && !before {
                 // Which one runs now: automatic does not say, and a pick waits for the next start.
                 let streamline = crate::panels::f1::base::gpu::slfg::live();
                 let now = if streamline { "Streamline" } else { t("look.fg_backend.darner") };
@@ -4027,19 +4065,19 @@ fn view(s: &State) -> View {
             {
                 notes.push(file.display().to_string());
             }
-            if matches!(o.key, "mfg_unlocker" | "force_mfg_rtx40") {
+            if !before && matches!(o.key, "mfg_unlocker" | "force_mfg_rtx40") {
                 notes.push(crate::render::mfg::status().to_owned());
             }
-            if o.key == "ray_reconstruction" {
+            if !before && o.key == "ray_reconstruction" {
                 notes.push(format!("\t{}", crate::render::rr::status()));
             }
-            if matches!(o.key, "vipt" | "vipt_profile" | "vipt_shadows" | "vipt_split") {
+            if !before && matches!(o.key, "vipt" | "vipt_profile" | "vipt_shadows" | "vipt_split") {
                 notes.push(format!("\t{}", crate::render::vipt::status()));
             }
             if matches!(o.key, "vipt" | "ray_reconstruction" | "job_split") && by_path_tracing() {
                 notes.push(path_tracing_note(s));
             }
-            if o.key == "rr_raw" {
+            if !before && o.key == "rr_raw" {
                 notes.push(format!("\t{}", crate::render::rr::raw_status()));
             }
             if o.key == "native_mouse" && !mouse::live_enabled() {
@@ -4132,6 +4170,7 @@ fn view(s: &State) -> View {
             }
             match (&opt.env, opt.def.env) {
                 (Some((text, _)), Some(var)) => notes.push(crate::panels::f1::base::core::i18n::format("menu.effect.env", &[&var, text])),
+                _ if before => {}
                 _ => {
                     let when = opt.when(s.live);
                     let soon = matches!(when, When::Now | When::Reset);
@@ -4144,7 +4183,7 @@ fn view(s: &State) -> View {
                     notes.push(format!("{}\t{running}", super::file::when_localized(when)));
                 }
             }
-            if opt.env.is_none() {
+            if opt.env.is_none() && !before {
                 // What the first value, the default, is.
                 let key = if opt.def.target.layer_default().is_some() { "look.default.layer" } else { "look.default.title" };
                 notes.push(format!("	{}", t(key)));
@@ -4271,10 +4310,10 @@ fn view(s: &State) -> View {
         kinds,
         shortcut: s.menu.look.shortcut,
         phase: s.menu.look.studio.phase,
-        preview: !s.menu.look.expert && !studio::active(s) && !super::tools::list_open()
+        preview: !before && !s.menu.look.expert && !studio::active(s) && !super::tools::list_open()
             && s.menu.look.choosing.is_none() && matches!(subject,Some(Item::Opt(o)) if matches!(s.opts[o].when(s.live),When::Now|When::Reset)),
         scale: s.menu.look.studio.scale.max(1),
-        graph: if s.menu.look.expert && menu_graphs(s) {s.menu.look.studio.graph.clone()}else{vec![]},
+        graph: if !before && s.menu.look.expert && menu_graphs(s) {s.menu.look.studio.graph.clone()}else{vec![]},
         compact: !s.menu.look.expert && (s.menu.look.footer_menu || s.menu.look.bar.is_none() && s.menu.look.open.is_none()),
         expert: s.menu.look.expert,
         presets: match list.first() {
@@ -4287,8 +4326,8 @@ fn view(s: &State) -> View {
         tags,
         quick,
         search: s.menu.look.search.clone(),
-        live: live_card(chinese),
-        waiting: waiting_card(s, &tabs, chinese),
+        live: if before { None } else { live_card(chinese) },
+        waiting: if before { None } else { waiting_card(s, &tabs, chinese) },
         bar: Some(action_bar(s, chinese)),
         text_box: text_box_view(s),
         key_map: None,
@@ -4315,7 +4354,7 @@ fn view(s: &State) -> View {
             None if s.menu.look.bar.is_some() => usize::MAX,
             None => picked,
         },
-        help_title: upper(&help_title, chinese || !s.menu.look.expert),
+        help_title: upper(&help_title, chinese || before || !s.menu.look.expert),
         help_text,
         options,
         choosing: s.menu.look.choosing,
@@ -4326,7 +4365,7 @@ fn view(s: &State) -> View {
         editing: s.menu.look.editing,
         ask_reset: s.menu.look.ask_reset || s.menu.look.ask_tempt,
         see: menu::see(s),
-        dock: matches!(menu_layout(s).as_str(), "left" | "right"),
+        dock: !before && matches!(menu_layout(s).as_str(), "left" | "right"),
         dock_right: menu_layout(s) == "right",
         text: text_size(s).2,
         words: Words {
@@ -4661,11 +4700,15 @@ fn darner_view(v: &View) -> dmenu::MenuView {
                     None if values.len() >= 2 => dmenu::Tone::Choice,
                     None => dmenu::Tone::Plain,
                 };
-                let place = (v.expert && toggle.is_none() && values.len() >= 2)
-                    .then(|| values.iter().position(|x| x == value).map(|i| (i + 1, values.len())))
+                let place = ((v.expert || crate::panels::launcher::on()) && toggle.is_none() && values.len() >= 2)
+                    .then(|| {
+                        // (A default has another name in a row than among the values.)
+                        let at = values.iter().position(|x| x == value).or(crate::panels::launcher::on().then_some(0));
+                        at.map(|i| (i + 1, values.len()))
+                    })
                     .flatten();
-                let label = if !v.expert || v.chinese { label.clone() } else { crate::panels::f1::base::core::i18n::upper(label) };
-                let value = if !v.expert || v.chinese { value.clone() } else { crate::panels::f1::base::core::i18n::upper(value) };
+                let label = if !v.expert || v.chinese || crate::panels::launcher::on() { label.clone() } else { crate::panels::f1::base::core::i18n::upper(label) };
+                let value = if !v.expert || v.chinese || crate::panels::launcher::on() { value.clone() } else { crate::panels::f1::base::core::i18n::upper(value) };
                 let tags = v.tags.get(n).cloned().unwrap_or_default();
                 let kind = v.kinds.get(n).copied().unwrap_or_default();
                 dmenu::MenuRow::Setting { label, value, tone, toggle, place, pending: *pending, dim: *dim, tags, kind }

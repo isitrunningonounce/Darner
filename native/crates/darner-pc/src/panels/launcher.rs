@@ -1,8 +1,8 @@
-//! The launcher: a window before the game, with the F1 menu as it is in the game (every row, its search, keys, mouse and pads), a switch "Show launcher
-//! on startup", buttons that fetch the makers' files and the latest release, and one that begins the game.
+//! The launcher: a window before the game, with every setting the F1 menu has on a screen of its own (`f1::overlay::dmenu::sheet`, with words of its
+//! own: [`words`]), a switch "Show launcher on startup", buttons that fetch the makers' files and the latest release, and one that begins the game.
 //!
 //! `darner.exe` starts this program once more for it ([`ASKS`]), and hears on our standard output what came of it ([`answer`]). Nothing of the engine runs
-//! here and no card is opened. The menu is painted as for a game whose picture is the middle of the window ([`super::over`]); what it would do to a
+//! here and no card is opened. The settings are painted as for a game whose picture is the middle of the window ([`super::over`]); what it would do to a
 //! running game (begin it again, end it) is an answer here ([`plays`], [`quits`]).
 //!
 //! Nothing is asked of the net by itself: only a button that fetches something does, by way of `darner.exe`.
@@ -25,6 +25,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use super::f1;
 use super::f1::overlay::dfont::{Canvas, Face, Rgb, mix, theme};
 use super::{Pane, lock};
+
+mod words;
 
 /// Set by `darner.exe`: this process is the launcher. Which of the makers' files are here (NVIDIA's, AMD's, Intel's), `1` or `0` each.
 const ASKS: &str = "HUSTLER_LAUNCHER";
@@ -50,6 +52,7 @@ pub(crate) fn asked() -> bool {
     let mut all = here.chars();
     jobs().here = [(); 3].map(|()| all.next() == Some('1'));
     ON.store(true, Relaxed);
+    darner_core::i18n::say_instead(words::of);
     true
 }
 
@@ -374,7 +377,10 @@ fn press(spot: Spot) {
     match spot {
         Spot::Switch => f1::turn_row(ROW, !f1::row_is_on(ROW)),
         Spot::Do(job) => begin(job),
-        Spot::Quit => quits(),
+        Spot::Quit => {
+            f1::keep_all();
+            quits();
+        }
         Spot::Play if jobs().now == Some(Job::Update) => {}
         Spot::Play => {
             // (A preset that is only looked at counts, as with the menu's own restart.)
@@ -949,7 +955,7 @@ mod tests {
                     let [_, _, w, h] = own.layout.menu.map(|n| n as u32);
                     if own.panes.iter().any(|p| p.at == [0, 0] && p.size == [w, h])
                         && dmenu::painted_output() == Some((w, h))
-                        && dmenu::hit_at((w - h.min(w * 700 / 1180) * 55 / 700, h.min(w * 700 / 1180) * 44 / 700)) == Some(Hit::Expert)
+                        && dmenu::place_of(Hit::Expert).is_some_and(|[x0, y0, x1, y1]| x1 <= w && dmenu::hit_at(((x0 + x1) / 2, (y0 + y1) / 2)) == Some(Hit::Expert))
                     {
                         return;
                     }
@@ -987,6 +993,51 @@ mod tests {
                     after(200);
                     check_settings();
                     picture(name);
+                }
+            }
+            // Every page, by a click on its name; and nothing but the settings: no graph, no save, no close.
+            if std::env::var_os("DARNER_TEST_LAUNCHER").is_some() {
+                use super::super::f1::overlay::dmenu::{self, Hit};
+                send(WM_SIZE, 0, (USUAL[1] as isize) << 16 | USUAL[0] as isize);
+                after(300);
+                let press = |hit: Hit| {
+                    let Some([x0, y0, x1, y1]) = dmenu::place_of(hit) else { return false };
+                    let menu = lock(&WINDOW).as_ref().unwrap().layout.menu;
+                    let at = (menu[1] + (y0 + y1) as i32 / 2) << 16 | (menu[0] + (x0 + x1) as i32 / 2);
+                    send(WM_LBUTTONDOWN, 1, at as isize);
+                    send(WM_LBUTTONUP, 0, at as isize);
+                    after(450);
+                    true
+                };
+                for expert in [false, true] {
+                    for page in 0..20 {
+                        if !press(Hit::Tab(page)) {
+                            break;
+                        }
+                        picture(&format!("{}{page:02}.png", if expert { "all" } else { "page" }));
+                    }
+                    press(Hit::Bar(dmenu::BarSpot::Menu(1)));
+                    picture(if expert { "all-menu.png" } else { "page-menu.png" });
+                    press(Hit::Bar(dmenu::BarSpot::Menu(1)));
+                    press(Hit::Search);
+                    let key = |key: usize| {
+                        send(WM_KEYDOWN, key, 0);
+                        after(60);
+                        send(WM_KEYUP, key, 0);
+                        after(120);
+                    };
+                    b"SHADOW".iter().for_each(|&letter| key(letter.into()));
+                    after(1200);
+                    picture(if expert { "all-search.png" } else { "page-search.png" });
+                    key(0x1b);
+                    if expert {
+                        press(Hit::Tab(13));
+                        key(0x0d);
+                        after(300);
+                        picture("bench.png");
+                        key(0x1b);
+                    }
+                    press(Hit::Expert);
                 }
             }
             click(Spot::Play);
