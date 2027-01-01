@@ -46,7 +46,7 @@ impl Record {
 fn leaves_are_cut_out_of_their_cards() {
     // What is hit: a record, a triangle of its two, and how far towards its second and third corner. Whether the sun is held back there.
     let (there, gap) = (true, false);
-    let cases: [(Record, u32, [f32; 2], bool, &str); 23] = [
+    let cases: [(Record, u32, [f32; 2], bool, &str); 25] = [
         (CARD, 1, [0.0, 0.0], there, "the first corner"),
         (CARD, 1, [1.0, 0.0], gap, "the second"),
         (CARD, 1, [0.0, 1.0], gap, "the third"),
@@ -71,7 +71,9 @@ fn leaves_are_cut_out_of_their_cards() {
         (Record { cutoff: 0.0, ..BEAM }, 1, [0.0, 0.0], gap, "a beam with no cutout"),
         (Record { flags: 1 << 14, ..BEAM }, 1, [0.0, 0.0], gap, "one of a kind the local lights leave out"),
         (Record { other: 1, ..BEAM }, 1, [0.0, 0.0], gap, "one with corners in a view of another kind"),
-        (Record { flags: 1, ..BEAM }, 1, [0.0, 0.0], gap, "another type, glass say"),
+        (Record { flags: 1, ..BEAM }, 1, [0.0, 0.0], gap, "another type"),
+        (Record { flags: 2, ..CARD }, 1, [0.0, 0.0], gap, "a car's window"),
+        (Record { flags: 4, ..CARD }, 1, [0.0, 0.0], gap, "glass"),
     ];
     let shared = include_str!("../../../../../../shaders/replace/view_heap_layout.hlsli");
     let test = include_str!("../../../../../../shaders/replace/sun_uv_alpha.hlsli").replace("#include \"view_heap_layout.hlsli\"", shared);
