@@ -11,6 +11,7 @@ pub(crate) use f1::{benchmark_goes_on, changed_settings, menu_says, picture_sett
 pub(crate) use f1::base::folders::home as darner_folder;
 pub(crate) use f1::base::rig::{on_wine, windows_build};
 mod figures;
+pub(crate) mod launcher;
 mod limits;
 mod load;
 mod notice;
@@ -588,7 +589,9 @@ impl Panels {
         let packed = PICTURE.load(Relaxed);
         let picture = [(packed >> 32) as u32, packed as u32];
         let another = std::mem::replace(&mut self.picture, picture) != picture;
-        let figures = FIGURES.load(Relaxed);
+        // (In the launcher there are no frames to tell of.)
+        let plays = !launcher::on();
+        let figures = if plays { FIGURES.load(Relaxed) } else { 0 };
         let asked = matches!(event, Some(Event::Menu));
         let of_page = matches!(event, Some(Event::Page));
         let event_key = match event {
@@ -606,8 +609,8 @@ impl Panels {
             Some(Event::Text(text)) => f1::typed(&text),
             _ => {}
         }
-        let limits = rows::limits();
-        let rate = figures == 0 && rows::fps_line();
+        let limits = plays && rows::limits();
+        let rate = plays && figures == 0 && rows::fps_line();
         let another_kind = figures != self.figures || limits != self.limits || rate != self.rate.is_some();
         let figures_due = (figures > 0 || limits || rate) && (another || another_kind || self.next.is_none_or(|next| now >= next));
         if awards_page::is_open() && !OPEN.load(Relaxed) {

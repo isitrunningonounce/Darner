@@ -821,6 +821,8 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("0", "menu.choice.off"), ("60", "look.pause_idle.60"), ("300", "look.pause_idle.300")],
         first: Some("DARNER_PAUSE_IDLE_SECS"),
     },
+    // Read by `darner.exe` at its start; the same as the switch in the launcher itself.
+    Start { key: "launcher", store: Store::Menu, values: ON_OFF, first: Some("DARNER_LAUNCHER") },
     Start { key: "skip_start", store: Store::Menu, values: OFF_ON, first: Some("DARNER_SKIP_START") },
     // The camera's flight over the place once a saved game has loaded (`crate::engine::arrival`): on, it is left out.
     Start { key: "skip_flight", store: Store::Menu, values: OFF_ON, first: None },
@@ -1374,6 +1376,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "pace",
     "screenshot_folder",
     "pause_idle",
+    "launcher",
     "skip_start",
     "skip_flight",
     "keep_awake",
@@ -1624,6 +1627,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         darner_sound::car_center(value == "1");
         return;
     }
+    if o.key == "launcher" {
+        tracing::info!("settings       menu: the launcher at the next start of darner.exe -> {}", name(o.values[to].1));
+        return;
+    }
     if o.key == "quiet_behind" {
         super::look::quiet_behind(value == "1");
         return;
@@ -1813,6 +1820,13 @@ fn restart_with(switch: Option<&str>, forget: Option<&str>) -> bool {
 
 /// [`restart_with`], and with `profile` the new start plays as that profile.
 fn restart_full(switch: Option<&str>, forget: Option<&str>, profile: Option<&str>) -> bool {
+    if crate::panels::launcher::on() {
+        // (No game runs that could begin again: it begins, with the same said to it.)
+        let without = WITHOUT_MODS.load(std::sync::atomic::Ordering::Relaxed).then_some((crate::mods::NO_MODS, crate::mods::ONCE));
+        let with = [without, switch.map(|switch| (crate::render::ANEW, switch)), profile.map(|profile| ("DARNER_PROFILE", profile))];
+        crate::panels::launcher::plays(with.into_iter().flatten().map(|(name, value)| (name.to_owned(), value.to_owned())).collect());
+        return true;
+    }
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut cmd = std::process::Command::new(exe);
     cmd.args(std::env::args_os().skip(1));

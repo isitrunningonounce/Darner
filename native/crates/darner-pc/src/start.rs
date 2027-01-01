@@ -159,6 +159,7 @@ fn set_up() -> Result<Option<usize>, String> {
         tracing::info!("this version: {}", own.name);
     }
     unread::say();
+    let launcher = panels::launcher::asked();
     let mut at = Folders::find()?;
     tracing::info!("the game's files: {}; the player's: {}; what can be made again: {}", at.game.display(), at.data.display(), at.cache.cache_dir.display());
     let places = render::Places {
@@ -174,6 +175,19 @@ fn set_up() -> Result<Option<usize>, String> {
     if !system::alone(&at.data)? {
         tracing::warn!("the game runs already, with what is in {}: it is in front now", at.data.display());
         return Ok(None);
+    }
+    if launcher {
+        // (What its rows read, in the game's order. None of the engine's code runs in this process, and nothing of its files is changed.)
+        player::picks(&at.data);
+        let image = darner_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
+        let file = at.data.join("settings.ini");
+        settings::load(file.clone());
+        rows::begins(image.base(), image.info().size_of_image as usize);
+        darner_core::i18n::initialize(None);
+        online::install(file.clone());
+        panels::load(file.clone());
+        trainer::rows::load(&file);
+        return panels::launcher::run().map(|()| None);
     }
     // SAFETY: a plain question.
     let up = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };

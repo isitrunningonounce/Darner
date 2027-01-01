@@ -30,6 +30,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Media_A
 
 # Native SDK retrieval under Wine; the Windows PowerShell path is retained.
 sha2 = "0.10"
+serde_json = "=1.0.157"
 tempfile = "3"
 # rustls with ring, not aws-lc: aws-lc's C sources put the builder's cargo paths into the exe.
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }

@@ -20,6 +20,7 @@
 mod card;
 mod files;
 mod label;
+mod launcher;
 mod making;
 mod parts;
 mod prepare;
@@ -64,6 +65,11 @@ static MAKING_FIRST: Look = Look { about: "native.make.first", ..MAKING };
 /// Starts the game's Windows program. `console`: which one the command line says it is, before the menu's choice. `log`: this start's; the program's own
 /// lies beside it.
 pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&Path>) -> Result<()> {
+    start_told(game, console, log, None)
+}
+
+/// `told`: the launcher was shown, and this is what it gives the game.
+fn start_told(game: &Path, console: Option<crate::Console>, log: Option<&Path>, told: Option<Vec<(String, String)>>) -> Result<()> {
     // (Mods' loaders beside this program are for the game, whose program loads them itself.)
     card::windows_own_libraries_for_the_start();
     let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned())).context("this program's folder")?;
@@ -79,7 +85,9 @@ pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&P
     // (What goes on behind the last game would take the card and the processor from this one.)
     prepare::stop_later(&folder);
     let settings = crate::title::settings_file(game);
-    for (name, value) in written(settings.as_deref(), |name| std::env::var_os(name).is_some()) {
+    let lines = written(settings.as_deref(), |name| std::env::var_os(name).is_some());
+    let names: Vec<_> = lines.iter().map(|(name, _)| name.clone()).collect();
+    for (name, value) in lines {
         println!("settings       menu_style.ini: {name}={value}");
         // SAFETY: Windows itself guards a process' environment, and lets any thread write it.
         unsafe { std::env::set_var(name, value) };
@@ -92,14 +100,42 @@ pub(crate) fn start(game: &Path, console: Option<crate::Console>, log: Option<&P
     }
     let threads = threads(std::env::var("DARNER_PRELOAD_JOBS").ok().or_else(|| workers(settings.as_deref())).as_deref());
     let cvv = cvv(std::env::var("DARNER_CVV").ok().as_deref(), settings.as_deref().and_then(|s| darner_hle::settings::layer_value(s, "nvapi_cvv")).as_deref());
-    match native(game, console, &beside, &folder, log, threads, cvv) {
+    let came = native(game, console, &beside, &folder, log, threads, cvv, told);
+    // (What the file said before the launcher would count as given outside.)
+    let forget = || {
+        // SAFETY: as above.
+        names.iter().for_each(|name| unsafe { std::env::remove_var(name) });
+    };
+    match came {
+        Ok(Went::Changed(with)) => {
+            forget();
+            start_told(game, console, log, Some(with))
+        }
+        Ok(Went::Renewed) => {
+            forget();
+            let own = std::env::current_exe().context("this program's own file")?;
+            println!("native         the new darner.exe begins in this one's place");
+            Command::new(&own).args(std::env::args_os().skip(1)).spawn().with_context(|| format!("starting {}", own.display())).map_err(stopped)?;
+            Ok(())
+        }
+        Ok(Went::Done) => Ok(()),
         // (Two games would write over each other's saves.)
         Err(why) if runs(&folder.join(PROGRAM)) => {
             println!("native         the game is running already ({why:#})");
             Ok(())
         }
-        came => came,
+        Err(why) => Err(why),
     }
+}
+
+/// How [`native`] went on.
+enum Went {
+    /// The game begins, or nothing does.
+    Done,
+    /// The player changed settings in the launcher, which this start had read before: it begins again with them, and with these variables for the game.
+    Changed(Vec<(String, String)>),
+    /// The launcher put a new `darner.exe` in the place of this one.
+    Renewed,
 }
 
 /// The `DARNER_*` lines a player wrote into the menu's file: as if given at the start, which goes first (`has`: what was).
@@ -140,7 +176,8 @@ pub(crate) fn is_on(asked: Option<&str>, kept: Option<&str>) -> bool {
     chosen(asked).or_else(|| chosen(kept)).unwrap_or(false)
 }
 
-fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &Path, log: Option<&Path>, threads: usize, cvv: bool) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &Path, log: Option<&Path>, threads: usize, cvv: bool, mut told: Option<Vec<(String, String)>>) -> Result<Went> {
     let program = folder.join(PROGRAM);
     let bytes = std::fs::read(game).with_context(|| format!("reading {}", game.display()))?;
     let build = blake3::hash(&bytes).to_hex();
@@ -166,72 +203,6 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
     let job = prepare::Job { program: program.clone(), threads, log: named("native-pipelines"), card, cache: config.cache_dir.clone() };
     // (One that a darner.exe in another folder left, as after this one was moved: it writes the same files.)
     prepare::stop_later(&config.cache_dir);
-    // (Closed a moment ago, it is still there for a little. All that is done before play would be left out.)
-    let renew = gone(&program, CLOSING)
-        || match still::ask(&program, parts::outdated(folder, parts::PARTS)) {
-            still::Then::Renew => true,
-            still::Then::Old => false,
-            still::Then::Nothing => return Ok(()),
-        };
-    if renew {
-        // (Before the long work, so that nobody has to wait for the question; so is the next.)
-        if !files::go_on(game, folder) {
-            return Ok(());
-        }
-        if let Some(data) = crate::title::settings_file(game).as_deref().and_then(Path::parent)
-            && !crate::profile_pick::before_play(data)
-        {
-            return Ok(());
-        }
-        println!("native         the card is all right; Darner's own files are looked at");
-        let written = parts::write(folder, parts::PARTS).map_err(stopped).map_err(not_allowed)?;
-        if !written.is_empty() {
-            println!("native         wrote {} to {}", written.join(", "), folder.display());
-        }
-        parts::runtime(folder, beside)?;
-        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32");
-        let put = parts::cpp_runtime(folder, game.parent().context("the game's folder")?, &system)?;
-        if !put.is_empty() {
-            println!("native         Windows lacks {}: the game's own go beside its program", put.join(", "));
-        }
-        // NVIDIA's and AMD's files this start would use and lacks: asked for before the long work.
-        crate::sdk_offer::at_start(game);
-        // (The player may keep Darner's pipelines elsewhere than in the cache.)
-        let mut from = crate::pipeline_list::lists_in(&config.cache_dir.join("pipelines"));
-        from.extend(crate::left_over::list_of(game).filter(|darners| !from.contains(darners)));
-        list(folder, game, &from);
-        if !make(game, folder, &made_for, &job)? {
-            return Ok(());
-        }
-        if wants_raw(crate::title::settings_file(game).as_deref(), |var| std::env::var(var).ok()) && making::wants_raw(folder, &made_for) {
-            // (The game goes without them.)
-            raw(game, folder, &made_for).unwrap_or_else(|why| {
-                println!("native         no raw reflections: {why:#}");
-                // (One for another card or game would be taken for them.)
-                making::forget_raw(folder);
-            });
-        }
-        // (Nor does it need these.)
-        more(game, folder, &made_for, &config.cache_dir.join("pipelines/pc/programs-wanted.bin"))
-            .unwrap_or_else(|why| println!("native         programs of mods are left out: {why:#}"));
-        let made = Command::new(folder.join(parts::MAKER))
-            .arg("pc-program")
-            .args([game, &program])
-            .arg(crate::header::build_name())
-            .output()
-            .context("making the game's Windows program")?;
-        if !made.status.success() {
-            bail!("the game's Windows program was not made: {}", String::from_utf8_lossy(&made.stderr).trim());
-        }
-        // (All it goes by is made. What the versions before it left can go.)
-        crate::left_over::tidy_beside(&config.cache_dir);
-    }
-    // (A game that runs already has read its settings, and may write them.)
-    if !runs(&program)
-        && let Some(settings) = crate::title::settings_file(game)
-    {
-        crate::title::fit_to_monitor(&settings, console);
-    }
     let around = |run: &mut Command| -> Result<()> {
         run.current_dir(folder)
             .env("DARNER_GAME_DIR", game.parent().context("the game's folder")?)
@@ -249,6 +220,93 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         }
         Ok(())
     };
+    // (Closed a moment ago, it is still there for a little. All that is done before play would be left out.)
+    let renew = gone(&program, CLOSING)
+        || match still::ask(&program, parts::outdated(folder, parts::PARTS)) {
+            still::Then::Renew => true,
+            still::Then::Old => false,
+            still::Then::Nothing => return Ok(Went::Done),
+        };
+    if renew {
+        // (Before the long work, so that nobody has to wait for the question; so is the next.)
+        if !files::go_on(game, folder) {
+            return Ok(Went::Done);
+        }
+        if let Some(data) = crate::title::settings_file(game).as_deref().and_then(Path::parent)
+            && !crate::profile_pick::before_play(data)
+        {
+            return Ok(Went::Done);
+        }
+        println!("native         the card is all right; Darner's own files are looked at");
+        let written = parts::write(folder, parts::PARTS).map_err(stopped).map_err(not_allowed)?;
+        if !written.is_empty() {
+            println!("native         wrote {} to {}", written.join(", "), folder.display());
+        }
+        parts::runtime(folder, beside)?;
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32");
+        let put = parts::cpp_runtime(folder, game.parent().context("the game's folder")?, &system)?;
+        if !put.is_empty() {
+            println!("native         Windows lacks {}: the game's own go beside its program", put.join(", "));
+        }
+        let made = Command::new(folder.join(parts::MAKER))
+            .arg("pc-program")
+            .args([game, &program])
+            .arg(crate::header::build_name())
+            .output()
+            .context("making the game's Windows program")?;
+        if !made.status.success() {
+            bail!("the game's Windows program was not made: {}", String::from_utf8_lossy(&made.stderr).trim());
+        }
+        // (Before the files are asked for and the long work: both go by the settings.)
+        if told.is_none() {
+            let settings = crate::title::settings_file(game);
+            if let Some(settings) = settings.as_deref() {
+                crate::title::fit_to_monitor(settings, console);
+            }
+            if launcher::wanted(settings.as_deref()) {
+                let all = || settings.iter().flat_map(|s| ["settings.ini", "menu_style.ini", "controls.ini"].map(|name| std::fs::read(s.with_file_name(name)).ok())).collect::<Vec<_>>();
+                let before = all();
+                let mut shown = Command::new(&program);
+                around(&mut shown)?;
+                match launcher::show(shown, named("launcher").as_deref()) {
+                    launcher::Said::Quit => return Ok(Went::Done),
+                    launcher::Said::Again => return Ok(Went::Renewed),
+                    launcher::Said::Play(with) if all() != before => return Ok(Went::Changed(with)),
+                    launcher::Said::Play(with) => told = Some(with),
+                }
+                // (Its process may be a moment in going; the program is written again only by a start that finds another version.)
+                gone(&program, CLOSING);
+            }
+        }
+        // NVIDIA's and AMD's files this start would use and lacks: asked for before the long work.
+        crate::sdk_offer::at_start(game);
+        // (The player may keep Darner's pipelines elsewhere than in the cache.)
+        let mut from = crate::pipeline_list::lists_in(&config.cache_dir.join("pipelines"));
+        from.extend(crate::left_over::list_of(game).filter(|darners| !from.contains(darners)));
+        list(folder, game, &from);
+        if !make(game, folder, &made_for, &job)? {
+            return Ok(Went::Done);
+        }
+        if wants_raw(crate::title::settings_file(game).as_deref(), |var| std::env::var(var).ok()) && making::wants_raw(folder, &made_for) {
+            // (The game goes without them.)
+            raw(game, folder, &made_for).unwrap_or_else(|why| {
+                println!("native         no raw reflections: {why:#}");
+                // (One for another card or game would be taken for them.)
+                making::forget_raw(folder);
+            });
+        }
+        // (Nor does it need these.)
+        more(game, folder, &made_for, &config.cache_dir.join("pipelines/pc/programs-wanted.bin"))
+            .unwrap_or_else(|why| println!("native         programs of mods are left out: {why:#}"));
+        // (All it goes by is made. What the versions before it left can go.)
+        crate::left_over::tidy_beside(&config.cache_dir);
+    }
+    // (A game that runs already has read its settings, and may write them.)
+    if !runs(&program)
+        && let Some(settings) = crate::title::settings_file(game)
+    {
+        crate::title::fit_to_monitor(&settings, console);
+    }
     // What is not compiled before play: whether it is made behind the game.
     let (mut later, mut skipped) = (None, String::new());
     // (Twice where the first time finds that the programs came to harm on the disk: they are made again in between.)
@@ -268,7 +326,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
             // (Unsaid, it is a game that stands still for many seconds at a time. Where no box can be shown the game goes on as before.)
             if crate::sdk_offer::answer_in_box(&job.no_room_text()) == Some(false) {
                 println!("native         the player makes room first");
-                return Ok(());
+                return Ok(Went::Done);
             }
             skipped = why;
         } else {
@@ -286,7 +344,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
                     skipped = "the player did not want to wait".to_owned();
                     break;
                 }
-                Outcome::Quit => return Ok(()),
+                Outcome::Quit => return Ok(Went::Done),
             }
         }
         if !again || making::missing(folder, &made_for, &making::STEPS).is_empty() {
@@ -294,11 +352,12 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         }
         println!("native         the file of the game's programs came to harm on the disk since it was made");
         if !make(game, folder, &made_for, &job)? {
-            return Ok(());
+            return Ok(Went::Done);
         }
     }
     let mut run = Command::new(&program);
     around(&mut run)?;
+    run.envs(told.unwrap_or_default());
     if later.is_some() && std::env::var_os("DARNER_PC_RENDER_PREPARE").is_none() {
         // (It would open the same window once more. The game's log says why, and a start the menu asks for to have them made does not heed it.)
         let why = if skipped.is_empty() { "what needs no list was made" } else { &skipped };
@@ -323,7 +382,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
             Err(e) => println!("native         the pipelines are left to the next start: {e}"),
         }
     }
-    Ok(())
+    Ok(Went::Done)
 }
 
 /// The player's data and the cache as the game's program is told them. Where nobody set them in Windows (`outside`), they are marked as our own: a

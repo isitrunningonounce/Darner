@@ -123,6 +123,8 @@ struct GdiSize {
 #[link(name = "gdi32")]
 unsafe extern "system" {
     fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
+    #[allow(clippy::too_many_arguments)]
+    fn BitBlt(to: *mut c_void, x: i32, y: i32, width: i32, height: i32, from: *mut c_void, from_x: i32, from_y: i32, how: u32) -> i32;
     fn DeleteDC(hdc: *mut c_void) -> i32;
     fn CreateDIBSection(hdc: *mut c_void, info: *const BitmapInfo, usage: u32, bits: *mut *mut c_void, section: *mut c_void, offset: u32) -> *mut c_void;
     fn SelectObject(hdc: *mut c_void, object: *mut c_void) -> *mut c_void;
@@ -664,6 +666,37 @@ impl Canvas {
                 TextOutW(hdc, x, y, utf16.as_ptr(), count);
             }
         }));
+    }
+
+    /// Onto a window's own context, at its upper left corner.
+    pub(in crate::panels) fn shown(&self, to: *mut c_void) {
+        const SRCCOPY: u32 = 0x00CC_0020;
+        // SAFETY: two contexts that live through the call.
+        unsafe {
+            GdiFlush();
+            BitBlt(to, 0, 0, self.width as i32, self.height as i32, self.hdc, 0, 0, SRCCOPY);
+        }
+    }
+
+    /// A panel (`crate::panels::Pane`) over the part of the picture that begins at `from` and is `part` large, as the renderer lays it over the game's.
+    pub(in crate::panels) fn pane(&mut self, from: [i32; 2], part: [i32; 2], at: [u32; 2], size: [u32; 2], texels: &[u32]) {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let (left, top) = (from[0].max(0) as usize + at[0] as usize, from[1].max(0) as usize + at[1] as usize);
+        let (right, bottom) = (w.min((from[0] + part[0]).max(0) as usize), h.min((from[1] + part[1]).max(0) as usize));
+        let (wide, high) = (size[0] as usize, size[1] as usize);
+        if left >= right || top >= bottom || texels.len() < wide * high {
+            return;
+        }
+        let buf = self.pixels_mut();
+        for y in 0..high.min(bottom - top) {
+            let line = &mut buf[((top + y) * w + left) * 4..][..wide.min(right - left) * 4];
+            for (under, &over) in line.chunks_exact_mut(4).zip(&texels[y * wide..]) {
+                let less = 255 - (over >> 24);
+                for (n, part) in under.iter_mut().take(3).enumerate() {
+                    *part = ((over >> (8 * n) & 0xff) + (u32::from(*part) * less + 127) / 255).min(255) as u8;
+                }
+            }
+        }
     }
 
     /// The colour of the pixel at `(x, y)`.

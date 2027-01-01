@@ -272,6 +272,16 @@ pub fn pads_now() -> pad::PadState {
     frame::pads_now()
 }
 
+/// Pads are read for a window of ours that comes before the game ([`read_beside`]). Nothing of the engine's is touched.
+pub fn begin_beside() {
+    pads::start(controls_ini::all().get("pad_buttons").map(String::as_str));
+}
+
+/// Reads the pads for that window; `listens`: it is in front. The same as [`pads_now`] says until the next time.
+pub fn read_beside(listens: bool) -> pad::PadState {
+    frame::read_beside(listens)
+}
+
 /// The pad as the game has it in this frame, with what the keyboard and mouse press on it; at rest while [`Host::held_out`] keeps the input from
 /// the game.
 pub fn shown_now() -> pad::PadState {

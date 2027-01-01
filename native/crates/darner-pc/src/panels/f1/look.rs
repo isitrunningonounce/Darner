@@ -343,7 +343,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.hud", &["hud_placement", "hud_scale"]),
             ("look.section.language", &["language"]),
             ("look.section.output", &["+display_mode", "+monitor", "+hdr", "+hdr_paper_white", "+hdr_max_nits", "sync_interval", "+tearing", "+pace"]),
-            ("look.section.start", &["+skip_intro", "+skip_start", "+skip_flight", "+dark_title"]),
+            ("look.section.start", &["+launcher", "+skip_intro", "+skip_start", "+skip_flight", "+dark_title"]),
             ("look.section.power", &["+keep_awake", "+fps_behind", "+pause_idle", "+record_side", "+cores", "+fast_sim"]),
             ("look.section.achievements", &["+achievements", "+pause_entries"]),
             ("look.section.sound", &["+quiet_behind", "+car_sound_center", "+dsp_gain"]),
@@ -2750,6 +2750,10 @@ pub(in crate::panels) fn cursor_on(output: (u32, u32)) -> Option<(u32, u32)> {
     // SAFETY: plain cursor and window queries into locals.
     let ok = unsafe { GetCursorPos(&mut pt) != 0 && ScreenToClient(hwnd, &mut pt) != 0 && GetClientRect(hwnd, &mut rect) != 0 };
     ok.then_some(())?;
+    // (In the launcher the menu has only a part of the window.)
+    if let Some([x, y, width, height]) = crate::panels::launcher::area() {
+        return client_to_output((pt.x - x, pt.y - y), (width, height), output);
+    }
     client_to_output((pt.x, pt.y), (rect.right - rect.left, rect.bottom - rect.top), output)
 }
 

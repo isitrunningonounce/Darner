@@ -400,6 +400,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Skip intro videos | menu `skip_intro` | works |
+| SHOW LAUNCHER ON STARTUP | menu `launcher` | works (read by `darner.exe` at its start; the switch in the launcher itself is the same) |
 | SKIP START SCREEN | menu `skip_start` | works |
 | Skip camera flight | menu `skip_flight` | works, from the next saved game on that is loaded: `engine/arrival.rs`; off by default |
 | Dark title bar | menu `dark_title` | works |

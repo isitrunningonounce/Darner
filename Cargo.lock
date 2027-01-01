@@ -254,6 +254,7 @@ dependencies = [
  "memchr",
  "mimalloc",
  "rustls",
+ "serde_json",
  "sha2",
  "tempfile",
  "tracing",

@@ -531,6 +531,13 @@ fn option(settings: Option<&Path>, var: &str, key: &str) -> Option<String> {
         .or_else(|| settings.and_then(|s| darner_hle::settings::layer_value(s, key)))
 }
 
+/// Which makers' files are here whole, as a start would find them: NVIDIA's (with Ray Reconstruction and frame generation), AMD's, Intel's.
+pub(crate) fn here() -> [bool; 3] {
+    let model = darner_gpu::dlss::model_folder().map(PathBuf::from);
+    let nvidias = !nvidia_missing(model.as_deref(), true, darner_gpu::slfg::find_runtime().is_ok(), true);
+    [nvidias, !amd_missing(darner_gpu::ffx::amd_folder().as_deref()), has_intels(&fetched::INTEL_FILES)]
+}
+
 /// At a start of the game, before the title (and before the menu's choices are read, so that
 /// what they prepare from AMD's folder sees a fetch of this start): offers the files of NVIDIA
 /// and AMD that the start would use and that are not found.

@@ -88,6 +88,10 @@ static THREAD: OnceLock<Thread> = OnceLock::new();
 /// The player chose what to compare. False: that is none of them.
 pub(crate) fn choose(choice: &str) -> bool {
     let Some(i) = CHOICES.iter().position(|c| *c == choice) else { return false };
+    // (The launcher has no picture to compare.)
+    if i > 0 && crate::panels::launcher::on() {
+        return false;
+    }
     WHICH.store(i, Relaxed);
     if i > 0 && THREAD.get().is_none() {
         match std::thread::Builder::new().name("pc-compare".into()).spawn(run) {

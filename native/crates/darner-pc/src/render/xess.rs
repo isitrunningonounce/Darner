@@ -159,7 +159,7 @@ fn folder() -> &'static Result<PathBuf, String> {
 }
 
 /// `darner.exe`, which can fetch them: it leaves word where it is ("..|..", as for `rr/made.rs`), and else is in the folder above this program's.
-pub(super) fn fetcher() -> Option<PathBuf> {
+pub(crate) fn fetcher() -> Option<PathBuf> {
     let said = std::env::var("DARNER_NATIVE_RAW_BY").ok().and_then(|by| Some(PathBuf::from(by.split('|').next()?)));
     let above = || Some(std::env::current_exe().ok()?.parent()?.parent()?.join("darner.exe"));
     said.filter(|exe| exe.is_file()).or_else(|| above().filter(|exe| exe.is_file()))

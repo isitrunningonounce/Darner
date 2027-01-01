@@ -128,6 +128,44 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Whether a row with two values, "on" before "off", is on.
+pub(super) fn row_is_on(key: &str) -> bool {
+    let all = state();
+    let Some((s, i)) = all.as_ref().zip(extra::start(key)) else { return true };
+    extra::shown(s, i) == 0
+}
+
+/// Sets such a row, as the menu does, and the menu shows it.
+pub(super) fn turn_row(key: &str, on: bool) {
+    let mut all = state();
+    let Some((s, i)) = all.as_mut().zip(extra::start(key)) else { return };
+    extra::set(s, i, usize::from(!on));
+    if menu_open() {
+        look::show(s);
+    }
+}
+
+/// The launcher has nothing but the menu: closed, it opens again.
+pub(super) fn stays_open() {
+    if !menu_open()
+        && let Some(s) = state().as_mut()
+    {
+        look::open_from_pause(s);
+    }
+}
+
+/// What is only looked at yet is kept.
+pub(super) fn keep_all() {
+    if let Some(s) = state().as_mut() {
+        picture::apply_pending(s);
+    }
+}
+
+/// As long as somebody has this, the menu changes nothing and writes no file.
+pub(super) fn at_rest() -> impl Drop {
+    state()
+}
+
 pub(crate) fn menu_open() -> bool {
     MENU_OPEN.load(Ordering::Relaxed)
 }
@@ -316,4 +354,4 @@ pub(crate) fn in_front() -> bool {
 #[cfg(test)]
 mod all_settings;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

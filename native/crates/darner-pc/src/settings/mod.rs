@@ -290,10 +290,12 @@ pub fn load(path: PathBuf) {
     let file = file::File::parse(&text);
     darner_input::pad_bindings::load(file.entries().map(|e| (e.key, e.value)));
     let mut opts = options(&path, &file);
-    let turned_off = without_what_lost_the_card(&path, &mut opts);
+    // (Both are for the one start after a card was lost: the game's, which comes after the launcher.)
+    let plays = !crate::panels::launcher::on();
+    let turned_off = plays.then(|| without_what_lost_the_card(&path, &mut opts)).flatten();
     crate::render::crawl::beside(&path);
     // (Under Wine the record has nothing in it, and each draw takes four times as long.)
-    if watched_start(&path) && !crate::panels::on_wine() {
+    if plays && watched_start(&path) && !crate::panels::on_wine() {
         crate::render::watch_the_card();
         let _ = IS_WATCHED.set(watch(&path));
         tracing::info!("the card was lost lately: this start writes down what it is at, and the card needs about a fifth longer for a frame; once the world was there, the next one is as fast as ever (DARNER_D3D12_DRED=0: not)");

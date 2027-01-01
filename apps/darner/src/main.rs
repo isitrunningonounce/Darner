@@ -13,6 +13,7 @@ mod left_over;
 mod native;
 #[cfg(windows)]
 mod nvprofile;
+mod update;
 mod play_log;
 mod pipeline_list;
 #[cfg(windows)]
@@ -198,6 +199,9 @@ enum Command {
     /// Fetch Intel's XeSS frame generation files from Intel's GitHub (checked against the
     /// tested copies) to where darner looks for them (`<Darner folder>\intel-xess`).
     GetXess,
+    /// Put the latest release's darner.exe in the place of this one (the launcher's button):
+    /// downloaded from git.gtahub.st and checked against the SHA-256 the release names.
+    Update,
     /// Inspect or set NVIDIA's shader heap (driver setting `0x001ABC0F`) to
     /// 1024 or 2048 MiB to prevent `0x887A0005` Device Lost crashes.
     #[cfg(windows)]
@@ -378,6 +382,7 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
         Command::GetDlss => sdk_offer::get_dlss(),
         Command::GetFsr => sdk_offer::get_fsr(),
         Command::GetXess => sdk_offer::get_xess(),
+        Command::Update => update::run(),
         #[cfg(windows)]
         Command::NvProfile { mb, remove, exes } => {
             if remove {

@@ -58,6 +58,10 @@ fn clock() -> u64 {
 /// Whether televisions show it; it changes at once. Nothing runs for it until it is wanted.
 pub(crate) fn switch(on: bool) {
     WANTED.store(on, Release);
+    // (The launcher has no television in it.)
+    if crate::panels::launcher::on() {
+        return;
+    }
     let mut begun = BEGUN.lock().unwrap_or_else(|e| e.into_inner());
     if on && !*begun {
         *begun = std::thread::Builder::new().name("television".into()).spawn(watch).is_ok();

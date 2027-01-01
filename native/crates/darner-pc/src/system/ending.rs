@@ -210,6 +210,9 @@ pub fn end(why: &str) {
 
 /// The same, and `then` right before the process is gone.
 fn end_then(why: &str, then: impl FnOnce() + Send + 'static) {
+    if crate::panels::launcher::on() {
+        return crate::panels::launcher::quits();
+    }
     if ENDS.swap(true, AcqRel) {
         return;
     }
@@ -366,6 +369,9 @@ pub(super) fn anew(_program: &str, arguments: &str) {
 
 /// The player wants the game to begin again, as it was started, but with these variables and without those.
 pub(crate) fn again(with: Vec<(&'static str, String)>, without: Vec<String>) {
+    if crate::panels::launcher::on() {
+        return crate::panels::launcher::plays(with.into_iter().map(|(name, value)| (name.to_owned(), value)).collect());
+    }
     begin_anew("the player has it begin again", move |new| {
         new.args(std::env::args_os().skip(1));
         without.iter().for_each(|name| {

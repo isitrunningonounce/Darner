@@ -31,6 +31,15 @@ static SHARED: OnceLock<PathBuf> = OnceLock::new();
 /// At the start, once nobody else plays: settles who does, puts a save in place that waits for it, and says where the profile's `saves` and `storage`
 /// are. `data`: the player's folder, `game`: the one with the game's files.
 pub(crate) fn begins(data: &Path, game: &Path) -> PathBuf {
+    let own = picks(data);
+    if let Some(said) = save_share::start(&own, game) {
+        tracing::info!("{said}");
+    }
+    own
+}
+
+/// Who plays, and the folder of their saves: nothing is done to those yet.
+pub(crate) fn picks(data: &Path) -> PathBuf {
     let _ = SHARED.set(data.to_owned());
     let mut all = profiles::load(data);
     let listed = all.len();
@@ -46,9 +55,6 @@ pub(crate) fn begins(data: &Path, game: &Path) -> PathBuf {
         tracing::info!("profile {} of {} plays ({}), with its saves in {}", plays.id, listed, plays.name, own.display());
     }
     profiles::set_active(data, plays);
-    if let Some(said) = save_share::start(&own, game) {
-        tracing::info!("{said}");
-    }
     own
 }
 

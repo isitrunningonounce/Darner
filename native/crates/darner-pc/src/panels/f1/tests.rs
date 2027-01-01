@@ -1,7 +1,7 @@
 use super::*;
 
 /// One picture as a PNG file, over a grey that stands for the game.
-fn png(path: &Path, output: [u32; 2], pane: &crate::panels::Pane) {
+pub(in crate::panels) fn png(path: &Path, output: [u32; 2], pane: &crate::panels::Pane) {
     let [w, h] = output;
     let mut rows = Vec::new();
     for y in 0..h {

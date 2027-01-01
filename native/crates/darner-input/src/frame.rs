@@ -121,6 +121,18 @@ pub(crate) fn shown() -> Shown {
     *lock(&SHOWN)
 }
 
+/// What all pads hold, read without a frame of the game's.
+pub(crate) fn read_beside(listens: bool) -> PadState {
+    let mut guard = lock(&READER);
+    let reader = guard.get_or_insert_with(|| Reader::new(None));
+    reader.pads = pads::read(&mut reader.xbox, &mut reader.nintendo);
+    let now = reader.began.elapsed().as_micros() as u64;
+    let Pads { all, .. } = reader.pads(playstation::mode(), !pads::left_out(), now, playstation::pads_into);
+    let all = if listens { all } else { PadState::REST };
+    *lock(&PADS_NOW) = all;
+    all
+}
+
 pub(crate) fn pads_now() -> PadState {
     *lock(&PADS_NOW)
 }
