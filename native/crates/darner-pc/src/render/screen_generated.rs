@@ -4,6 +4,7 @@
 //! a frame's pictures is shown) and laid over each. A thread of ours shows them, the engine's own last, at even steps from when the card has made them.
 //! Each is drawn into the window's buffer as soon as the one before is shown, and only handed over when its time comes: the card does not leave a long
 //! piece of work for a picture, and one that is drawn when it is to be seen comes late by what is left of that.
+//! The signs in the interface that go with the world are on their way in the generated ones ([`super::markers`]).
 //! A frame that has nothing to be made of (a menu, a film, a load), or nothing before it, is shown as if there were none of this.
 use std::sync::{Condvar, Weak};
 use std::time::Duration;
@@ -27,6 +28,8 @@ struct Pictures {
     real: ID3D12Resource,
     generated: Vec<ID3D12Resource>,
     over: Option<ID3D12Resource>,
+    /// What the signs in that move by in each of the generated.
+    moves: Vec<ID3D12Resource>,
     of: ([u32; 2], DXGI_FORMAT, u32, Option<([u32; 2], DXGI_FORMAT)>),
 }
 
@@ -69,6 +72,8 @@ struct Frame {
     canvas: Canvas,
     bright: bool,
     over_bright: bool,
+    /// Whether [`Pictures::moves`] is said.
+    moves: bool,
     panes: Vec<Arc<Pane>>,
 }
 
@@ -92,6 +97,8 @@ pub(super) struct Generated {
     wake: Arc<Condvar>,
     paced: bool,
     made: u64,
+    /// The signs in the interface that go with the world.
+    markers: super::markers::Markers,
     /// The times of what is shown; none inside: they are not to be had.
     even: Option<Option<Even>>,
     /// How far what is seen moves from each picture to the next.
@@ -313,6 +320,18 @@ impl State {
                 for_the_bundle = Some(super::copy_for_a_bundle(&self.device, &list, &pictures.real, super::AT_HOME, &mut self.air.all[n].keeps));
             }
         }
+        let moves = pictures.over.as_ref().zip(of.over).is_some_and(|(over, (_, format, _))| {
+            // SAFETY: an open list of ours; ours are at home, and kept with the list.
+            let said = unsafe { self.generated.markers.record(&self.device, &list, (over, *format), &view, earlier.as_ref().filter(|_| !reset), &pictures.moves) };
+            match said {
+                Ok(books) => self.air.all[n].keeps.push(Box::new(books)),
+                Err(why) => {
+                    note(&mut self.whys, format!("the interface's signs in generated pictures: {why}"));
+                    return false;
+                }
+            }
+            true
+        });
         let mut keeps = warp::Keeps::new();
         let turned = warp::Picture { texture: &pictures.real, size: of.size, format: of.format };
         let field = if by == Generator::Dlss {
@@ -380,7 +399,7 @@ impl State {
             Err(_) => g.refused = Some(made_for),
         }
         generate::refused(g.refused == Some(made_for));
-        let frame = Arc::new(Frame { pictures, made: self.air.n, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), panes: of.panes.to_vec() });
+        let frame = Arc::new(Frame { pictures, made: self.air.n, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), moves, panes: of.panes.to_vec() });
         if let Err(why) = done {
             ends_if_gone(&self.device, &format!("a generated frame: {why}"));
             if field.is_some() {
@@ -440,6 +459,7 @@ impl State {
             real: texture(of.size, of.format, D3D12_RESOURCE_FLAG_NONE)?,
             generated: (0..each).map(|_| texture(of.size, of.format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)).collect::<Result<_, _>>()?,
             over: over.map(|(size, format)| texture(size, format, D3D12_RESOURCE_FLAG_NONE)).transpose()?,
+            moves: over.map_or(Ok(Vec::new()), |(size, _)| (0..each).map(|_| super::markers::moves(&self.device, size)).collect())?,
             of: key,
         });
         self.generated.pictures.push(made.clone());
@@ -487,7 +507,11 @@ impl State {
         // SAFETY: a plain query.
         let (buffer, view) = &chain.targets[unsafe { chain.swap.GetCurrentBackBufferIndex() } as usize];
         let over = pictures.over.as_ref().zip(pictures.of.3).map(|(t, (_, format))| Part { texture: t, format, bright: frame.over_bright });
-        let laid = Laid { under: Part { texture, format: pictures.of.1, bright: frame.bright }, over, white: chain.white };
+        let moves = match one {
+            One::Generated(i) if frame.moves => pictures.moves.get(i),
+            _ => None,
+        };
+        let laid = Laid { under: Part { texture, format: pictures.of.1, bright: frame.bright }, over, moves, white: chain.white };
         // SAFETY: an open list of ours; the buffer, our pictures (kept with the list) and the panels' sheets live until it has run.
         unsafe {
             barrier(&list, buffer, Use::Shown, Use::Target);

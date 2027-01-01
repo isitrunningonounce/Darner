@@ -35,6 +35,8 @@ use crate::title::get;
 
 #[path = "screen_generated.rs"]
 mod generated;
+#[path = "markers.rs"]
+mod markers;
 #[path = "screen_over.rs"]
 mod over;
 use generated::{Engines, Generated};
@@ -373,7 +375,7 @@ impl State {
             }
             let under = || Part { texture: turned.as_ref().unwrap_or(texture), format: format_of_it, bright };
             if let Some((plain, view)) = &plain {
-                let laid = Laid { under: under(), over: None, white: chain.white };
+                let laid = Laid { under: under(), over: None, moves: None, white: chain.white };
                 target(&list, plain, true);
                 self.pass.draw(&self.device, &list, n as u32, *view, canvas, picture_is, shown, &laid, false)?;
                 target(&list, plain, false);
@@ -381,6 +383,7 @@ impl State {
             }
             barrier(&list, buffer, Use::Shown, Use::Target);
             let laid = Laid {
+                moves: None,
                 under: under(),
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
@@ -1164,6 +1167,8 @@ struct Part<'a> {
 struct Laid<'a> {
     under: Part<'a>,
     over: Option<Part<'a>>,
+    /// What its signs move by in a generated picture ([`markers`]).
+    moves: Option<&'a ID3D12Resource>,
     /// On a screen in HDR: how bright white is that nobody made for it (nits). 0: the screen is none.
     white: f32,
 }
@@ -1190,6 +1195,12 @@ impl Pass {
             D3D12_ROOT_PARAMETER1 {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_SRV,
                 Anonymous: D3D12_ROOT_PARAMETER1_0 { Descriptor: D3D12_ROOT_DESCRIPTOR1::default() },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+            },
+            // What the interface's signs move by.
+            D3D12_ROOT_PARAMETER1 {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_SRV,
+                Anonymous: D3D12_ROOT_PARAMETER1_0 { Descriptor: D3D12_ROOT_DESCRIPTOR1 { ShaderRegister: 1, ..Default::default() } },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
             },
         ];
@@ -1318,6 +1329,7 @@ impl Pass {
         const COVERED: u32 = 1;
         const UNDER_IS_PLAIN: u32 = 2;
         const OVER_IS_PLAIN: u32 = 4;
+        const MOVES: u32 = 8;
         let pipeline = self.pipeline(device, format, false)?;
         let slot = 2 * (n % IN_THE_AIR as u32);
         // SAFETY: the caller's; the slots are this list's alone.
@@ -1341,7 +1353,7 @@ impl Pass {
                 what |= UNDER_IS_PLAIN;
             }
             if let Some(over) = &laid.over {
-                what |= COVERED | if bright && !over.bright { OVER_IS_PLAIN } else { 0 };
+                what |= COVERED | if bright && !over.bright { OVER_IS_PLAIN } else { 0 } | if laid.moves.is_some() { MOVES } else { 0 };
             }
             let wanted = (self.wanted)();
             let size = canvas.picture;
@@ -1379,6 +1391,7 @@ impl Pass {
             list.SetGraphicsRootSignature(&self.signature);
             list.SetPipelineState(&pipeline);
             list.SetGraphicsRoot32BitConstants(0, constants.len() as u32, constants.as_ptr().cast(), 0);
+            list.SetGraphicsRootShaderResourceView(2, laid.moves.map_or(0, |m| m.GetGPUVirtualAddress()));
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             list.RSSetViewports(&[D3D12_VIEWPORT { Width: canvas.size[0] as f32, Height: canvas.size[1] as f32, MaxDepth: 1.0, ..Default::default() }]);
             list.RSSetScissorRects(&[RECT { right: canvas.size[0] as i32, bottom: canvas.size[1] as i32, ..Default::default() }]);

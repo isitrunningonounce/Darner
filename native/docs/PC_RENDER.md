@@ -1441,7 +1441,11 @@ the reason in the log; the other goes on only if none was named. A size a librar
 
 * Depth, movements and camera are gathered where the engine calls DLSS or FSR to make its picture as large as the screen; it does not matter which of the two. With
   `upscaler = off` the engine calls neither, so there is nothing to make pictures of: none are made, and the menu says why.
-* The interface is laid over each picture afterwards and does not go through a generator. At 3840x2160 the engine draws it into the picture unless frame generation (or Frame Warp) was on at the
+* The interface is laid over each picture afterwards and does not go through a generator. Its signs that go with the world (waypoints, what the map knows around the player)
+  would jump with the engine's own frames, so they are drawn on their way in the pictures between (`markers.rs`, `shaders/markers.hlsl`): the interface's parts are found on the
+  card, each is looked for in the one of the frame before by its size, its colours and where the camera's turn or nothing at all would have it, and half way back (at 2x) is where it is
+  drawn. What is not found again, stands still or is larger than 512 texels (the radar, a menu) lies where the engine drew it, and so does everything if more than 64 parts move. Not
+  for pictures made at the present (XeSS, Streamline). 0.36 ms on an RX 6600 for an interface of 3840x2160, and 11 MB. At 3840x2160 the engine draws it into the picture unless frame generation (or Frame Warp) was on at the
   start; turned on while the game runs, it takes the interface along until the next start, and its row in F1 says that a restart is due.
 * The window shows them at even steps by a thread of ours, for both alike, unless Streamline makes DLSS's (`streamline.rs`). AMD's own swap chain and its pacing are not used.
 * With `frame_generator = fsr` at the start Streamline is not begun: the window would be its own. Changed to that while Streamline runs, it counts from the next start.

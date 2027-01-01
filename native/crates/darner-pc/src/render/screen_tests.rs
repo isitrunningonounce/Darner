@@ -398,7 +398,18 @@ fn drawn(gpu: &Gpu, pass: &mut Pass, size: [u32; 2], format: DXGI_FORMAT, white:
 
 #[allow(clippy::too_many_arguments)]
 fn drawn_on(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, white: f32, under: &Tex, bright: bool, over: Option<&Tex>) -> Shot {
-    let size = canvas.size;
+    let laid = Laid {
+        under: Part { texture: &under.resource, format: DXGI_FORMAT(under.format as i32), bright },
+        over: over.map(|o| Part { texture: &o.resource, format: DXGI_FORMAT(o.format as i32), bright: false }),
+        moves: None,
+        white,
+    };
+    drawn_laid(gpu, pass, canvas, format, [under.title.width as u32, under.title.height], &laid)
+}
+
+/// The same of what is not the title's.
+pub(super) fn drawn_laid(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, picture: [u32; 2], laid: &Laid) -> Shot {
+    let (size, white) = (canvas.size, laid.white);
     // SAFETY: a target of the test's with its view; lists run before anything goes.
     unsafe {
         let desc = D3D12_RESOURCE_DESC1 {
@@ -424,13 +435,8 @@ fn drawn_on(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, whi
         let view = views.GetCPUDescriptorHandleForHeapStart();
         gpu.device.CreateRenderTargetView(&target, None, view);
         let mut read = None;
-        let laid = Laid {
-            under: Part { texture: &under.resource, format: DXGI_FORMAT(under.format as i32), bright },
-            over: over.map(|o| Part { texture: &o.resource, format: DXGI_FORMAT(o.format as i32), bright: false }),
-            white,
-        };
         gpu.run(|l| {
-            pass.draw(&gpu.device, l, 0, view, canvas, [under.title.width as u32, under.title.height], format, &laid, true).unwrap();
+            pass.draw(&gpu.device, l, 0, view, canvas, picture, format, laid, true).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());
         });
@@ -439,7 +445,7 @@ fn drawn_on(gpu: &Gpu, pass: &mut Pass, canvas: Canvas, format: DXGI_FORMAT, whi
     }
 }
 
-const PLAIN: Wanted = Wanted { exposure: 0.0, warmth: 0.0, lift: 0.0, scale: 1.0, at_edge: false, radar: true };
+pub(super) const PLAIN: Wanted = Wanted { exposure: 0.0, warmth: 0.0, lift: 0.0, scale: 1.0, at_edge: false, radar: true };
 
 /// The radar's corner gets smaller, larger or goes to the edge; the rest of the interface stays where it is.
 #[test]
@@ -667,7 +673,7 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
             let part = |t: &'static ID3D12Resource, format: u32, bright| Part { texture: t, format: DXGI_FORMAT(format as i32), bright };
             // (They outlive the call.)
             let lent = |t: &Tex| std::mem::transmute::<&ID3D12Resource, &'static ID3D12Resource>(&t.resource);
-            let laid = Laid { under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), white };
+            let laid = Laid { under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), moves: None, white };
             pass.draw(&gpu.device, l, 0, view, Canvas::of(SIZE, None), SIZE, FORMAT, &laid, true).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());
