@@ -1,6 +1,8 @@
 //! The engine's functions around structures for rays ([`super::super::rays`]): their memory, their sizes, those of the game's files, and what
 //! builds, copies and unpacks them.
-use super::super::rays::Inputs;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed as Loose};
+
+use super::super::{rays::Inputs, rt_budget};
 use crate::panels::console::{self, Console};
 use super::*;
 
@@ -190,7 +192,22 @@ impl State {
             if record == 0 {
                 self.r.why("a structure of a file without its geometry");
             }
-            let at = if record == 0 || !rays.on() { None } else { rays.take_of_file(record + 0x28) };
+            let allocation = if record == 0 || !rays.on() { None } else { rays.take_file_sized(record + 0x28) };
+            if rt_budget::enabled() && let Some((_, bytes)) = allocation {
+                // The checked title resets this word before each new batch.
+                // Only lower a recognized cap. A concurrent reservation can
+                // finish; never roll back the title's count or its entry.
+                let cap = AtomicU32::from_ptr((self.base + place::FILES_NEW_MOST) as *mut u32);
+                let normal = NEW_FILES.load(Loose);
+                let limit = cap.load(Loose);
+                if (limit == normal || limit == 2 * normal) && rt_budget::reached(bytes, limit > normal) {
+                    let used = AtomicU32::from_ptr((self.base + place::FILES_NEW) as *mut u32).load(Loose);
+                    if used > 0 && used < limit {
+                        let _ = cap.compare_exchange(limit, used, Loose, Loose);
+                    }
+                }
+            }
+            let at = allocation.map(|(address, _)| address);
             put(entry + 0x20, at.unwrap_or(0));
             if at.is_none() {
                 put(entry + 0x18, 0u64);
@@ -293,6 +310,16 @@ pub(super) fn hooks() -> Vec<Hook> {
     }
 }
 
+/// How many structures of files may be new in a frame while the player plays, as the engine's code has it by now ([`new_files_of`]).
+static NEW_FILES: AtomicU32 = AtomicU32::new(0);
+
+/// The number in that code (`shl eax, n`, `add eax, 1 << n`: with `eax` 1, while a place loads, twice as many). `None`: it is other code.
+fn new_files_of(code: [u8; 8]) -> Option<u32> {
+    let [0xC1, 0xE0, by, 0x05, number @ ..] = code else { return None };
+    let number = u32::from_le_bytes(number);
+    (1u32.checked_shl(by.into()) == Some(number)).then_some(number)
+}
+
 /// Fewer structures of files may be new in a frame ([`place::FILES_NEW_FIT`]). Where a mod changed that already, its number stays.
 ///
 /// # Safety
@@ -330,6 +357,24 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
             .and_then(|()| darner_loader::patch(base + place::ROOM, &place::ROOM_SMALL, &place::ROOM_LARGE))
             .map_err(|e| format!("how much memory structures may take: {e}"))?;
         fewer_new_files(base + place::FILES_NEW_FIT, console::current());
+        if rt_budget::selected() && std::env::var("DARNER_RDNA2_BLAS_PACING").as_deref() != Ok("0") {
+            // The stock title publishes the computed limit via mov [rip+disp32],eax.
+            // Do not adjust a count unless the destination and the reader's
+            // compare against FILES_NEW_MOST both match this title build.
+            let compute = base + place::FILES_NEW_FIT;
+            let writer = compute + 15;
+            let reader = base + 0x29_302A;
+            if let Some(normal) = new_files_of(get(compute))
+                && get::<[u8; 2]>(writer) == [0x89, 0x05]
+                && writer + 6 + get::<u32>(writer + 2) as usize == base + place::FILES_NEW_MOST
+                && get::<[u8; 14]>(reader) == [0x8b, 0x05, 0xb8, 0xa8, 0x17, 0x08, 0x3b, 0x05, 0xd2, 0xa8, 0x17, 0x08, 0x0f, 0x83]
+            {
+                NEW_FILES.store(normal, Loose);
+                rt_budget::enable();
+            } else {
+                tracing::warn!("PC renderer: unknown file limit access, keeping stock scheduling");
+            }
+        }
         darner_loader::call_site(base + place::BYTES_COPIED, &place::BYTES_COPIED_CALL, bytes_copied as *const () as usize)
             .map_err(|e| format!("the copy of a file's structure: {e}"))
     }
@@ -347,6 +392,16 @@ mod tests {
         // SAFETY: bytes of the test's own, which are no code to anybody.
         let changed = unsafe { fewer_new_files(code.as_mut_ptr() as usize, console) };
         (changed, code)
+    }
+
+    /// What paces them by their bytes has to know the number, whoever changed it.
+    #[test]
+    fn the_number_of_new_structures_is_read_from_the_code() {
+        assert_eq!(new_files_of(place::FILES_NEW_FIT_MANY), Some(256));
+        assert_eq!([Console::SeriesS, Console::SeriesX].map(|c| new_files_of(new_files(place::FILES_NEW_FIT_MANY, c).1)), [Some(32), Some(64)]);
+        for other in [[0xC1, 0xE0, 8, 5, 0, 2, 0, 0], [0xC1, 0xE0, 40, 5, 0, 1, 0, 0], [0x90, 0xE0, 8, 5, 0, 1, 0, 0]] {
+            assert_eq!(new_files_of(other), None);
+        }
     }
 
     #[test]

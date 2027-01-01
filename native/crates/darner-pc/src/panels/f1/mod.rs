@@ -144,7 +144,7 @@ fn set_menu_open(open: bool) {
 
 /// Whether a card with so many bytes of its own is too small for what the larger console shows: one of 8 GB or less. (As in Darner's
 /// `darner_gpu::smallcard`. 0: nobody knows.)
-fn small_card(memory: u64) -> bool {
+pub(crate) fn small_card(memory: u64) -> bool {
     const MOST: u64 = (8 * 1024 + 512) << 20;
     (1..=MOST).contains(&memory)
 }

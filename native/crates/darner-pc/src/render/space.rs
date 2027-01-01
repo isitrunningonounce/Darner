@@ -77,6 +77,12 @@ const KEPT: u64 = 300;
 const LOW: usize = (32 << 20) / GRANULE as usize;
 /// ... and up to 48 MiB of empty heaps stay for reuse.
 const SPARE: u64 = 48 << 20;
+
+// Keep ahead-of-need production below the idle reserve, otherwise the
+// worker would immediately replace the heaps just retired.
+fn ahead_low() -> usize {
+    if super::rt_budget::reclaiming() { (8 << 20) / GRANULE as usize } else { LOW }
+}
 /// The most blocks of the title's memory that the card is shown.
 const SHOWS: usize = 4096;
 /// How much is taken at the most until two kinds of memory lie in a row.
@@ -213,6 +219,8 @@ struct Backing {
     heaps: Vec<Tiles>,
     /// Numbers of heaps that are gone.
     vacant: BTreeSet<u32>,
+    // Heap numbers with at least one live tile and one available tile.
+    partial: BTreeSet<u32>,
     /// Heaps whose last granule went, in which frame and when.
     empty: VecDeque<(u64, u32, Instant)>,
     /// Heaps nothing leads to any more once the queue has come so far.
@@ -682,6 +690,7 @@ impl Space {
                 second,
                 heaps: Vec::new(),
                 vacant: BTreeSet::new(),
+                partial: BTreeSet::new(),
                 empty: VecDeque::new(),
                 gone: VecDeque::new(),
                 shown: HashMap::new(),
@@ -1462,8 +1471,12 @@ impl Space {
             if let Some(tile) = b.places.remove(&g) {
                 let heap = &mut b.heaps[tile.0 as usize];
                 heap.used -= 1;
+                let opened = heap.used as usize + 1 == heap.shows.len();
                 if heap.used == 0 {
+                    b.partial.remove(&tile.0);
                     b.empty.push_back((now, tile.0, Instant::now()));
+                } else if opened {
+                    b.partial.insert(tile.0);
                 }
                 // Its old place in the window still shows the tile until the address is used again: nothing reads there.
                 self.set_granule(g, 0);
@@ -1481,7 +1494,7 @@ impl Space {
         }
         self.heaps_go(&mut b, now);
         if self.worker.load(Acquire) {
-            let to_do = b.free.len() < LOW || b.gone.front().is_some_and(|(sent, _)| *sent <= self.mapper.done());
+            let to_do = b.free.len() < ahead_low() || b.gone.front().is_some_and(|(sent, _)| *sent <= self.mapper.done());
             drop(b);
             if to_do {
                 self.called.notify_one();
@@ -1511,7 +1524,7 @@ impl Space {
         let (gone, more) = {
             let mut b = self.lock();
             loop {
-                let (gone, more) = (self.past(&mut b), b.free.len() < LOW);
+                let (gone, more) = (self.past(&mut b), b.free.len() < ahead_low());
                 if more || !gone.is_empty() {
                     break (gone, more);
                 }
@@ -1563,8 +1576,11 @@ impl Space {
         let (mut going, mut spared) = (Vec::new(), Vec::new());
         // (Counted once: there are thousands of heaps, and hundreds can run empty in one frame.)
         let mut empty = None;
+        let reclaim = super::rt_budget::reclaiming();
+        let limit = if reclaim { (16 << 20) / self.dealt } else { u64::MAX };
         while let Some(&(since, n, at)) = b.empty.front()
-            && (since + KEPT <= now || card::is_done_with(at))
+            && (going.len() as u64) < limit
+            && (reclaim || since + KEPT <= now || card::is_done_with(at))
         {
             b.empty.pop_front();
             // (Used again since: if it ran empty again, that is written down behind this one.)
@@ -1572,7 +1588,8 @@ impl Space {
                 continue;
             }
             let empty = empty.get_or_insert_with(|| b.heaps.iter().filter(|t| idle(t)).count());
-            if excess_heaps(*empty, self.dealt) == 0 {
+            let keep = if reclaim { *empty as u64 * self.dealt <= 12 << 20 } else { excess_heaps(*empty, self.dealt) == 0 };
+            if keep {
                 spared.push((now, n, Instant::now()));
                 continue;
             }
@@ -1633,8 +1650,21 @@ impl Space {
                         slow::spent(On::Heaps, hurry.elapsed());
                     }
                     // (The first ones first: the heaps behind them run empty.)
-                    let tile = b.free.pop_first().ok_or("no tile")?;
-                    b.heaps[tile.0 as usize].used += 1;
+                    // Prefer holes under pressure, without moving live mappings.
+                    let first = b.free.first().copied().ok_or("no tile")?;
+                    let tile = if (card::short() || super::rt_budget::reclaiming()) && b.heaps[first.0 as usize].used == 0
+                        && let Some(&n) = b.partial.first()
+                    {
+                        b.free.range((n, 0)..=(n, u32::MAX)).next().copied().unwrap_or(first)
+                    } else { first };
+                    b.free.remove(&tile);
+                    let heap = &mut b.heaps[tile.0 as usize];
+                    heap.used += 1;
+                    if heap.used as usize == heap.shows.len() {
+                        b.partial.remove(&tile.0);
+                    } else if heap.used == 1 {
+                        b.partial.insert(tile.0);
+                    }
                     b.places.insert(g, tile);
                 }
                 runs.add(g / PER, 0, (g % PER) as u32, b.places[&g]);
@@ -1655,7 +1685,7 @@ impl Space {
             }
         }
         self.map(b, runs.0)?;
-        if b.free.len() < LOW && self.worker.load(Acquire) {
+        if b.free.len() < ahead_low() && self.worker.load(Acquire) {
             self.called.notify_one();
         }
         self.counts.backed.fetch_add(fresh.len() as u64 * GRANULE, Relaxed);

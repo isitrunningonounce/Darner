@@ -196,7 +196,9 @@ static IS_SHORT: AtomicBool = AtomicBool::new(false);
 
 /// A frame ended: whether the card's memory is short is looked at anew.
 pub(super) fn look() {
-    IS_SHORT.store(memory_to_fill().is_some_and(|[used, room]| used + limit::SHORT > room), Relaxed);
+    let sample = memory_to_fill();
+    super::rt_budget::frame(sample);
+    IS_SHORT.store(sample.is_some_and(|[used, room]| used + limit::SHORT > room), Relaxed);
 }
 
 /// Whether the card's memory is short: what is only kept for the next one who might want it goes back at once then.

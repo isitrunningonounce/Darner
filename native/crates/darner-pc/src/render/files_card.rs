@@ -905,6 +905,9 @@ impl Card {
     /// with others.
     fn take(&self, kind: usize, bytes: u64, of: &Weak<Tex>, moves: Option<Moves>) -> Result<Option<(ID3D12Heap, Place)>, String> {
         let bytes = bytes.max(1).next_multiple_of(STEP[kind]);
+        if moves.is_none() {
+            super::rt_budget::requested(bytes);
+        }
         let size = self.size[kind].max(bytes);
         let since = if let Some(Moves::Away(since)) = moves { since } else { None };
         // (One of a texture's own size has no room for others.)
@@ -1101,7 +1104,8 @@ impl Card {
             if turned {
                 continue;
             }
-            let most = if short { 3 } else { 1 } * usual;
+            let burst = super::rt_budget::transitioning();
+            let most = if short && !burst { 3 } else { 1 } * usual;
             let least = (2 * usual).max(all / if short { 16 } else { 8 });
             // (What is in the ones that are chosen here takes the others' free stretches, one after the other.)
             let (mut chosen, mut promised) = (0, BTreeMap::new());
@@ -1113,7 +1117,7 @@ impl Card {
                 let Some(h) = &heaps[n] else { continue };
                 // (Some is lost where the others have it in short stretches.)
                 let fits = free >= least && h.used <= h.bytes / 4 * 3 && h.used + h.used / 4 <= free.saturating_sub(h.bytes - h.used);
-                if !fits || promised.contains_key(&n) {
+                if !fits || promised.contains_key(&n) || (burst && h.used > h.bytes / 4) {
                     continue;
                 }
                 if tries == 0 || closing + h.bytes > most || chosen > 0 && chosen + h.bytes > usual {
@@ -1402,14 +1406,30 @@ impl Card {
         let bytes = bytes.max(1);
         let (chunk_bytes, large) = Self::snapshot_chunk_for(bytes);
         let mut state = lock(&self.snapshots.state);
+        // Leave idle RAM chunks available to the trim worker. Reopen one
+        // only if no live chunk fits, before asking for new backing.
         let mut found = None;
-        for (&id, c) in state.chunks.iter_mut() {
-            if !large
+        if !large {
+            let mut idle = None;
+            for (&id, c) in state.chunks.iter_mut() {
+                if c.used == 0 {
+                    if c.chunk.bytes >= bytes && idle.is_none() {
+                        idle = Some(id);
+                    }
+                    continue;
+                }
+                if let Some(at) = c.free.take_aligned(bytes, PLACEMENT) {
+                    c.used += bytes;
+                    found = Some((id, at, c.chunk.clone()));
+                    break;
+                }
+            }
+            if found.is_none() && let Some(id) = idle
+                && let Some(c) = state.chunks.get_mut(&id)
                 && let Some(at) = c.free.take_aligned(bytes, PLACEMENT)
             {
                 c.used += bytes;
                 found = Some((id, at, c.chunk.clone()));
-                break;
             }
         }
         if let Some((chunk_id, offset, chunk)) = found {
@@ -2158,7 +2178,7 @@ impl Worker {
     fn tidy(card: &Card) {
         let mut gone = Vec::new();
         if !card.keep_heaps.load(Relaxed) {
-            let (short, came) = (card.short.load(Relaxed), card.came());
+            let (short, came) = (card.short.load(Relaxed) || super::rt_budget::reclaiming(), card.came());
             // (While the textures move into new heaps none of the old ones stays.)
             let moving = card.moving().is_some();
             for (kind, heaps) in lock(&card.heaps).iter_mut().enumerate() {
