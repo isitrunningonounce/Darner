@@ -252,10 +252,29 @@ mod typed_folder_tests {
 
 // ---------------------------------------------------------------- the lists
 
+/// Who plays the save picked in IMPORT SAVE's list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum For {
+    /// Who plays now: it takes the place of their own.
+    Player,
+    /// The community profile (`crate::player::import_for_community`): the player's own stays as it is.
+    Community,
+}
+
+impl For {
+    /// The texts of its list: the title, what it does, and what the first Enter asks.
+    fn texts(self) -> [&'static str; 3] {
+        match self {
+            For::Player => ["look.import_save.title", "look.import_save.pick_about", "look.import_save.again"],
+            For::Community => ["look.community.label", "look.community.pick_about", "look.community.again"],
+        }
+    }
+}
+
 /// A list shown in place of the tab's rows: IMPORT SAVE's saves, or what AUTO-DETECT changed.
 pub(super) enum List {
     /// The saves in `Saves`, then BACK; Enter twice on one imports it.
-    Import { names: Vec<String>, at: usize, armed: bool },
+    Import { names: Vec<String>, at: usize, armed: bool, who: For },
     Auto(AutoDone),
     /// KEYBIND PRESETS (`super::keybinds`).
     Keybinds(super::keybinds::Page),
@@ -289,7 +308,7 @@ impl List {
     fn point(&mut self, row: usize) -> Option<bool> {
         let (at, armed) = match self {
             // (Without a save its line says so, and only BACK is one to pick.)
-            List::Import { names, at, armed } if row <= names.len().max(1) && !(names.is_empty() && row == 0) => (at, Some(armed)),
+            List::Import { names, at, armed, .. } if row <= names.len().max(1) && !(names.is_empty() && row == 0) => (at, Some(armed)),
             List::Auto(done) if row < done.len() => (&mut done.at, None),
             List::Keybinds(page) => return page.point(row),
             _ => return None,
@@ -344,7 +363,8 @@ fn without_add_ons(s: &State) -> String {
 pub(super) fn list_view(s: &State) -> Option<ListView> {
     let guard = list();
     match guard.as_ref()? {
-        List::Import { names, at, .. } => {
+        List::Import { names, at, who, .. } => {
+            let [title, about, _] = who.texts();
             let mut rows: Vec<(String, String)> = names.iter().map(|n| (n.clone(), String::new())).collect();
             if names.is_empty() {
                 rows.push((t("look.import_save.none").to_owned(), String::new()));
@@ -352,11 +372,11 @@ pub(super) fn list_view(s: &State) -> Option<ListView> {
             let back = rows.len();
             rows.push((t("look.list.back").to_owned(), String::new()));
             Some(ListView {
-                title: t("look.import_save.title").to_owned(),
+                title: t(title).to_owned(),
                 rows,
                 picked: if names.is_empty() { back } else { *at },
-                about_title: t("look.import_save.title").to_owned(),
-                about: format!("{}{}", t("look.import_save.pick_about"), without_add_ons(s)),
+                about_title: t(title).to_owned(),
+                about: format!("{}{}", t(about), without_add_ons(s)),
             })
         }
         List::Auto(done) => {
@@ -414,7 +434,7 @@ pub(super) fn list_act(s: &mut State, act: u32) {
     }
     match open {
         List::Keybinds(_) => {}
-        List::Import { names, at, armed } => {
+        List::Import { names, at, armed, who } => {
             let n = names.len() + 1;
             if names.is_empty() {
                 if act & CONFIRM != 0 {
@@ -430,12 +450,16 @@ pub(super) fn list_act(s: &mut State, act: u32) {
                     *guard = None;
                 } else if !*armed {
                     *armed = true;
-                    say(s, t("look.import_save.again"));
+                    let [.., again] = who.texts();
+                    say(s, t(again));
                 } else {
-                    let name = names[*at].clone();
+                    let (name, who) = (names[*at].clone(), *who);
                     *armed = false;
                     drop(guard);
-                    import_save(s, &name);
+                    match who {
+                        For::Player => import_save(s, &name),
+                        For::Community => import_for_community(s, &name),
+                    }
                 }
             }
         }
@@ -549,19 +573,19 @@ pub(super) fn export_save(s: &mut State) {
     }
 }
 
-/// IMPORT SAVE: the list of the saves in `Saves`, newest first.
-pub(super) fn open_import(s: &mut State) {
+/// IMPORT SAVE: the list of the saves in `Saves`, newest first, for `who` to play.
+pub(super) fn open_import(s: &mut State, who: For) {
     let Some(share) = crate::panels::f1::base::save_share::share() else {
         say(s, t("look.save_folders_unknown"));
         return;
     };
-    *list() = Some(List::Import { names: crate::panels::f1::base::save_share::exports(&share), at: 0, armed: false });
+    *list() = Some(List::Import { names: crate::panels::f1::base::save_share::exports(&share), at: 0, armed: false, who });
 }
 
 /// IMPORT SAVE's list with these saves.
 #[cfg(test)]
-pub(super) fn open_import_of(names: &[&str]) {
-    *list() = Some(List::Import { names: names.iter().map(|&name| name.to_owned()).collect(), at: 0, armed: false });
+pub(super) fn open_import_of(names: &[&str], who: For) {
+    *list() = Some(List::Import { names: names.iter().map(|&name| name.to_owned()).collect(), at: 0, armed: false, who });
 }
 
 /// KEYBIND PRESETS: the list of the presets in `<Darner folder>\keybinds`.
@@ -586,6 +610,21 @@ fn import_save(s: &mut State, name: &str) {
     if !super::extra::restart() {
         say(s, t("look.import_save.restart_failed"));
     }
+}
+
+/// Has the save `name` wait for the community profile, and starts the game again as that one.
+fn import_for_community(s: &mut State, name: &str) {
+    let note = match crate::player::import_for_community(name) {
+        // (Back here only if it failed.)
+        Ok(Some(profile)) if super::extra::restart_as_profile(&profile.id) => return,
+        Ok(Some(_)) => "look.import_save.restart_failed",
+        Ok(None) => "look.community.full",
+        Err(e) => {
+            tracing::info!("settings       menu: {name} not taken for the community profile ({e})");
+            why_failed(&e, "look.import_save.no_save_in_zip", "look.import_save.invalid")
+        }
+    };
+    say(s, t(note));
 }
 
 /// SAVE FOR NEXT START: every setting written to its files now (they are also written as they
@@ -1090,6 +1129,7 @@ pub(super) fn list_clicks() {
         names,
         at: 0,
         armed: false,
+        who: For::Player,
     };
     *list() = Some(import((0..40).map(|i| i.to_string()).collect()));
     mouse::wheel(-240);

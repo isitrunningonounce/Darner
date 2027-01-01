@@ -354,6 +354,29 @@ fn unzip(bytes: &[u8], to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Copies the game's settings of the profile in `from` to the one in `to`, if that has none.
+pub(super) fn settings_too(from: &Path, to: &Path) -> io::Result<()> {
+    let containers = Path::new(NEEDED).join(USER).join(SCID);
+    let profile = to;
+    let (from, to) = (from.join(&containers), to.join(&containers));
+    let settings = |folder: &Path| -> io::Result<Vec<PathBuf>> {
+        let all = if folder.is_dir() { folders(folder)? } else { Vec::new() };
+        Ok(all.into_iter().filter(|f| f.file_name().is_some_and(|name| is_settings(&name.to_string_lossy()))).collect())
+    };
+    if !settings(&to)?.is_empty() {
+        return Ok(());
+    }
+    for container in settings(&from)? {
+        std::fs::create_dir_all(&to)?;
+        // Whole under its name or not there: the game takes a container without a whole version for a broken one.
+        let scratch = Scratch::new_in(profile, "settings-")?;
+        let copy = scratch.path().join("copy");
+        copy_dir(&container, &copy, true)?;
+        rename(&copy, &to.join(container.file_name().unwrap_or_default()))?;
+    }
+    Ok(())
+}
+
 /// Stages the save `name` of `share` (a zip, or a save folder) to be put in
 /// place at the next start ([`start`]).
 pub fn stage(data: &Path, share: &Path, name: &str) -> io::Result<()> {
@@ -522,6 +545,13 @@ fn has_file(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|e| e.file_type().is_ok_and(|t| if t.is_dir() { has_file(&e.path()) } else { true })))
 }
 
+/// Whether there is a file in a folder that [`export`] takes: the game's settings alone are no save to keep.
+fn has_progress(dir: &Path) -> bool {
+    let counts = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| if t.is_dir() { !is_settings(&e.file_name().to_string_lossy()) && has_progress(&e.path()) } else { true });
+    // (What cannot be read may be one.)
+    std::fs::read_dir(dir).map_or_else(|e| e.kind() != io::ErrorKind::NotFound, |mut all| all.any(|e| e.map_or(true, |e| counts(&e))))
+}
+
 /// Whether an import waits for the next start. (Empty folders of one that was put in place are none.)
 pub fn staged(data: &Path) -> bool {
     has_file(&data.join(PENDING).join(NEEDED))
@@ -562,7 +592,7 @@ pub fn apply(data: &Path, share: &Path, stamp: &str) -> io::Result<Option<PathBu
     }
 
     let name = format!("backup before import {stamp}");
-    let backup = if data.join(NEEDED).is_dir() {
+    let backup = if data.join(NEEDED).is_dir() && PARTS.iter().any(|part| has_progress(&data.join(part))) {
         match export(data, share, &name) {
             Ok(to) => Some(to),
             // (A game folder that cannot be written, such as one under Program Files.)

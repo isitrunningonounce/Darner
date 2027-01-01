@@ -340,7 +340,8 @@ other one in `profiles/<id>`. `DARNER_PROFILE` names the one that plays; with mo
 program, or one put there; it waits in `import-pending` and is put in place at the next start, before the game asks for saves. What it replaces is zipped
 first, nothing that is there is written over, and if a step fails everything is as it was. (Windows gives no folder another name while anybody has a
 file in it open, as a virus scanner has new ones for a moment: each step waits up to three seconds for that.) A notice over the picture says how it
-went. The game's own settings are in no such zip. **Logs**: the
+went. The game's own settings are in no such zip. A save another player shared can wait for a profile of its own instead, `p999` ("Community"), which is
+made for the first one and starts next with the game's settings of who played: the player's own save stays as it is. **Logs**: the
 logs, `settings.ini`, `crashes.log` and `bindings.ini` in a new zip in Darner's `logs`, without the player's name in paths.
 
 **Bug bundle** (`src/bug_bundle.rs`): Ctrl+F12 or the row under Folders writes `darner-bug-bundle-<date>.zip` beside the log zip: the picture
