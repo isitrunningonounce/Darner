@@ -63,17 +63,47 @@ const LOOKED: u64 = 4096;
 /// Entries of a table whose layout does not say how many it has.
 const UNSAID: u32 = 64;
 
+/// One compute list's GPU completion token for writing a `beside` texture.
+/// Signaled exclusively by the compute queue that executes that list (or on the CPU if the list is wasted/lost).
+pub(crate) struct BesideWrite {
+    pub(crate) fence: ID3D12Fence,
+    pub(crate) value: u64,
+    pool: std::sync::Weak<Mutex<Vec<(ID3D12Fence, u64)>>>,
+}
+
+// SAFETY: ID3D12Fence is free-threaded.
+unsafe impl Send for BesideWrite {}
+// SAFETY: as above.
+unsafe impl Sync for BesideWrite {}
+
+impl BesideWrite {
+    pub(crate) fn new(fence: ID3D12Fence, value: u64, pool: std::sync::Weak<Mutex<Vec<(ID3D12Fence, u64)>>>) -> Arc<BesideWrite> {
+        Arc::new(BesideWrite { fence, value, pool })
+    }
+}
+
+impl Drop for BesideWrite {
+    fn drop(&mut self) {
+        if let Some(pool) = self.pool.upgrade() {
+            let mut p = pool.lock().unwrap_or_else(|e| e.into_inner());
+            if p.len() < 32 {
+                p.push((self.fence.clone(), self.value));
+            }
+        }
+    }
+}
+
 /// Cross-queue synchronization carried by a command list for texture relocations (`Recorder::move_pictures`).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MoveSync {
     /// Non-zero on a graphics list that copies relocated textures: queue 0 signals `moves_fence` to this epoch after executing it.
     pub(crate) move_epoch: u64,
-    /// On a graphics `move_pictures` list: wait for compute queues that wrote a `beside` texture before copying it back onto the card.
-    pub(crate) waits_compute: bool,
+    /// On a graphics `move_pictures` list: exact compute-list fences to wait for before copying returned `beside` textures back onto the card.
+    pub(crate) wait_beside_writes: Vec<Arc<BesideWrite>>,
     /// On a compute list: wait on `moves_fence` up to this epoch before executing (covers any texture relocated back onto the card before this list closed).
     pub(crate) after_move: u64,
-    /// On a compute list: signal the queue's `beside_written` fence after executing because this list wrote a `beside` texture.
-    pub(crate) wrote_beside: bool,
+    /// On a compute list: exclusive fence signaled after executing (or on CPU if wasted) because this list wrote one or more `beside` textures.
+    pub(crate) beside_write: Option<Arc<BesideWrite>>,
 }
 
 /// A list of ours that is being recorded.
@@ -176,6 +206,14 @@ pub(crate) trait Lists: Send + Sync {
     }
     /// `true` if `epoch` was lost/wasted before executing on the GPU (consuming the lost mark).
     fn move_lost(&self, _epoch: u64) -> bool {
+        false
+    }
+    /// Reserves an exclusive fence token for a closing compute list that wrote a `beside` texture.
+    fn reserve_beside_write(&self) -> Option<Arc<BesideWrite>> {
+        None
+    }
+    /// `true` if any compute command list is currently open for recording (opened and not yet sent or wasted).
+    fn has_open_compute(&self) -> bool {
         false
     }
 }
@@ -999,7 +1037,15 @@ impl Recorder {
             }
             self.tracker.emit_offload(&open.list, self.offload.as_mut());
             if self.compute_queue {
-                open.sync.wrote_beside |= self.tracker.take_wrote_beside();
+                let wrote_beside = self.tracker.take_wrote_beside();
+                if !wrote_beside.is_empty()
+                    && let Some(write) = r.lists.reserve_beside_write()
+                {
+                    for t in &wrote_beside {
+                        t.record_compute_write(write.clone());
+                    }
+                    open.sync.beside_write = Some(write);
+                }
                 open.sync.after_move = r.lists.move_epoch();
                 if !read.is_empty() {
                     self.flush_offload();

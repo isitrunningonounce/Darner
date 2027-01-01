@@ -469,7 +469,16 @@ impl Recorder {
     /// See [`Self::begin`].
     pub(crate) unsafe fn move_pictures(&mut self, full: Option<u32>) {
         self.finish_moved_pictures();
-        let these = self.r.textures.moves(full);
+        let can_return = !self.r.lists.has_open_compute();
+        let mut these = self.r.textures.moves(full);
+        if !can_return {
+            // Defer `beside -> card` returns by a frame if any compute list is still open for recording:
+            // that guarantees (1) every compute list that wrote a `beside` texture has closed and stamped
+            // its `BesideWrite` fence onto the texture, and (2) every compute list that closes later and
+            // sees `after_move == epoch` was opened after `frame_ends()`, so no graphics list in front of
+            // this move list on queue 0 can wait on it.
+            these.retain(|(_, t)| !t.beside);
+        }
         if these.is_empty() {
             return;
         }
@@ -483,8 +492,7 @@ impl Recorder {
         unsafe { self.barriers() };
         self.mark(clock::COPIES, || "pictures that lie elsewhere from now on".into());
         let r = self.shared();
-        let epoch = r.lists.reserve_move();
-        let mut waits_compute = false;
+        let mut wait_beside_writes = Vec::new();
         let mut returning = Vec::new();
         let mut going_beside = Vec::new();
         for (object, old) in these {
@@ -496,8 +504,8 @@ impl Recorder {
                 }
             };
             let last = old.used.last();
-            if old.beside && old.wrote_by_compute() {
-                waits_compute = true;
+            if old.beside {
+                wait_beside_writes.extend(old.take_compute_writes());
             }
             let whole = Range::whole(&old);
             self.tracker.visit_for_move(&old, whole, false);
@@ -526,13 +534,17 @@ impl Recorder {
             self.end();
             return;
         }
+        let epoch = r.lists.reserve_move();
         if let Some(open) = &mut self.open {
             open.sync.move_epoch = epoch;
-            open.sync.waits_compute = waits_compute;
+            open.sync.wait_beside_writes = wait_beside_writes;
         }
         // Close and send the copy list before publishing returning textures or deferring going-beside swaps.
         self.end();
         if !returning.is_empty() {
+            // Safe to publish for subsequent compute lists because `can_return` verified no compute list was
+            // open when `frame_ends()` entered: any compute list observing `epoch` was opened after this
+            // frame ended, so no graphics list ahead of the move list on queue 0 can wait on it.
             r.lists.publish_move(epoch);
             let mut moved = HashMap::new();
             for (object, old, new) in returning {

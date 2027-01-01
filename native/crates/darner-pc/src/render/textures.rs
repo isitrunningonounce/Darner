@@ -184,8 +184,9 @@ pub(crate) struct Tex {
     pub(super) used: stale::Used,
     /// It lies in the PC's own memory ([`Textures::moves`]).
     pub(crate) beside: bool,
-    /// A compute queue wrote this texture while it lay beside the card.
-    by_compute: AtomicBool,
+    /// Compute lists that wrote this texture while it lay beside the card (fast-path checked via `has_compute_writes`).
+    has_compute_writes: AtomicBool,
+    compute_writes: Mutex<Vec<Arc<super::recorder::BesideWrite>>>,
     /// How often it came back from there.
     back: u32,
     /// Another one has its place.
@@ -230,14 +231,25 @@ impl Tex {
         }
     }
 
-    #[inline]
-    pub(super) fn mark_compute_write(&self) {
-        self.by_compute.store(true, Relaxed);
+    pub(super) fn record_compute_write(&self, write: Arc<super::recorder::BesideWrite>) {
+        let mut writes = self.compute_writes.lock().unwrap_or_else(|e| e.into_inner());
+        writes.retain(|existing| {
+            // SAFETY: plain query of our own fence.
+            let done = unsafe { existing.fence.GetCompletedValue() };
+            done != u64::MAX && done < existing.value
+        });
+        writes.push(write);
+        self.has_compute_writes.store(true, Release);
     }
 
-    #[inline]
-    pub(super) fn wrote_by_compute(&self) -> bool {
-        self.by_compute.load(Relaxed)
+    pub(super) fn take_compute_writes(&self) -> Vec<Arc<super::recorder::BesideWrite>> {
+        if !self.has_compute_writes.load(Acquire) {
+            return Vec::new();
+        }
+        let mut writes = self.compute_writes.lock().unwrap_or_else(|e| e.into_inner());
+        let out = std::mem::take(&mut *writes);
+        self.has_compute_writes.store(false, Release);
+        out
     }
 
     /// All that has memory of its own.
@@ -731,7 +743,7 @@ impl Textures {
                 let _ = unsafe { r.SetName(&name) };
             }
         }
-        Ok(Tex { resource, rest: rest(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), beside, by_compute: AtomicBool::new(false), back: 0, left: AtomicBool::new(false), let_go: AtomicBool::new(false) })
+        Ok(Tex { resource, rest: rest(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), beside, has_compute_writes: AtomicBool::new(false), compute_writes: Mutex::new(Vec::new()), back: 0, left: AtomicBool::new(false), let_go: AtomicBool::new(false) })
     }
 
     /// Which are to lie elsewhere from this frame's end on, and their objects: those beside the card that something was done with since they lie there,
