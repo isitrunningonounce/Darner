@@ -2,7 +2,8 @@
 // is now; the road that comes out from under a car driving on is nearer by then than the car, so it was before it, for the library, and is drawn with
 // the car's back on it. What stands still was where the two cameras say; what moved otherwise by its movement keeps its depth.
 // A shadow under a car lies on the road and has the road's movement, but goes with the car: by that movement it is drawn once more behind it. So where
-// the picture before does not fit by the road's movement, and does by that of what drives above the place, the place gets the latter.
+// the picture before does not fit by the road's movement, and does by that of what drives above the place or above and beside it, the place gets the
+// latter.
 // Compiled: dxc -T cs_6_0 -E main -Fo earlier_depth.dxil earlier_depth.hlsl
 cbuffer Frame : register(b0) {
     row_major float4x4 to_earlier;
@@ -68,22 +69,54 @@ void main(uint3 id : SV_DispatchThreadID) {
     float2 moved = moves(vector_here);
     if (!still || shown.x == 0 || length(moved) < 2)
         return;
-    float road = differs(uv, moved);
-    if (road < 0.05)
+    // (What was not on the picture before cannot be compared with it.)
+    float2 from = uv + moved / float2(size);
+    if (any(from < 0) || any(from >= 1))
         return;
-    // What drives is above its shadow: up to a fifth of the picture.
-    for (int i = 1; i <= 20; i++) {
-        float2 up = uv - float2(0, i * 0.01);
-        if (up.y < 0)
-            return;
-        float there = depth_in.Load(int3(up * float2(size), 0)), unused;
-        if (stands_still(up, there, unused))
-            continue;
-        float2 its = raw(up);
-        if (differs(uv, moves(its)) < 0.4 * road) {
-            depth_out[id.xy] = depth;
-            vectors_out[id.xy] = its;
+    // A shadow comes or goes: one of the two is much darker. Stains of a road, its blur and the picture's darker rim are not that.
+    // Or it ends within the way the road makes: what is still in it by both pictures is in it by the car's.
+    float2 both = 0;
+    float next = 0, midway = 0, here_before = 0, midway_before = 0;
+    float2 half_way = uv + moved * 0.5 / float2(size);
+    float2 on = uv - moved / float2(size);
+    for (int b = -1; b <= 1; b += 2)
+        for (int a = -1; a <= 1; a += 2) {
+            float2 off = float2(a, b) * 2 / float2(size);
+            both += float2(light(picture, uv + off), light(before, from + off));
+            next += light(picture, on + off);
+            midway += light(picture, half_way + off);
+            here_before += light(before, uv + off);
+            midway_before += light(before, half_way + off);
         }
+    bool comes = min(both.x, both.y) <= 0.7 * max(both.x, both.y);
+    // (It was dark at this place of the picture before, too: the edge of a lamp's light on the road was not there.)
+    bool ends = max(both.x, here_before) <= 0.7 * next;
+    // Or it is lit, and would lie in the shadow half a frame ago.
+    bool lands = max(midway, midway_before) <= 0.7 * both.x;
+    if (!comes && !ends && !lands)
         return;
+    // (By the light there is: at night a little is much.)
+    float road = max(differs(uv, moved), (ends || lands ? 0.64 : 0.1) * max(both.x, next) / 4);
+    // What drives is above its shadow, or, where that is wider or falls to a side, above and beside it: up to a fifth of the picture.
+    // The way up first, then further and further to both sides; what fits best counts.
+    static const float LEANS[5] = { 0, -0.6, 0.6, -1.5, 1.5 };
+    float best = 0.4 * road;
+    for (int l = 0; l < 5; l++) {
+        for (int i = 1; i <= 20; i++) {
+            float2 up = uv - float2(LEANS[l] * float(size.y) / float(size.x), 1) * i * 0.01;
+            if (up.y < 0 || up.x < 0 || up.x >= 1)
+                break;
+            float there = depth_in.Load(int3(up * float2(size), 0)), unused;
+            if (stands_still(up, there, unused))
+                continue;
+            float2 its = raw(up);
+            float fits = differs(uv, moves(its));
+            if (fits < best) {
+                best = fits;
+                depth_out[id.xy] = depth;
+                vectors_out[id.xy] = its;
+            }
+            break;
+        }
     }
 }
