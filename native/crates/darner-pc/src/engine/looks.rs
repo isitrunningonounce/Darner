@@ -4,7 +4,8 @@
 //! with a strength that comes and goes. The log names each when it comes, by the title's number for it, with the colour temperatures it sets.
 //!
 //! The yellow of a hot day is [`TINT`] (issue 1403; Baphomet's agent switched off one after the other in the game): the white balance, always there at full
-//! strength, whose numbers the title changes with the hour and the weather. The player may have it weaker ([`tint`]); all others stay as they are.
+//! strength, whose numbers the title changes with the hour and the weather. The player may have it weaker where it is warm ([`tint`]): measured by the same agent, the yellow goes down in
+//! even steps with its strength, and brightness stays. Under thick cloud the title makes the picture a little cool with it instead; that, and all others, stay.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -22,6 +23,8 @@ const WARMTHS: [u32; 9] = [0x431, 0x433, 0x43b, 0x43d, 0x43e, 0x440, 0x441, 0x44
 /// The white balance of the hour and the weather, and the number of it that says how warm.
 const TINT: u32 = 0xf5d4_8d9d;
 const WARMTH: u32 = 0x433;
+/// The temperature that changes nothing: below it is warm.
+const NEUTRAL: f32 = 6500.0;
 /// So many numbers it sets: others need not be looked up.
 const IN_TINT: u32 = 4;
 /// The log says it again when it has moved by so many kelvin, and so often at the most.
@@ -113,9 +116,9 @@ pub(crate) fn tint(percent: u32) {
     STRENGTH.store(percent.min(100), Relaxed);
 }
 
-/// The strength a look gets that the title lays with `strength`.
-fn given(number: u32, strength: f32, percent: u32) -> f32 {
-    if number == TINT && percent < 100 { strength * percent as f32 / 100.0 } else { strength }
+/// The strength a look gets that the title lays with `strength`. `warmth`: of the white balance, in kelvin; none: another look.
+fn given(warmth: Option<f32>, strength: f32, percent: u32) -> f32 {
+    if warmth.is_some_and(|kelvin| kelvin < NEUTRAL) && percent < 100 { strength * percent as f32 / 100.0 } else { strength }
 }
 
 /// Whether the white balance has moved far enough from what was `said` to be said again.
@@ -123,32 +126,33 @@ fn moved(said: f32, now: f32) -> bool {
     now.is_finite() && (now - said).abs() >= MOVED
 }
 
-/// The look's number if it is the white balance, else nought.
+/// How warm the look is, if it is the white balance.
 ///
 /// # Safety
 /// `look` is one of the title's, which it is about to read itself.
-unsafe fn tinted(look: *const u8) -> u32 {
+unsafe fn tinted(look: *const u8) -> Option<f32> {
     // SAFETY: by contract; the table is what the title found the look in.
     unsafe {
         if look.add(4).cast::<u32>().read() != IN_TINT {
-            return 0;
+            return None;
         }
         let base = BASE.load(Relaxed);
         let (table, named) = (((base + TABLE) as *const *const Named).read(), ((base + IN_TABLE) as *const u16).read());
         if table.is_null() || number_of(std::slice::from_raw_parts(table, named.into()), look) != TINT {
-            return 0;
+            return None;
         }
         let sets = look.add(8).cast::<*const Sets>().read();
-        if !sets.is_null()
-            && let Some(warm) = std::slice::from_raw_parts(sets, IN_TINT as usize).iter().find(|s| s.kind == WARMTH).map(|s| s.value)
-            && moved(f32::from_bits(SAID.load(Relaxed)), warm)
-        {
+        if sets.is_null() {
+            return None;
+        }
+        let warm = std::slice::from_raw_parts(sets, IN_TINT as usize).iter().find(|s| s.kind == WARMTH)?.value;
+        if moved(f32::from_bits(SAID.load(Relaxed)), warm) {
             SAID.store(warm.to_bits(), Relaxed);
             if SAYS.fetch_add(1, Relaxed) < MOVES {
                 tracing::info!("the engine: the weather's white balance is {warm:.0} K, at {} % of its strength", STRENGTH.load(Relaxed));
             }
         }
-        TINT
+        Some(warm)
     }
 }
 
@@ -226,9 +230,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_white_balance_gets_weaker() {
-        assert_eq!([100, 75, 50, 0].map(|p| given(TINT, 1.0, p)), [1.0, 0.75, 0.5, 0.0]);
-        assert_eq!(given(0x9a96_4306, 0.8, 0), 0.8, "another look");
+    fn only_a_warm_white_balance_gets_weaker() {
+        assert_eq!([100, 75, 50, 0].map(|p| given(Some(4600.0), 1.0, p)), [1.0, 0.75, 0.5, 0.0]);
+        assert_eq!(given(Some(6830.0), 1.0, 0), 1.0, "thick cloud: cool");
+        assert_eq!(given(None, 0.8, 0), 0.8, "another look");
+        // (From its own list: that stays as the title wrote it, whatever its strength was. So it does not go to and fro.)
         // What it says of itself: at first, and when the hour or the weather has changed it.
         assert!(moved(0.0, 4600.0) && moved(4600.0, 5040.0));
         assert!(!moved(4600.0, 4700.0) && !moved(4600.0, f32::NAN));
