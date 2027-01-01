@@ -1,10 +1,12 @@
-//! Which looks the title lays over its picture, for the log.
+//! Which looks the title lays over its picture, for the log, and how strong the one that makes hot days yellow is.
 //!
 //! The title keeps [`KINDS`] numbers for how a place, an hour and a weather look, and lays "modifiers" over them: lists of a few of those numbers, each
-//! with a strength that comes and goes. The yellow of a hot day is one of them, but not the only one that warms the picture (issue 1403), and nothing says
-//! which. So the log names each when it comes, by the title's number for it, with the colour temperatures it sets. Nothing is changed.
+//! with a strength that comes and goes. The log names each when it comes, by the title's number for it, with the colour temperatures it sets.
+//!
+//! The yellow of a hot day is [`TINT`] (issue 1403; Baphomet's agent switched off one after the other in the game): the white balance, always there at full
+//! strength, whose numbers the title changes with the hour and the weather. The player may have it weaker ([`tint`]); all others stay as they are.
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// Puts a look on the list of this frame: what it is, how strong, and where in the order.
@@ -17,6 +19,14 @@ const IN_TABLE: usize = 0x0ab4_6950;
 const KINDS: u32 = 1407;
 /// Those that are colour temperatures in kelvin; 6500 changes nothing.
 const WARMTHS: [u32; 9] = [0x431, 0x433, 0x43b, 0x43d, 0x43e, 0x440, 0x441, 0x443, 0x437];
+/// The white balance of the hour and the weather, and the number of it that says how warm.
+const TINT: u32 = 0xf5d4_8d9d;
+const WARMTH: u32 = 0x433;
+/// So many numbers it sets: others need not be looked up.
+const IN_TINT: u32 = 4;
+/// The log says it again when it has moved by so many kelvin, and so often at the most.
+const MOVED: f32 = 200.0;
+const MOVES: u32 = 60;
 /// Weaker than this nobody sees it.
 const SEEN: f32 = 0.01;
 /// Not laid for this long: it was gone.
@@ -24,6 +34,12 @@ const GONE: Duration = Duration::from_secs(1);
 /// So often each is named, and so many lines there are at the most.
 const TIMES: u32 = 4;
 const LINES: u32 = 200;
+
+/// How strong the player wants it, in percent.
+static STRENGTH: AtomicU32 = AtomicU32::new(100);
+/// What the log said last (an `f32`), and how often.
+static SAID: AtomicU32 = AtomicU32::new(0);
+static SAYS: AtomicU32 = AtomicU32::new(0);
 
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -92,8 +108,55 @@ fn warmths(sets: &[Sets]) -> String {
     if all.is_empty() { "no colour temperature".into() } else { format!("colour temperatures {}", all.join(", ")) }
 }
 
+/// The row "Weather tint": percent of the title's own.
+pub(crate) fn tint(percent: u32) {
+    STRENGTH.store(percent.min(100), Relaxed);
+}
+
+/// The strength a look gets that the title lays with `strength`.
+fn given(number: u32, strength: f32, percent: u32) -> f32 {
+    if number == TINT && percent < 100 { strength * percent as f32 / 100.0 } else { strength }
+}
+
+/// Whether the white balance has moved far enough from what was `said` to be said again.
+fn moved(said: f32, now: f32) -> bool {
+    now.is_finite() && (now - said).abs() >= MOVED
+}
+
+/// The look's number if it is the white balance, else nought.
+///
+/// # Safety
+/// `look` is one of the title's, which it is about to read itself.
+unsafe fn tinted(look: *const u8) -> u32 {
+    // SAFETY: by contract; the table is what the title found the look in.
+    unsafe {
+        if look.add(4).cast::<u32>().read() != IN_TINT {
+            return 0;
+        }
+        let base = BASE.load(Relaxed);
+        let (table, named) = (((base + TABLE) as *const *const Named).read(), ((base + IN_TABLE) as *const u16).read());
+        if table.is_null() || number_of(std::slice::from_raw_parts(table, named.into()), look) != TINT {
+            return 0;
+        }
+        let sets = look.add(8).cast::<*const Sets>().read();
+        if !sets.is_null()
+            && let Some(warm) = std::slice::from_raw_parts(sets, IN_TINT as usize).iter().find(|s| s.kind == WARMTH).map(|s| s.value)
+            && moved(f32::from_bits(SAID.load(Relaxed)), warm)
+        {
+            SAID.store(warm.to_bits(), Relaxed);
+            if SAYS.fetch_add(1, Relaxed) < MOVES {
+                tracing::info!("the engine: the weather's white balance is {warm:.0} K, at {} % of its strength", STRENGTH.load(Relaxed));
+            }
+        }
+        TINT
+    }
+}
+
 extern "system" fn lay(look: *const u8, strength: f32, order: i32) {
+    let mut strength = strength;
     if !look.is_null() {
+        // SAFETY: the title reads the look right after this itself.
+        strength = given(unsafe { tinted(look) }, strength, STRENGTH.load(Relaxed));
         let tell = SEEN_SO_FAR.try_lock().is_ok_and(|mut s| s.comes(look as usize, strength, Instant::now()));
         if tell {
             let base = BASE.load(Relaxed);
@@ -160,6 +223,15 @@ mod tests {
         let mut s = Seen { looks: Vec::new(), lines: 0 };
         let t = Instant::now();
         assert_eq!((0..1000).filter(|&n| s.comes(n, 1.0, t)).count() as u32, LINES);
+    }
+
+    #[test]
+    fn only_the_white_balance_gets_weaker() {
+        assert_eq!([100, 75, 50, 0].map(|p| given(TINT, 1.0, p)), [1.0, 0.75, 0.5, 0.0]);
+        assert_eq!(given(0x9a96_4306, 0.8, 0), 0.8, "another look");
+        // What it says of itself: at first, and when the hour or the weather has changed it.
+        assert!(moved(0.0, 4600.0) && moved(4600.0, 5040.0));
+        assert!(!moved(4600.0, 4700.0) && !moved(4600.0, f32::NAN));
     }
 
     #[test]

@@ -21,7 +21,7 @@ pub mod first_person;
 mod hair_shadow;
 mod instance_list;
 pub(crate) mod jobs;
-mod looks;
+pub(crate) mod looks;
 mod lost_reaction;
 pub mod map_cursor;
 pub(crate) mod job_room;

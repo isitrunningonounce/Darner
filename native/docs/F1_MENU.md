@@ -189,6 +189,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Gray shadow lift | menu `shadow_lift` | works |
 | Exposure | `exposure` | works |
 | Color temperature | `color_temperature` | works; not in Classic |
+| Weather tint | menu `weather_tint` | works (`rows::set`, at once): `DARNER_WEATHER_TINT`, `engine/looks.rs`; the one look of the title's that turns sunny days yellow |
 | Gamma | `gamma` | works |
 | Light estimate by probes | menu `probe_light` | works |
 | Neutral probe light | menu `neutral_probe` | works |

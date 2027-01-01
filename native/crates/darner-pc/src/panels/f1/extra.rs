@@ -949,6 +949,13 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "rr_raw", store: Store::Menu, values: OFF_ON, first: Some("DARNER_RR_RAW") },
     // What water mirrors gathered from its rays (`crate::render::smooth`): off by default, at once.
     Start { key: "water_filter", store: Store::Menu, values: OFF_ON, first: Some("DARNER_WATER_FILTER") },
+    // How strong the title's own white balance of the hour and the weather is (`crate::engine::looks`).
+    Start {
+        key: "weather_tint",
+        store: Store::Menu,
+        values: &[("100", "100%"), ("75", "75%"), ("50", "50%"), ("25", "25%"), ("0", "0%")],
+        first: Some("DARNER_WEATHER_TINT"),
+    },
     // VIPT's path traced light and how many rays it may use (`crate::render::vipt`): off by default, at once.
     Start { key: "vipt", store: Store::Menu, values: OFF_ON, first: None },
     Start {

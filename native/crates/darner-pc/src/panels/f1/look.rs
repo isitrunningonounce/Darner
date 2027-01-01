@@ -295,6 +295,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 "+shadow_lift",
                 "exposure",
                 "color_temperature",
+                "+weather_tint",
                 "gamma",
                 "+probe_light",
                 "+neutral_probe",

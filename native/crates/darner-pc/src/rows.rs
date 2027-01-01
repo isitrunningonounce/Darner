@@ -56,6 +56,7 @@ pub static ROWS: &[Row] = &[
     now("cores", "DARNER_CORES", &["free", "ccd"]),
     now("fog_filter", "DARNER_FOG_FILTER", &["1", "0"]),
     now("water_filter", "DARNER_WATER_FILTER", &["0", "1"]),
+    now("weather_tint", "DARNER_WEATHER_TINT", &["100", "75", "50", "25", "0"]),
     // (No variable: the menu alone turns it on, and says what it waits for.)
     Row { key: "vipt", var: None, does: Does::Now(&["0", "1"]) },
     Row { key: "vipt_profile", var: None, does: Does::Now(&["normal", "light", "high", "max"]) },
@@ -148,6 +149,7 @@ pub fn set(key: &str, value: &str) -> bool {
         "cores" => cores::keep(value == "ccd"),
         "fog_filter" => render::smooth::ask_fog(on),
         "water_filter" => render::smooth::ask_water(on),
+        "weather_tint" => crate::engine::looks::tint(value.parse().unwrap_or(100)),
         "vipt" => render::vipt::ask(on),
         "vipt_profile" => render::vipt::ask_profile(value),
         "vipt_shadows" => render::vipt::ask_shadows(on),
