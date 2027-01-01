@@ -31,7 +31,7 @@ struct Opt {
     pick: Option<usize>,
     /// What an environment variable says.
     env: Option<f64>,
-    /// The engine's own value, as its first settings have it.
+    /// The value while nothing is chosen: the engine's own, as its first settings have it, or what we make of that ([`usual`]).
     own: Option<f64>,
     /// The player picked it while the game runs, and it only counts from the next start: until then the engine has another.
     later: bool,
@@ -840,6 +840,12 @@ fn at_distance(key: &str, own: f64, scale: f64) -> Option<f64> {
     })
 }
 
+/// What an option is while nothing is chosen, if the engine itself has `was`. Flat far trees: with "medium", which is the large console's, some are dark
+/// lumps; with "high" they have a trunk and branches, for 64 MB of the card and no time that could be measured. (A console that has "low" keeps it.)
+fn usual(key: &str, was: f64) -> f64 {
+    if key == "imposter_quality" && was == 1.0 { 2.0 } else { was }
+}
+
 /// The engine is about to make these settings current: the player's go in. What there is to say, the first time.
 ///
 /// # Safety
@@ -853,8 +859,9 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
     unsafe {
         for o in &mut s.opts {
             let Some(was) = block.has(o.def.target) else { continue };
-            let own = *o.own.get_or_insert(was);
-            let now = o.for_engine(upscaled).or_else(|| at_distance(o.def.key, own, scale?));
+            let own = *o.own.get_or_insert_with(|| usual(o.def.key, was));
+            let ours_now = Some(own).filter(|&own| own != was && own == usual(o.def.key, was));
+            let now = o.for_engine(upscaled).or_else(|| at_distance(o.def.key, own, scale?)).or(ours_now);
             if now.is_none() && o.value().is_some() {
                 ours.push(format!("{} stays {} ({} is only for the engine's own upscaler)", o.def.key, o.text(was), o.text(o.value().unwrap_or_default())));
             }
@@ -1371,6 +1378,35 @@ mod tests {
 
     fn setting(key: &str) -> &'static Setting {
         SETTINGS.iter().find(|s| s.key == key).unwrap()
+    }
+
+    #[test]
+    fn flat_far_trees_are_a_step_better_unless_somebody_chose() {
+        let Target::Field { at, kind } = setting("imposter_quality").target else { panic!() };
+        let mut memory = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+        let block = Block(memory.as_mut_ptr().cast());
+        let state = |text: &str| State { path: PathBuf::new(), unread: None, turned_off: None, opts: opts(text), output: None, layered: false, changed: Vec::new(), applied_lod: None };
+        // SAFETY: a block of our own, as large as the engine's.
+        let mut after = |s: &mut State, was: f64| unsafe {
+            block.put(at, kind, was);
+            applying(s, block);
+            assert_eq!(otherwise(s, block), "");
+            block.get(at, kind)
+        };
+        let mut s = state("");
+        // (The engine makes settings current more than once, and each time from its own or from what is current.)
+        assert_eq!([1.0, 1.0, 2.0].map(|was| after(&mut s, was)), [2.0; 3]);
+        assert_eq!(opt(&mut s.opts, "imposter_quality").own, Some(2.0));
+        // One who chose and goes back to the default has ours again.
+        opt(&mut s.opts, "imposter_quality").pick = Some(0);
+        assert_eq!(after(&mut s, 1.0), 0.0);
+        opt(&mut s.opts, "imposter_quality").pick = None;
+        s.changed.push("imposter_quality");
+        // SAFETY: as above.
+        unsafe { assert!(changing(&mut s, block).contains("imposter_quality = high")) };
+        assert_eq!(after(&mut state("imposter_quality = medium\n"), 1.0), 1.0);
+        assert_eq!(after(&mut state(""), 0.0), 0.0);
+        assert_eq!(after(&mut state(""), 3.0), 3.0);
     }
 
     #[test]

@@ -127,7 +127,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Transfer queues | `transfer_queues_enabled` | works |
 | Tree quality | `tree_quality` | works |
 | Tree tessellation | `tree_tessellation_enabled` | works |
-| Imposter quality | `imposter_quality` | works |
+| Imposter quality | `imposter_quality` | works; while nothing is chosen it is High where the game has Medium (`usual` in `settings/mod.rs`) |
 | High-detail vehicles | `vehicle_hd_count` | works |
 | Map multisampling | `map_msaa` | works |
 | Variable-rate shading | `vrs_enabled` | does nothing: the renderer leaves the console's shading rate out, and the row says so |
