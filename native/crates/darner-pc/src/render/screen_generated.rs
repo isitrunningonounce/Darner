@@ -4,6 +4,7 @@
 //! a frame's pictures is shown) and laid over each. A thread of ours shows them, the engine's own last, at even steps from when the card has made them.
 //! Each is drawn into the window's buffer as soon as the one before is shown, and only handed over when its time comes: the card does not leave a long
 //! piece of work for a picture, and one that is drawn when it is to be seen comes late by what is left of that.
+//! The signs in the interface that go with the world are on their way in the generated ones ([`super::markers`]).
 //! A frame that has nothing to be made of (a menu, a film, a load), or nothing before it, is shown as if there were none of this.
 use std::sync::{Condvar, Weak};
 use std::time::Duration;
@@ -30,7 +31,11 @@ struct Pictures {
     real: ID3D12Resource,
     generated: Vec<ID3D12Resource>,
     over: Option<ID3D12Resource>,
+    /// What the signs in that move by in each of the generated.
+    moves: Vec<ID3D12Resource>,
     of: ([u32; 2], DXGI_FORMAT, u32, Option<([u32; 2], DXGI_FORMAT)>),
+    /// Whether there is room for `moves`.
+    signs: bool,
 }
 
 /// What a generator is made for: who it is, and marks of FSR's own.
@@ -165,6 +170,8 @@ struct Frame {
     canvas: Canvas,
     bright: bool,
     over_bright: bool,
+    /// Whether [`Pictures::moves`] is said.
+    moves: bool,
     panes: Vec<Arc<Pane>>,
 }
 
@@ -190,6 +197,10 @@ pub(super) struct Generated {
     wake: Arc<Condvar>,
     paced: bool,
     made: u64,
+    /// The signs in the interface that go with the world.
+    markers: super::markers::Markers,
+    /// Why they are left alone, as it was said last.
+    signs: Option<Option<&'static str>>,
     /// The times of what is shown; none inside: they are not to be had.
     even: Option<Option<Even>>,
     /// How far what is seen moves from each picture to the next.
@@ -443,7 +454,12 @@ impl State {
             return Ok(false);
         }
         self.has_beside(by, each)?;
-        let pictures = match self.pictures(of, each) {
+        // (With FSR's pictures Frame Warp stands aside.)
+        let rests = super::markers::rests(super::markers::set(), bright, by == Generator::Dlss && warp::wanted());
+        if self.generated.signs.replace(rests) != Some(rests) && let Some(why) = rests {
+            tracing::info!("frame generation: the interface's signs lie where the engine drew them in every picture: {why}");
+        }
+        let pictures = match self.pictures(of, each, rests.is_none()) {
             Ok(pictures) => pictures,
             Err(why) => {
                 generate::give_up(by, why);
@@ -493,6 +509,25 @@ impl State {
             inputs.copies = copies.clone();
         }
         let by_whom = aside.as_ref().map_or(&list, |(_, list, _)| list);
+        // (At 3840x2160 the engine may draw its interface into the picture: there is none to look at then.)
+        let signs = pictures.over.as_ref().zip(of.over).filter(|_| rests.is_none());
+        if signs.is_none() {
+            self.generated.markers.rest();
+        }
+        // SAFETY: a plain question.
+        let signals = [self.air.n + 1, unsafe { self.air.fence.GetCompletedValue() }];
+        let moves = signs.is_some_and(|(over, (_, format, _))| {
+            // SAFETY: an open list of ours; ours are at home, and kept with the list.
+            let said = unsafe { self.generated.markers.record(&self.device, &list, (over, *format), &view, earlier.as_ref().filter(|_| !reset), &pictures.moves, signals) };
+            match said {
+                Ok(books) => self.air.all[n].keeps.push(Box::new(books)),
+                Err(why) => {
+                    note(&mut self.whys, format!("the interface's signs in generated pictures: {why}"));
+                    return false;
+                }
+            }
+            true
+        });
         let mut keeps = warp::Keeps::new();
         let turned = warp::Picture { texture: &pictures.real, size: of.size, format: of.format };
         let field = if by == Generator::Dlss {
@@ -612,7 +647,7 @@ impl State {
             Err(_) => g.refused = Some(made_for),
         }
         generate::refused(g.refused == Some(made_for));
-        let frame = Arc::new(Frame { pictures, made, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), panes: of.panes.to_vec() });
+        let frame = Arc::new(Frame { pictures, made, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), moves, panes: of.panes.to_vec() });
         if let Err(why) = done {
             ends_if_gone(&self.device, &format!("a generated frame: {why}"));
             if field.is_some() {
@@ -663,11 +698,11 @@ impl State {
         self.generated.wake.notify_one();
     }
 
-    fn pictures(&mut self, of: &Engines, each: u32) -> Result<Arc<Pictures>, String> {
+    fn pictures(&mut self, of: &Engines, each: u32, signs: bool) -> Result<Arc<Pictures>, String> {
         let over = of.over.map(|(t, format, _)| ([t.title.width as u32, t.title.height], *format));
         let key = (of.size, of.format, each, over);
         let g = &mut self.generated;
-        g.pictures.retain(|p| p.of == key);
+        g.pictures.retain(|p| p.of == key && p.signs == signs);
         // (Of the frames that wait each has its own. What the card still has of one that waits no more is over before it writes there: [`Self::generates`].)
         let waits = |p: &Arc<Pictures>| g.pace.waiting().any(|frame| Arc::ptr_eq(&frame.pictures, p));
         if let Some(pictures) = g.pictures.iter().find(|p| !waits(p)) {
@@ -678,7 +713,9 @@ impl State {
             real: texture(of.size, of.format, D3D12_RESOURCE_FLAG_NONE)?,
             generated: (0..each).map(|_| texture(of.size, of.format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)).collect::<Result<_, _>>()?,
             over: over.map(|(size, format)| texture(size, format, D3D12_RESOURCE_FLAG_NONE)).transpose()?,
+            moves: over.filter(|_| signs).map_or(Ok(Vec::new()), |(size, _)| (0..each).map(|_| super::markers::moves(&self.device, size)).collect())?,
             of: key,
+            signs,
         });
         self.generated.pictures.push(made.clone());
         Ok(made)
@@ -725,7 +762,11 @@ impl State {
         // SAFETY: a plain query.
         let (buffer, view) = &chain.targets[unsafe { chain.swap.GetCurrentBackBufferIndex() } as usize];
         let over = pictures.over.as_ref().zip(pictures.of.3).map(|(t, (_, format))| Part { texture: t, format, bright: frame.over_bright });
-        let laid = Laid { under: Part { texture, format: pictures.of.1, bright: frame.bright }, over, white: chain.white };
+        let moves = match one {
+            One::Generated(i) if frame.moves => pictures.moves.get(i),
+            _ => None,
+        };
+        let laid = Laid { under: Part { texture, format: pictures.of.1, bright: frame.bright }, over, moves, white: chain.white };
         // SAFETY: an open list of ours; the buffer, our pictures (kept with the list) and the panels' sheets live until it has run.
         unsafe {
             barrier(&list, buffer, Use::Shown, Use::Target);
@@ -777,7 +818,9 @@ fn thin_edges_are_corrected_only_after_a_supported_pair() {
             real: texture(format, D3D12_RESOURCE_FLAG_NONE),
             generated: vec![output],
             over: None,
+            moves: Vec::new(),
             of: (SIZE, format, 1, None),
+            signs: false,
         };
         let write = |tex: &ID3D12Resource, kind, pixel: &dyn Fn(u32) -> u32| {
             let bytes: Vec<u8> = (0..SIZE[0] * SIZE[1]).flat_map(|i| pixel(i % SIZE[0]).to_le_bytes()).collect();

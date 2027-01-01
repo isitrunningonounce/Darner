@@ -28,8 +28,10 @@ cbuffer C : register(b0) {
     float3 tint;
 };
 SamplerState stretch : register(s0);
+// What the signs in it that go with the world move by in a generated picture (markers.hlsl), if `what` has MOVES.
+ByteAddressBuffer moves : register(t1);
 
-static const uint COVERED = 1, UNDER_IS_PLAIN = 2, OVER_IS_PLAIN = 4;
+static const uint COVERED = 1, UNDER_IS_PLAIN = 2, OVER_IS_PLAIN = 4, MOVES = 8;
 
 float4 corner(uint i : SV_VertexID) : SV_Position {
     return float4(float2(i & 1, i >> 1) * 4.0 - 1.0, 0.0, 1.0);
@@ -63,12 +65,37 @@ bool in_corner(float2 p) {
     return p.x >= 0.0 && p.x < CORNER.x && p.y > CORNER.y;
 }
 
+uint moves_at(float2 texel, uint across) {
+    return moves.Load((128 + uint(texel.y) / 8 * across + uint(texel.x) / 8) * 4);
+}
+
+// The interface as the engine drew it, but for those of its signs that are on their way.
+float4 on_its_way(Texture2D<float4> laid, float2 own) {
+    if (!(what & MOVES))
+        return laid.SampleLevel(stretch, own, 0.0);
+    float2 full;
+    laid.GetDimensions(full.x, full.y);
+    uint across = (uint(full.x) + 7) / 8;
+    float2 here = min(own * full, full - 0.5);
+    uint word = moves_at(here, across);
+    float4 c = word & 255 ? 0.0 : laid.SampleLevel(stretch, own, 0.0);
+    for (word >>= 8; word != 0; word >>= 8) {
+        uint id = word & 255;
+        float2 from = here - asfloat(moves.Load2((id - 1) * 8));
+        if (any(from < 0.0) || any(from >= full) || (moves_at(from, across) & 255) != id)
+            continue;
+        float4 sign = laid.SampleLevel(stretch, from / full, 0.0);
+        c = sign + c * (1.0 - sign.a);
+    }
+    return c;
+}
+
 // The interface at a place of the picture (0 to 1).
 float4 interface_at(Texture2D<float4> laid, float2 p) {
     float2 own = p;
     if (fit != 1.0)
         own.x = (p.x - (1.0 - fit) * 0.5) / fit;
-    float4 c = own.x < 0.0 || own.x > 1.0 ? 0.0 : laid.SampleLevel(stretch, own, 0.0);
+    float4 c = own.x < 0.0 || own.x > 1.0 ? 0.0 : on_its_way(laid, own);
     if (radar > 0.0) {
         if (in_corner(own))
             c = 0.0;
