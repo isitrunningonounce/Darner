@@ -599,6 +599,8 @@ pub(crate) struct Counts {
     given_up: AtomicU64,
     /// Bytes made and given up until the frame before.
     before: [AtomicU64; 2],
+    /// The largest made since a frame ended: its bytes and its shape.
+    largest: Mutex<Option<(u64, Shape)>>,
 }
 
 impl Textures {
@@ -980,6 +982,12 @@ impl Textures {
                     all.insert(object, t.clone())
                 };
                 self.counts.made.fetch_add(1, Relaxed);
+                {
+                    let mut largest = self.counts.largest.lock().unwrap_or_else(|e| e.into_inner());
+                    if largest.as_ref().is_none_or(|(bytes, _)| *bytes < t.bytes) {
+                        *largest = Some((t.bytes, shape));
+                    }
+                }
                 self.counts.in_place.fetch_add(t.in_place.is_some().into(), Relaxed);
                 if let Some(before) = before {
                     self.counts.again.fetch_add(1, Relaxed);
@@ -1227,9 +1235,11 @@ impl Textures {
         let [made, given_up] = [&c.bytes, &c.given_up].map(|n| n.load(Relaxed));
         let [made, given_up] = [made - c.before[0].swap(made, Relaxed), given_up - c.before[1].swap(given_up, Relaxed)].map(|n| n >> 20);
         let freed = freed >> 20;
+        let largest = c.largest.lock().unwrap_or_else(|e| e.into_inner()).take();
         if made.max(given_up).max(freed) >= MANY {
+            let largest = largest.map(|(bytes, t)| format!(" (the largest {}x{}x{} f{} with {})", t.width, t.height, t.depth, t.format, bytes >> 20)).unwrap_or_default();
             let memory = super::card::memory().map(super::card::memory_line).unwrap_or_default();
-            tracing::info!("PC renderer: pictures anew in frame {}: {made} MiB made, {given_up} given up, {freed} freed; {memory}", self.frame.load(Relaxed));
+            tracing::info!("PC renderer: pictures anew in frame {}: {made} MiB made{largest}, {given_up} given up, {freed} freed; {memory}", self.frame.load(Relaxed));
         }
     }
 
@@ -1379,6 +1389,13 @@ mod tests {
         let next = all.of(0x2000, &words(3, 128, 64, 1, 1, 10, 1, TARGET)).unwrap();
         assert!(next.id != first.id && all.given_up() == first.bytes);
         assert_eq!([&c.made, &c.again].map(|n| n.load(Relaxed)), [3, 1]);
+        // The log can name the largest made in a frame, whichever came first.
+        let large = all.of(0x3000, &words(3, 512, 256, 1, 1, 10, 1, TARGET)).unwrap();
+        all.of(0x4000, &shape).unwrap();
+        assert!(large.bytes > mine.bytes);
+        assert_eq!(c.largest.lock().unwrap().map(|(bytes, t)| (bytes, t.width, t.height)), Some((large.bytes, 512, 256)));
+        all.tell_of_many(0);
+        assert!(c.largest.lock().unwrap().is_none());
         let said = gpu.complaints();
         assert!(said.is_empty(), "{}", said.join(" | "));
     }
