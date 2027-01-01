@@ -2139,14 +2139,10 @@ fn must_put(held: Option<[f32; 3]>, at: [f32; 3], here: Option<[f32; 3]>) -> boo
     !(same && there)
 }
 
+/// The police let go of the player. Their incident is not deleted here (`DeleteIncident`): that destroys it at once, while the title's other threads go
+/// through the list it stands in, and a player's game ended in that list 6 ms after. Clearing the level has the title end it the way it does itself.
 fn clear_wanted(c: &Ctx) {
     let (p, law) = (c.ped, law());
-    if let Some(id) = ent(N::GetWantedIncidentForPed, p, &[0, 0]).map(|r| r[0] as u32 as i32)
-        && id != -1
-        && truthy(call(N::IsIncidentValid, &[id as u32 as u64, 0]))
-    {
-        call(N::DeleteIncident, &[id as u32 as u64]);
-    }
     ent(N::ClearPlayerWantedLevel, p, &[]);
     ent(N::ClearPedLawRecordsForFaction, p, &[law, 0, 1]);
     ent(N::DiscardCrimesOfPed, p, &[]);
@@ -2506,9 +2502,6 @@ enum N {
     AbsolvePedCrimes,
     ClearCrimeRecordForPed,
     AbsolvePedFromWitnesses,
-    GetWantedIncidentForPed,
-    IsIncidentValid,
-    DeleteIncident,
     ClearPedLawJurisdiction,
     AbsolvePedRecognition,
     SetEntityAlpha,
@@ -2602,7 +2595,7 @@ enum N {
     GetVehicleEngineHealth,
 }
 
-const COUNT: usize = 171;
+const COUNT: usize = 168;
 
 /// Each [`N`]'s RVA in b99f876b and the hash its guard names, in [`N`]'s order.
 const TABLE: [Native; COUNT] = [
@@ -2683,9 +2676,6 @@ const TABLE: [Native; COUNT] = [
     Native { rva: 0x3c040e0, hash: 0x86c2f731ea528e4d }, // AbsolvePedCrimes
     Native { rva: 0x3e82fa0, hash: 0xde5e897c76041647 }, // ClearCrimeRecordForPed
     Native { rva: 0x3c04150, hash: 0x18c604751d80ce34 }, // AbsolvePedFromWitnesses
-    Native { rva: 0x3e88160, hash: 0xc6083b9eaaa46238 }, // GetWantedIncidentForPed
-    Native { rva: 0x3e8bd90, hash: 0x2beddb95c60d4e45 }, // IsIncidentValid
-    Native { rva: 0x3e83ab0, hash: 0x9551f511a302f0f2 }, // DeleteIncident
     Native { rva: 0x3e831f0, hash: 0x0e31a388b1913533 }, // ClearPedLawJurisdiction
     Native { rva: 0x3c041b0, hash: 0x765eeacc6cbcdd50 }, // AbsolvePedRecognition
     Native { rva: 0x3c12e30, hash: 0xe2618458f20896d4 }, // SetEntityAlpha
