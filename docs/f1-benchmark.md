@@ -4,6 +4,10 @@
 goal on your PC. It measures, picks the settings and saves them as a named settings profile.
 Your own saves and settings are never changed.
 
+> **In the native version nothing flies.** The character stands at three places in the city, one after the other, and every
+> setting value is measured at each. Where this page says "flight" or "the route", read: a measurement at those
+> places. A picture that stands still for minutes is how it should be; section 5 says more.
+
 ## 1. The plan page
 
 Choosing **Run benchmark** on a goal opens the plan page first. Nothing starts until you select
