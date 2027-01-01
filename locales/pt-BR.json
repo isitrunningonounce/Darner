@@ -5,6 +5,8 @@
         "pt"
     ],
     "messages": {
+        "card.refused.head": "{0} não é compatível",
+        "card.refused.text": "Falta algo de que o jogo precisa, então {0} desenha no lugar, o que pode ser muito lento. As configurações não mudam isso. O log diz o que falta.",
         "launcher.files.done": "{0}: pronto. Vale a partir desta inicialização.",
         "launcher.files.failed": "{0} não foi baixado: {1}",
         "launcher.files.get": "Baixar {0}",

@@ -8,6 +8,8 @@
         "zh-CHT"
     ],
     "messages": {
+        "card.refused.head": "不支援 {0}",
+        "card.refused.text": "它缺少遊戲需要的功能，因此改由 {0} 繪製，可能會非常慢。調整設定無法改變這一點。記錄檔中寫明了缺少什麼。",
         "launcher.files.done": "{0} 已就緒，本次啟動即可生效。",
         "launcher.files.failed": "{0} 下載失敗：{1}",
         "launcher.files.get": "下載 {0}",

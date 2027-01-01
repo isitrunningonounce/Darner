@@ -7,6 +7,8 @@
         "es-419"
     ],
     "messages": {
+        "card.refused.head": "{0} no es compatible",
+        "card.refused.text": "Le falta algo que el juego necesita, así que dibuja {0}, lo que puede ser muy lento. Los ajustes no lo cambian. El log dice qué falta.",
         "launcher.files.done": "{0}: listo. Cuenta desde este inicio.",
         "launcher.files.failed": "{0} no se descargó: {1}",
         "launcher.files.get": "Descargar {0}",

@@ -407,11 +407,17 @@ pub(super) fn version_of(driver: u64) -> String {
     (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect::<Vec<_>>().join(".")
 }
 
+/// The card a player has to hear of when another one draws: of those refused before it, with their memory, the largest, if it has more than that one. The
+/// game would only be slow on the other, for no reason that is seen (a Radeon without mesh shaders beside the graphics in the processor: 4 frames a second).
+fn passed_over<'a>(refused: &'a [(String, u64)], memory: u64) -> Option<&'a str> {
+    refused.iter().filter(|(_, own)| *own > memory).max_by_key(|(_, own)| *own).map(|(name, _)| name.as_str())
+}
+
 /// Makes the device of the first card that can do all it takes. An error says what each card lacks. Call once.
 pub(super) fn make() -> Result<(), String> {
     watched();
     cvv::ask_windows();
-    let mut refused = Vec::new();
+    let (mut refused, mut without) = (Vec::new(), Vec::new());
     for (card, said) in in_turn()? {
         let name = name_of(&said);
         if said.VendorId == driver_profile::NVIDIA {
@@ -423,6 +429,7 @@ pub(super) fn make() -> Result<(), String> {
             Ok(device) => device,
             Err(why) => {
                 refused.push(format!("{name}: {why}"));
+                without.push((name, said.DedicatedVideoMemory as u64));
                 continue;
             }
         };
@@ -435,6 +442,7 @@ pub(super) fn make() -> Result<(), String> {
         let lacks = can.lacks();
         if !lacks.is_empty() {
             refused.push(format!("{name} does not have {}", lacks.join(", ")));
+            without.push((name, said.DedicatedVideoMemory as u64));
             continue;
         }
         BARYCENTRICS.store(can.barycentrics, Relaxed);
@@ -470,6 +478,13 @@ pub(super) fn make() -> Result<(), String> {
             }
         };
         tracing::info!("PC renderer: the card: {name}, {} MiB, driver {version}; {can:x?}", said.DedicatedVideoMemory >> 20);
+        if !refused.is_empty() {
+            tracing::warn!("PC renderer: {name} draws because what came before it cannot: {}", refused.join("; "));
+        }
+        if let Some(better) = passed_over(&without, said.DedicatedVideoMemory as u64) {
+            use darner_core::i18n;
+            crate::panels::lasting_notice(i18n::format("card.refused.head", &[&better]), i18n::format("card.refused.text", &[&name]));
+        }
         renewed::drawn_with(said.VendorId, &name, driver, crate::panels::on_wine());
         IS_NVIDIAS.get_or_init(|| said.VendorId == driver_profile::NVIDIA);
         RDNA4.get_or_init(|| rdna4(said.VendorId, said.DeviceId));
@@ -495,6 +510,14 @@ mod tests {
         assert!([0, 10].iter().all(|&rays| Can { rays, ..enough }.lacks().is_empty()), "with ray tracing off");
         assert!(Can { barycentrics: false, ..enough }.lacks().is_empty(), "programs are made without");
         assert!(Can { in_place: false, ..enough }.lacks().is_empty(), "what the processor writes goes by copies there");
+    }
+
+    #[test]
+    fn a_larger_card_that_cannot_draw_is_told_of() {
+        let of = |all: &[(&str, u64)], memory| passed_over(&all.iter().map(|&(name, mib)| (name.to_owned(), mib)).collect::<Vec<_>>(), memory).map(str::to_owned);
+        assert_eq!(of(&[("large", 8176)], 485).as_deref(), Some("large"));
+        assert_eq!(of(&[("small", 4096), ("large", 8176)], 485).as_deref(), Some("large"));
+        assert_eq!((of(&[("in the processor", 485)], 8176), of(&[], 485)), (None, None));
     }
 
     #[test]

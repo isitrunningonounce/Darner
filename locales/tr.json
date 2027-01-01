@@ -6,6 +6,8 @@
         "tr-CY"
     ],
     "messages": {
+        "card.refused.head": "{0} desteklenmiyor",
+        "card.refused.text": "Oyunun ihtiyaç duyduğu bir özelliği yok, bu yüzden {0} çiziyor ve bu çok yavaş olabilir. Ayarlar bunu değiştirmez. Neyin eksik olduğu logda yazar.",
         "launcher.files.done": "{0} hazır. Bu başlatmadan itibaren geçerli.",
         "launcher.files.failed": "{0} indirilemedi: {1}",
         "launcher.files.get": "{0} indir",

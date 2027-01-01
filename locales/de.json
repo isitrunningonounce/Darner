@@ -9,6 +9,8 @@
         "de-LU"
     ],
     "messages": {
+        "card.refused.head": "{0} wird nicht unterstützt",
+        "card.refused.text": "Ihr fehlt etwas, das das Spiel braucht. Stattdessen zeichnet {0}, was sehr langsam sein kann. Einstellungen ändern das nicht. Was fehlt, steht im Log.",
         "launcher.files.done": "{0} ist bereit und zählt ab diesem Start.",
         "launcher.files.failed": "{0} wurde nicht heruntergeladen: {1}",
         "launcher.files.get": "{0} laden",

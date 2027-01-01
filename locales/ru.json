@@ -653,6 +653,8 @@
     "look.section.shaders": "Шейдеры",
     "look.section.sound": "Звук",
     "look.section.television": "Телевизоры",
+        "card.refused.head": "{0} не поддерживается",
+        "card.refused.text": "Ей не хватает того, что нужно игре, поэтому рисует {0}, и это может быть очень медленно. Настройки этого не изменят. Чего не хватает, написано в логе.",
         "launcher.files.done": "{0}: готово, действует с этого запуска.",
         "launcher.files.failed": "Не удалось скачать {0}: {1}",
         "launcher.files.get": "Скачать {0}",

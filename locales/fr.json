@@ -9,6 +9,8 @@
         "fr-LU"
     ],
     "messages": {
+        "card.refused.head": "{0} n'est pas pris en charge",
+        "card.refused.text": "Il lui manque quelque chose dont le jeu a besoin : {0} dessine à sa place, ce qui peut être très lent. Les réglages n'y changent rien. Le log dit ce qui manque.",
         "launcher.files.done": "{0} : prêt, dès ce démarrage.",
         "launcher.files.failed": "{0} n'a pas été téléchargé : {1}",
         "launcher.files.get": "Télécharger {0}",

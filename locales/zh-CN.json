@@ -9,6 +9,8 @@
         "zh-Hans-SG"
     ],
     "messages": {
+        "card.refused.head": "不支持 {0}",
+        "card.refused.text": "它缺少游戏需要的功能，因此改由 {0} 绘制，可能会非常慢。调整设置无法改变这一点。日志中写明了缺少什么。",
         "launcher.files.done": "{0} 已就绪，本次启动即可生效。",
         "launcher.files.failed": "{0} 下载失败：{1}",
         "launcher.files.get": "下载 {0}",

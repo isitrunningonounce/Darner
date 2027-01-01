@@ -5,6 +5,8 @@
         "pl-PL"
     ],
     "messages": {
+        "card.refused.head": "Karta {0} nie jest obsługiwana",
+        "card.refused.text": "Brakuje jej czegoś, czego gra potrzebuje, więc obraz tworzy {0}, co może być bardzo wolne. Ustawienia tego nie zmienią. W logu jest, czego brakuje.",
         "launcher.files.done": "{0}: gotowe, działa od tego uruchomienia.",
         "launcher.files.failed": "Nie pobrano {0}: {1}",
         "launcher.files.get": "Pobierz {0}",

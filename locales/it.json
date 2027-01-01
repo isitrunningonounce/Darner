@@ -6,6 +6,8 @@
         "it-CH"
     ],
     "messages": {
+        "card.refused.head": "{0} non è supportata",
+        "card.refused.text": "Le manca qualcosa di cui il gioco ha bisogno, quindi disegna {0}, e può essere molto lento. Le impostazioni non lo cambiano. Il log dice cosa manca.",
         "launcher.files.done": "{0}: pronto, da questo avvio.",
         "launcher.files.failed": "{0} non è stato scaricato: {1}",
         "launcher.files.get": "Scarica {0}",

@@ -5,6 +5,8 @@
         "cs-CZ"
     ],
     "messages": {
+        "card.refused.head": "{0} není podporována",
+        "card.refused.text": "Chybí jí něco, co hra potřebuje, proto místo ní kreslí {0}, což může být velmi pomalé. Nastavení to nezmění. Co chybí, je v logu.",
         "launcher.files.done": "{0}: připraveno. Platí od tohoto spuštění.",
         "launcher.files.failed": "{0} se nepodařilo stáhnout: {1}",
         "launcher.files.get": "Stáhnout {0}",

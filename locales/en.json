@@ -6,6 +6,8 @@
         "en-GB"
     ],
     "messages": {
+        "card.refused.head": "{0} is not supported",
+        "card.refused.text": "It lacks something the game needs, so {0} draws instead, which can be very slow. Settings do not change that. The log says what is missing.",
         "launcher.files.done": "{0} is ready. It counts from this start on.",
         "launcher.files.failed": "{0} was not downloaded: {1}",
         "launcher.files.get": "Download {0}",
