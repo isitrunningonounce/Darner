@@ -204,8 +204,9 @@ const FINER: DXGI_FORMAT = DXGI_FORMAT_R10G10B10A2_UNORM;
 
 /// Whether the rim is kept out of pictures of a format. The one place that decides it: whatever else sees to the picture's sides (another pass of
 /// the library's, #1411) has to say no here, or the rim is taken out twice.
-fn without_rim(format: DXGI_FORMAT, bright: bool) -> bool {
-    colours(format, bright).0 == SRGB && matches!(format, DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_R10G10B10A2_UNORM)
+fn without_rim(format: DXGI_FORMAT, bright: bool, set: impl Fn(&str) -> bool) -> bool {
+    // (With the one for the car the depth step rests, and with it the picture before, which the rim is measured by.)
+    !set("DARNER_FG_EDGE_FIX") && !set("DARNER_FG_CAR_FIX") && colours(format, bright).0 == SRGB && matches!(format, DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_R10G10B10A2_UNORM)
 }
 
 impl Rim {
@@ -441,7 +442,7 @@ impl Generation {
         let mut backend = Backend { header: alone(BACKEND), device: device.as_raw() };
         let mut version = Version { header: Header { kind: VERSION, next: &mut backend.header }, version: HEADERS };
         // (Marks say HDR by the format and the screen alike.)
-        let rimless = without_rim(of.format, marks & HDR != 0);
+        let rimless = without_rim(of.format, marks & HDR != 0, |name| std::env::var(name).is_ok_and(|said| said.trim() == "1"));
         let mut create =
             Create { header: Header { kind: CREATE, next: &mut version.header }, flags: marks, display: of.size, render: of.render, format: number(if rimless { FINER } else { of.format }) };
         let mut context = std::ptr::null_mut();

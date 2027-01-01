@@ -95,6 +95,17 @@ fn a_context_is_marked_with_what_its_pictures_are_like() {
     assert_eq!(colours(hdr, true), (SCRGB, [0.0, 80.0]));
 }
 
+/// Another pass that sees to the sides, or one the depth step rests for, leaves the rim where it is.
+#[test]
+fn the_rim_stays_while_another_pass_is_on() {
+    let eight = DXGI_FORMAT_R8G8B8A8_UNORM;
+    assert!(without_rim(eight, false, |_| false));
+    for name in ["DARNER_FG_EDGE_FIX", "DARNER_FG_CAR_FIX"] {
+        assert!(!without_rim(eight, false, |set| set == name), "{name}");
+    }
+    assert!(!without_rim(DXGI_FORMAT_R10G10B10A2_UNORM, true, |_| false));
+}
+
 #[test]
 fn a_picture_with_bars_is_made_between_them() {
     let of = |said| between(said).map(|edges| rows(edges, [1920, 1080]));
