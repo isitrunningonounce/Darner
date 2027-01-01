@@ -132,6 +132,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let (compiled, drawn, before) = kept(&device, graphics, folder.as_deref());
     super::rr::made::if_wanted(&places.programs.with_file_name("render.raw.pack"));
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("DARNER_PC_RENDER_SWAP").map(Into::into)).with_raw(&places.programs.with_file_name("render.raw.pack")).with_more(&places.more()));
+    pack.read_ahead_from_a_hard_disk();
     super::rr::raw_is_there(pack.any_raw());
     let asked = std::env::var("DARNER_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok());
     let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(asked.unwrap_or_else(kept_here));

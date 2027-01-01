@@ -187,6 +187,61 @@ pub(super) fn raw_of(hash: u64) -> u64 {
     hash ^ 0x7261_775f_7261_7973
 }
 
+/// Whether a file of `long` bytes may be read ahead with `free` bytes of memory: the game needs its own.
+fn has_room(long: u64, free: u64) -> bool {
+    free >= long.saturating_add(4 << 30)
+}
+
+/// Reads a file from its beginning to its end and keeps nothing of it. How many bytes that were.
+fn read_through(file: &Path) -> std::io::Result<u64> {
+    let (mut file, mut piece, mut all) = (File::open(file)?, vec![0u8; 4 << 20], 0);
+    loop {
+        match std::io::Read::read(&mut file, &mut piece)? {
+            0 => return Ok(all),
+            n => all += n as u64,
+        }
+    }
+}
+
+fn free_memory() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: a question with a structure that says how large it is.
+    unsafe {
+        let mut all: MEMORYSTATUSEX = std::mem::zeroed();
+        all.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut all) != 0 { all.ullAvailPhys } else { 0 }
+    }
+}
+
+/// Whether the drive `file` is on has to move a head for each read, as a hard disk does. None where Windows does not say.
+fn has_to_seek(file: &Path) -> Option<bool> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::{Component, Prefix};
+    /// `IOCTL_STORAGE_QUERY_PROPERTY`, and of what it may be asked `StorageDeviceSeekPenaltyProperty`.
+    const ASK: u32 = 0x002D_1400;
+    const SEEKS: u32 = 7;
+    let whole = file.canonicalize().ok()?;
+    let Component::Prefix(drive) = whole.components().next()? else { return None };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = drive.kind() else { return None };
+    // (Without any rights to it: it is only asked what it is.)
+    let drive = std::fs::OpenOptions::new().access_mode(0).share_mode(3).open(format!(r"\\.\{}:", letter as char)).ok()?;
+    let (asked, mut said, mut long) = ([SEEKS, 0, 0], [0u32; 3], 0);
+    // SAFETY: the handle is open, and both buffers are as long as is said.
+    let ok = unsafe {
+        windows_sys::Win32::System::IO::DeviceIoControl(
+            drive.as_raw_handle().cast(),
+            ASK,
+            asked.as_ptr().cast(),
+            size_of_val(&asked) as u32,
+            said.as_mut_ptr().cast(),
+            size_of_val(&said) as u32,
+            &mut long,
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0 && long >= 9).then_some(said[2] & 0xFF != 0)
+}
+
 impl Pack {
     /// Has Windows read all of the file, in order, while others go on. For whoever is about to look into every program: one by one, a hard disk
     /// takes ten times as long.
@@ -197,6 +252,29 @@ impl Pack {
             // SAFETY: the view is there as long as this.
             if let Err(e) = unsafe { PrefetchVirtualMemory(GetCurrentProcess(), &[all], 0) } {
                 tracing::debug!("the programs are read as they are needed: {e}");
+            }
+        };
+        let _ = std::thread::Builder::new().name("pc-pack".into()).spawn(read);
+    }
+
+    /// The same before play, if the file is on a hard disk and the PC has the memory: there each program took 26 ms to find, and a place with hundreds
+    /// of them stood still for 36 seconds (Mabuklle's PC, whose pipelines were all kept on a fast drive). Elsewhere they are read as they are needed.
+    pub fn read_ahead_from_a_hard_disk(&self) {
+        let (long, file) = (self.map.len as u64, self.file.clone());
+        let read = move || {
+            if has_to_seek(&file) != Some(true) {
+                return;
+            }
+            let free = free_memory();
+            if !has_room(long, free) {
+                tracing::info!("PC renderer: the programs are on a hard disk and are read as they are needed: {} MiB of memory are free", free >> 20);
+                return;
+            }
+            let begun = std::time::Instant::now();
+            // (What Windows has read of a file is what a view of the file shows, too.)
+            match read_through(&file) {
+                Ok(read) => tracing::info!("PC renderer: the programs are on a hard disk: {} of {} MiB read ahead in {:.1} s", read >> 20, long >> 20, begun.elapsed().as_secs_f32()),
+                Err(e) => tracing::info!("PC renderer: the programs are on a hard disk and are read as they are needed: {e}"),
             }
         };
         let _ = std::thread::Builder::new().name("pc-pack".into()).spawn(read);
@@ -747,6 +825,23 @@ pub(crate) mod tests {
         assert!(index(&stage).err().unwrap().contains("stage number 5"));
         assert!(index(&written(&[(1, 2, 0, vec![], vec![]), (1, 2, 0, vec![], vec![])])).err().unwrap().contains("twice"));
         assert!(Pack::open(Path::new(r"C:\there is no such pack")).is_err());
+    }
+
+    #[test]
+    fn a_pack_on_a_hard_disk_is_read_ahead_where_there_is_room() {
+        assert!(has_room(1 << 30, 5 << 30) && !has_room(1 << 30, (5 << 30) - 1) && !has_room(u64::MAX, u64::MAX - 1));
+        assert!(free_memory() > 0);
+        // What this PC's drives are is not known here; that Windows is asked rightly is seen by an answer for the one it is on.
+        let here = std::env::current_exe().unwrap();
+        println!("{}: {:?}", here.display(), has_to_seek(&here));
+        for drive in 'C'..='Z' {
+            if let Some(seeks) = has_to_seek(Path::new(&format!(r"{drive}:\"))) {
+                println!("drive {drive}: {}", if seeks { "a hard disk" } else { "no hard disk" });
+            }
+        }
+        assert_eq!(has_to_seek(Path::new(r"C:\there is no such pack")), None);
+        assert_eq!(read_through(&here).unwrap(), here.metadata().unwrap().len());
+        pack("ahead", &[(1, 1, 0, Data::of(VERTEX).written(), vec![1, 2, 3])]).read_ahead_from_a_hard_disk();
     }
 
     /// The order the file is written in is not what the search depends on.

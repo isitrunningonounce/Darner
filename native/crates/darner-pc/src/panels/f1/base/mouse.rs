@@ -634,7 +634,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         key: "dive",
         aliases: &[],
         label: "Dive",
-        about: "While moving on foot: dive.",
+        about: "While swimming: dive under water.",
         default_text: "Ctrl",
     },
     ControlMeta {
