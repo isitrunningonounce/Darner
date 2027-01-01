@@ -639,7 +639,7 @@ fn hotkey_name(h: Hotkey) -> String {
 }
 
 /// Darner's own keys: the menus and panels they open, never a trainer key.
-const DARNERS_KEYS: [u8; 6] = [0x1B, 0x70, 0x72, 0x76, 0x79, 0x7A];
+pub(super) const DARNERS_KEYS: [u8; 6] = [0x1B, 0x70, 0x72, 0x76, 0x79, 0x7A];
 
 /// Who has `h` now, but option `i` (a locale-ready name), or why it cannot be had (`Err`).
 fn hotkey_owner(h: Hotkey, i: usize) -> Result<Option<String>, String> {
@@ -1010,6 +1010,11 @@ fn fill_bindings(tabs: &mut [Tab], profile: mouse::Profile) {
     }
 }
 
+/// The rows with a key out of the list: the tab [`KEYS`] has those. One without a key is not in the picture, and gets its key here.
+fn leave_to_the_picture(items: &mut Vec<Item>, has_key: impl Fn(&str) -> bool) {
+    items.retain(|item| !matches!(item, Item::Bind(control) if has_key(mouse::CONTROLS[*control].key)));
+}
+
 /// The key layouts' names, in `mouse::Profile::ALL`'s order.
 fn profile_name(p: mouse::Profile) -> &'static str {
     t(match p {
@@ -1045,10 +1050,13 @@ fn mnk_fixed() -> Option<&'static str> {
     }
 }
 
+/// What `mouse::format_binding` says of a row without a key.
+const UNBOUND: &str = "(unbound)";
+
 /// A control's keys as KEY BINDINGS shows them: none in the language shown.
 fn binding_shown(control: usize) -> String {
     let shown = mouse::format_binding(mouse::CONTROLS[control].key);
-    if shown == "(unbound)" { t("look.bind.none").to_owned() } else { shown }
+    if shown == UNBOUND { t("look.bind.none").to_owned() } else { shown }
 }
 
 /// The untested options' tabs, by their keys.
@@ -1219,6 +1227,10 @@ fn tabs(s: &State) -> Vec<Tab> {
         if let Some(controls) = tabs.iter_mut().find(|t| t.name == "look.tab.controls") {
             for sec in &mut controls.sections {
                 sec.items.retain(|&item| !super::base::ready::left_out(item));
+                // (The list of Darner's own controls stays: a row of it can have more than one key, or none.)
+                if darner_input::truekeys::on() {
+                    leave_to_the_picture(&mut sec.items, |row| mouse::format_binding(row) != UNBOUND);
+                }
             }
             controls.sections.retain(|sec| !sec.items.is_empty() || sec.title == SHARE_CONTROLS);
             controls.sections.retain(|sec| {
@@ -1442,6 +1454,24 @@ pub(super) fn page_rows(s: &State) -> (Vec<String>, usize) {
 #[cfg(test)]
 pub(super) fn tab_of(s: &State, name: &str) -> Option<usize> {
     tabs(s).iter().position(|tab| tab.name == name)
+}
+
+/// The rows of Controls that are for a key.
+#[cfg(test)]
+pub(super) fn keys_in_controls(s: &State) -> Vec<&'static str> {
+    let controls = tabs(s).into_iter().find(|tab| tab.name == "look.tab.controls").expect("the tab");
+    let rows = controls.sections.into_iter().flat_map(|section| section.items);
+    rows.filter_map(|item| if let Item::Bind(control) = item { Some(mouse::CONTROLS[control].key) } else { None }).collect()
+}
+
+/// The names of the rows a search for that finds. The menu is as before then.
+#[cfg(test)]
+pub(super) fn found_for(s: &mut State, words: &str) -> Vec<String> {
+    let before = s.menu.look.tab;
+    search_for(s, words.to_owned());
+    let names = found(s);
+    (s.menu.look.search, s.menu.look.tab) = (None, before);
+    names
 }
 
 /// The names of the rows the search has found.
@@ -4744,7 +4774,8 @@ fn key_map_step(s: &mut State, input: keymap::Input) -> bool {
     // (The files are only asked when something was.)
     let duties = if input.asks() { keymap::Duties::now() } else { keymap::Duties::default() };
     let waited = map.waits();
-    let changed = map.step(input, &duties, mouse::live_enabled(), keymap::Trade::run);
+    let settings = s.path.clone();
+    let changed = map.step(input, &duties, mouse::live_enabled(), |trade| trade.run(&settings));
     if map.waits() != waited {
         mouse::set_capturing_rebind(!waited);
     }
@@ -4801,6 +4832,19 @@ fn text_box_view(s: &State) -> Option<dmenu::TextBox> {
         at: tb.at,
         hint: t(if s.menu.look.pad { "look.text_box.pad" } else { "look.text_box.keys" }).to_owned(),
     })
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::{Item, leave_to_the_picture, mouse};
+
+    #[test]
+    fn a_row_without_a_key_stays_in_the_list() {
+        let row = |key: &str| Item::Bind(mouse::CONTROLS.iter().position(|control| control.key == key).unwrap());
+        let mut items = vec![Item::Profile, row("reload"), row("show_fps"), row("screenshot"), Item::ResetControls];
+        leave_to_the_picture(&mut items, |key| key != "show_fps");
+        assert_eq!(items, [Item::Profile, row("show_fps"), Item::ResetControls]);
+    }
 }
 
 #[cfg(test)]

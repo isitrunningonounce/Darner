@@ -2,22 +2,26 @@
 //! does, and a click on it gives that to another key.
 //!
 //! With TrueKeys the two keys trade places in its whole file (`darner_input::truekeys::trade`); with Darner's own controls in all rows of the list that
-//! have one of them ([`mouse::trade_keys`]). Darner's own hotkeys are in the picture either way.
+//! have one of them ([`mouse::trade_keys`]). Darner's own hotkeys are in the picture either way, and the trainer's in a colour of their own: those are
+//! in `trainer.ini` and trade places among themselves ([`trainer::bind_keys`]).
 
 use std::collections::BTreeMap;
 
+use darner_input::mnk;
 use darner_input::truekeys::{self, Does, Place};
 
 use super::base::core::i18n::{format, text as t};
 use super::base::mouse;
 use super::menu::{BACK, CONFIRM, DOWN, LEFT, RIGHT, UP};
 use super::overlay::dmenu::{self, CapTone};
-use super::textbox;
+use super::{textbox, trainer};
+use crate::trainer as options;
 
 /// The wheel's two ways, as `truekeys.ini` numbers them.
 const WHEEL_UP: u16 = 0x100;
 const WHEEL_DOWN: u16 = 0x101;
 const LEFT_BUTTON: u8 = 0x01;
+const RIGHT_BUTTON: u8 = 0x02;
 const ESC: u8 = 0x1B;
 /// The key that changes the view (`crate::settings::f7_counts`), which has no row.
 const VIEW: u16 = 0x76;
@@ -42,14 +46,30 @@ struct Key {
     at: [f32; 4],
 }
 
-/// The picture as the player left it: whether it is for a narrow menu, its keys, the one it tells of, the one that is to trade places with the next one
-/// pressed, and what it says of the last change.
+/// What a key does for whom: each can go to another key without the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// For the game, or for Darner.
+    Game,
+    Trainer,
+}
+
+/// A key that is to trade places with the next one pressed: which, what of it, and what else of it if it is pressed again itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Change {
+    key: usize,
+    part: Part,
+    then: Option<Part>,
+}
+
+/// The picture as the player left it: whether it is for a narrow menu, its keys, the one it tells of, the change that waits for a key, and what it says
+/// of the last one.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct KeyMap {
     narrow: bool,
     keys: Vec<Key>,
     at: usize,
-    change: Option<usize>,
+    change: Option<Change>,
     says: Option<String>,
 }
 
@@ -74,22 +94,27 @@ impl Input<'_> {
     }
 }
 
-/// Two keys that are to trade places: in TrueKeys' file, or in Darner's.
+/// Two keys that are to trade places: in TrueKeys' file, or in Darner's; or the trainer's options that get another key, with that.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Trade {
     TrueKeys(u16, u16),
     Rows(String, String),
+    Trainer(Vec<(usize, u16)>),
 }
 
 impl Trade {
-    /// Does it, in the files.
-    pub(super) fn run(&self) -> Result<(), String> {
+    /// Does it, in the files. (The trainer's is beside `settings`.)
+    pub(super) fn run(&self, settings: &std::path::Path) -> Result<(), String> {
         match self {
             Trade::TrueKeys(one, two) => truekeys::trade(*one, *two).map(|_| ()),
             Trade::Rows(one, two) => mouse::trade_keys(one, two),
+            Trade::Trainer(keys) => trainer::bind_keys(settings, keys),
         }
     }
 }
+
+/// Of a trainer's hotkey, which of Ctrl, Shift and Alt are held with it.
+const HELD_WITH: u16 = 0xFF00;
 
 /// What the keys do now.
 #[derive(Clone, Debug, Default)]
@@ -100,11 +125,46 @@ pub(super) struct Duties {
     rows: Vec<(&'static str, Vec<String>)>,
     /// F7 changes the view.
     view: bool,
+    /// The trainer's options that have a hotkey, with that. (None: there is no trainer, as the player asked.)
+    trainer: Option<Vec<(usize, u16)>>,
 }
 
 impl Duties {
     pub(super) fn now() -> Self {
-        Duties { truekeys: truekeys::on().then(truekeys::keys), rows: mouse::rows_and_keys(), view: crate::settings::f7_counts() }
+        let hotkeys = || (0..options::ACTIONS.len()).map(|i| (i, options::key(i))).filter(|&(_, hotkey)| hotkey != 0).collect();
+        Duties {
+            truekeys: truekeys::on().then(truekeys::keys),
+            rows: mouse::rows_and_keys(),
+            view: crate::settings::f7_counts(),
+            trainer: (!options::locked()).then(hotkeys),
+        }
+    }
+
+    /// The trainer's options with that key, alone or with others held.
+    fn options_of(&self, code: u16) -> impl Iterator<Item = (usize, u16)> {
+        let names = u8::try_from(code).map_or([0; 2], |vk| [vk, mouse::normalize_rebind_vk(vk)]);
+        self.trainer.iter().flatten().copied().filter(move |&(_, hotkey)| names.contains(&(hotkey as u8)))
+    }
+
+    /// Whether the trainer has the key for itself: of one that is its hotkey alone the game hears nothing.
+    fn trainer_takes(&self, code: u16) -> bool {
+        self.options_of(code).any(|(_, hotkey)| hotkey & HELD_WITH == 0)
+    }
+
+    fn is_hotkey(&self, code: u16) -> bool {
+        self.options_of(code).next().is_some()
+    }
+
+    /// What of this key can go to another one, first what has its colour. `live`: the keyboard and the mouse play the game.
+    fn parts(&self, code: u16, live: bool) -> Vec<Part> {
+        let mut parts = Vec::new();
+        if live && self.moves(code) {
+            parts.push(Part::Game);
+        }
+        if self.is_hotkey(code) {
+            parts.insert(if self.trainer_takes(code) { 0 } else { parts.len() }, Part::Trainer);
+        }
+        parts
     }
 
     fn game(&self, code: u16) -> Option<&Vec<Does>> {
@@ -134,6 +194,9 @@ impl Duties {
     }
 
     fn tone(&self, code: u16) -> CapTone {
+        if self.trainer_takes(code) || self.is_hotkey(code) && !self.does_something(code) {
+            return CapTone::Trainer;
+        }
         match (self.does_something(code), self.moves(code)) {
             (false, _) => CapTone::Free,
             (true, false) => CapTone::Fixed,
@@ -144,6 +207,13 @@ impl Duties {
     /// What the key does: each place, and what it does there.
     fn lines(&self, code: u16) -> Vec<(String, String)> {
         let mut lines: Vec<(&str, Vec<String>)> = Vec::new();
+        let hotkeys: Vec<String> = self
+            .options_of(code)
+            .map(|(i, hotkey)| if hotkey & HELD_WITH == 0 { trainer::label(i) } else { format!("{} ({})", trainer::label(i), trainer::key_name(hotkey)) })
+            .collect();
+        if !hotkeys.is_empty() {
+            lines.push(("look.tab.trainer", hotkeys));
+        }
         let mut say = |place: &'static str, what: String| match lines.iter_mut().find(|(at, _)| *at == place) {
             Some((_, said)) if said.contains(&what) => {}
             Some((_, said)) => said.push(what),
@@ -168,10 +238,21 @@ impl Duties {
     }
 
     /// `from`'s place for `to`, and the other way round; or why not.
-    fn trade(&self, from: &Key, to: &Key) -> Result<Trade, String> {
+    fn trade(&self, from: &Key, to: &Key, part: Part) -> Result<Trade, String> {
+        match part {
+            Part::Game => self.trade_duties(from, to),
+            Part::Trainer => self.trade_hotkeys(from, to),
+        }
+    }
+
+    fn trade_duties(&self, from: &Key, to: &Key) -> Result<Trade, String> {
         let no = || format("look.keymap.refused", &[&to.name]);
         if self.is_view(to.code) {
             return Err(no());
+        }
+        // (Nothing would be heard of it there.)
+        if self.trainer_takes(to.code) || self.trainer_takes(from.code) && self.does_something(to.code) {
+            return Err(format("look.keymap.in_use", &[&to.name]));
         }
         let hotkeys = |code| self.truekeys.is_some() && self.rows_of(code).next().is_some();
         // (The game's keys and Darner's are in different files: one that has both would do both.)
@@ -186,6 +267,28 @@ impl Duties {
             _ => Err(no()),
         }
     }
+
+    /// The same with the trainer's hotkeys on the two, what is held with each as it was. None takes a key from the game that the game still had.
+    fn trade_hotkeys(&self, from: &Key, to: &Key) -> Result<Trade, String> {
+        let Some((new, old)) = hotkey_vk(to.code).zip(u8::try_from(from.code).ok().map(mouse::normalize_rebind_vk)) else {
+            return Err(format("look.keymap.refused", &[&to.name]));
+        };
+        let takes = |one: &Key, other: &Key| self.trainer_takes(one.code) && !self.trainer_takes(other.code) && self.does_something(other.code);
+        let darners = self.rows_of(to.code).any(mouse::is_own_hotkey);
+        if darners || takes(from, to) || takes(to, from) {
+            return Err(format("look.keymap.in_use", &[&to.name]));
+        }
+        let on = |key: &Key, vk: u8| self.options_of(key.code).map(move |(i, hotkey)| (i, hotkey & HELD_WITH | u16::from(vk))).collect::<Vec<_>>();
+        Ok(Trade::Trainer([on(from, new), on(to, old)].concat()))
+    }
+}
+
+/// The key as a hotkey of the trainer's, if it can be one: as on its own tab not Shift, Ctrl or Alt and none of Darner's, nor the buttons that shoot and
+/// aim; and one that `trainer.ini` has a name for.
+fn hotkey_vk(code: u16) -> Option<u8> {
+    let vk = u8::try_from(code).ok()?;
+    let never = options::modifier_of(vk) != 0 || super::look::DARNERS_KEYS.contains(&vk) || matches!(vk, LEFT_BUTTON | RIGHT_BUTTON);
+    (!never && mnk::key_of(&mnk::vk_name(vk)) == Some(vk)).then_some(vk)
 }
 
 fn place_key(place: Place) -> &'static str {
@@ -440,7 +543,7 @@ impl KeyMap {
             self.at = over;
         }
         match self.change {
-            Some(from) => self.hear(from, input, duties, run),
+            Some(change) => self.hear(change, input, duties, run),
             None => self.look(input, duties, live),
         }
         *self != before
@@ -457,18 +560,18 @@ impl KeyMap {
             self.at = key;
             self.says = None;
             let code = self.keys[key].code;
-            if !duties.moves(code) {
-                // (What is said of the key says why: it is free, or stays.)
-            } else if !live {
+            // (If nothing can, what is said of the key says why: it is free, or stays.)
+            let parts = duties.parts(code, live);
+            self.change = parts.first().map(|&part| Change { key, part, then: parts.get(1).copied() });
+            if self.change.is_none() && duties.moves(code) {
                 self.says = Some(t("look.bind.needs_mnk").to_owned());
-            } else {
-                self.change = Some(key);
             }
         }
     }
 
     /// A new key is waited for.
-    fn hear(&mut self, place: usize, input: Input, duties: &Duties, run: impl FnOnce(&Trade) -> Result<(), String>) {
+    fn hear(&mut self, change: Change, input: Input, duties: &Duties, run: impl FnOnce(&Trade) -> Result<(), String>) {
+        let Change { key: place, part, then } = change;
         let from = self.keys[place].clone();
         // (So does a click on something else of the menu, which does nothing more.)
         let elsewhere = input.click.is_some_and(|hit| !matches!(hit, dmenu::Hit::Cap(_)));
@@ -488,16 +591,22 @@ impl KeyMap {
         };
         let Some(to) = to else { return };
         if to.code == from.code {
-            (self.change, self.at) = (None, place);
+            self.change = then.map(|part| Change { key: place, part, then: None });
+            (self.at, self.says) = (place, None);
             return;
         }
-        let taken = duties.does_something(to.code);
-        match duties.trade(&from, &to).and_then(|trade| run(&trade).map(|()| trade)) {
+        let says = match (part, duties.does_something(to.code), duties.is_hotkey(to.code)) {
+            (Part::Game, true, _) => "look.keymap.traded",
+            (Part::Game, false, _) => "look.keymap.moved",
+            (Part::Trainer, _, true) => "look.keymap.trainer_traded",
+            (Part::Trainer, _, false) => "look.keymap.trainer_moved",
+        };
+        match duties.trade(&from, &to, part).and_then(|trade| run(&trade).map(|()| trade)) {
             Ok(trade) => {
                 tracing::info!("controls       the picture of the keyboard: {trade:?}");
                 self.change = None;
                 self.at = self.keys.iter().position(|key| key.code == to.code).unwrap_or(place);
-                self.says = Some(format(if taken { "look.keymap.traded" } else { "look.keymap.moved" }, &[&from.name, &to.name]));
+                self.says = Some(format(says, &[&from.name, &to.name]));
             }
             // (It goes on waiting: another key may be pressed at once.)
             Err(why) => self.says = Some(why),
@@ -542,29 +651,49 @@ impl KeyMap {
         let key = &self.keys[self.at];
         let lines = duties.lines(key.code);
         let says = match (self.change, &self.says) {
-            (Some(_), Some(why)) => format!("{why} {}", self.asks()),
-            (Some(_), None) => self.asks(),
+            (Some(change), Some(why)) => format!("{why} {}", self.asks(change)),
+            (Some(change), None) => self.asks(change) + &self.asks_again(change),
             (None, Some(says)) => says.clone(),
+            (None, None) if duties.trainer_takes(key.code) && duties.does_something(key.code) => {
+                format!("{} {}", t("look.keymap.trainer_takes"), t("look.keymap.change"))
+            }
+            (None, None) if duties.is_hotkey(key.code) => t("look.keymap.change").to_owned(),
             (None, None) => t(match duties.tone(key.code) {
                 CapTone::Free => "look.keymap.nothing",
                 CapTone::Fixed => "look.keymap.stays",
-                CapTone::Set => "look.keymap.change",
+                CapTone::Set | CapTone::Trainer => "look.keymap.change",
             })
             .to_owned(),
         };
+        let mut legend = vec![(CapTone::Set, "look.keymap.legend.set"), (CapTone::Fixed, "look.keymap.legend.fixed"), (CapTone::Free, "look.keymap.legend.free")];
+        if duties.trainer.is_some() {
+            legend.insert(2, (CapTone::Trainer, "look.keymap.legend.trainer"));
+        }
+        let cap = |key: &Key| {
+            let tone = duties.tone(key.code);
+            dmenu::Cap { label: key.label.clone(), at: key.at, tone, hotkey: tone != CapTone::Trainer && duties.is_hotkey(key.code) }
+        };
         dmenu::KeyMap {
-            caps: self.keys.iter().map(|key| dmenu::Cap { label: key.label.clone(), at: key.at, tone: duties.tone(key.code) }).collect(),
+            caps: self.keys.iter().map(cap).collect(),
             at: self.at,
-            waiting: self.change,
-            legend: ["look.keymap.legend.set", "look.keymap.legend.fixed", "look.keymap.legend.free"].map(|key| t(key).to_owned()),
+            waiting: self.change.map(|change| change.key),
+            legend: legend.into_iter().map(|(tone, key)| (tone, t(key).to_owned())).collect(),
             name: key.name.clone(),
             lines,
             says,
         }
     }
 
-    fn asks(&self) -> String {
-        self.change.map_or_else(String::new, |from| format("look.keymap.press", &[&self.keys[from].name]))
+    fn asks(&self, change: Change) -> String {
+        format(if change.part == Part::Game { "look.keymap.press" } else { "look.keymap.trainer_press" }, &[&self.keys[change.key].name])
+    }
+
+    /// What the same key does if it is pressed again, if anything.
+    fn asks_again(&self, change: Change) -> String {
+        change.then.map_or_else(String::new, |then| {
+            let again = if then == Part::Game { "look.keymap.again_game" } else { "look.keymap.again_trainer" };
+            format!(" {}", format(again, &[&self.keys[change.key].name]))
+        })
     }
 }
 
@@ -614,7 +743,17 @@ mod tests {
     fn usual() -> Duties {
         let rows = [("show_menu", vec!["F1", "F10"]), ("show_limits", vec!["F2"]), ("screenshot", vec!["F12"])];
         let rows = rows.map(|(row, keys)| (row, keys.into_iter().map(str::to_owned).collect())).to_vec();
-        Duties { truekeys: Some(truekeys::keys_in(USUAL)), rows, view: true }
+        Duties { truekeys: Some(truekeys::keys_in(USUAL)), rows, view: true, trainer: Some(Vec::new()) }
+    }
+
+    fn option(name: &str) -> usize {
+        options::action_index(name).unwrap()
+    }
+
+    /// The usual keys with a trainer's: on 1 and 2, which the game has too, on O, which it has not, and on F with Ctrl.
+    fn with_hotkeys() -> Duties {
+        let hotkeys = [("heal", u16::from(b'1')), ("noclip", u16::from(b'2')), ("clear_wanted", u16::from(O)), ("invincible", options::CTRL | u16::from(F))];
+        Duties { trainer: Some(hotkeys.map(|(name, hotkey)| (option(name), hotkey)).to_vec()), ..usual() }
     }
 
     /// The picture as a player has it before him, and what was written.
@@ -827,6 +966,97 @@ mod tests {
         played.click(0xA1);
         played.press(0x20);
         assert_eq!(played.done, [Trade::Rows("Shift".into(), "Space".into())]);
+    }
+
+    #[test]
+    fn the_trainers_hotkeys_have_a_colour_of_their_own() {
+        let duties = with_hotkeys();
+        // (F is the game's still, with a mark.)
+        assert_eq!([b'1', b'2', O, F, b'3', F5].map(|key| duties.tone(key.into())), [CapTone::Trainer, CapTone::Trainer, CapTone::Trainer, CapTone::Set, CapTone::Set, CapTone::Free]);
+        let map = KeyMap::of(false, picture(false, false));
+        let marked = |duties: &Duties| map.view(duties).caps.into_iter().filter(|cap| cap.hotkey).map(|cap| cap.label).collect::<Vec<_>>();
+        assert_eq!(marked(&duties), ["F"]);
+        assert!(map.view(&duties).legend.iter().any(|(tone, _)| *tone == CapTone::Trainer));
+        // What it does for the trainer comes first, with what is held for it, and then what the game has on it.
+        let trainer = |what: String| (t("look.tab.trainer").to_owned(), what);
+        assert_eq!(duties.lines(O.into()), [trainer(trainer::label(option("clear_wanted")))]);
+        assert_eq!(duties.lines(b'1'.into())[0], trainer(trainer::label(option("heal"))));
+        assert_eq!(duties.lines(b'1'.into())[1..], usual().lines(b'1'.into()));
+        assert_eq!(duties.lines(F.into())[0], trainer(format!("{} (Ctrl+F)", trainer::label(option("invincible")))));
+        // And that the game hears nothing of the key, where that is so.
+        let says = |key: u8| {
+            let mut played = Played { duties: with_hotkeys(), ..Played::new() };
+            played.step(Input { over: Some(played.at(key)), ..Input::default() });
+            played.says()
+        };
+        assert_eq!([b'1', O, F].map(|key| says(key).contains(t("look.keymap.trainer_takes"))), [true, false, false]);
+        // Without a trainer nothing is said of one.
+        let none = Duties { trainer: None, ..usual() };
+        assert!(map.view(&none).legend.iter().all(|(tone, _)| *tone != CapTone::Trainer) && marked(&none).is_empty());
+    }
+
+    #[test]
+    fn a_hotkey_of_the_trainers_goes_to_another_key_and_the_games_stays() {
+        let mut played = Played { duties: with_hotkeys(), ..Played::new() };
+        let to = |name, hotkey: u16| (option(name), hotkey);
+        played.click(b'1');
+        assert!(played.says().starts_with(&format("look.keymap.trainer_press", &[&"1"])));
+        played.press(F5);
+        assert_eq!(played.done, [Trade::Trainer(vec![to("heal", F5.into())])]);
+        assert_eq!(played.says(), format("look.keymap.trainer_moved", &[&"1", &"F5"]));
+        // Two hotkeys trade places, also where the game has both keys: it had neither before.
+        played.click(b'1');
+        played.click(b'2');
+        assert_eq!(played.done[1..], [Trade::Trainer(vec![to("heal", b'2'.into()), to("noclip", b'1'.into())])]);
+        assert_eq!(played.says(), format("look.keymap.trainer_traded", &[&"1", &"2"]));
+        // Of a key with both the game's goes first. The same key again is for the other, and once more for neither.
+        played.click(F);
+        assert!(played.says().ends_with(&format("look.keymap.again_trainer", &[&"F"])));
+        played.click(F);
+        assert_eq!(played.says(), format("look.keymap.trainer_press", &[&"F"]));
+        played.click(F);
+        assert!(!played.map.waits() && played.done.len() == 2);
+        played.click(F);
+        played.press(F);
+        played.press(W);
+        assert_eq!(played.done[2..], [Trade::Trainer(vec![to("invincible", options::CTRL | u16::from(W))])], "with Ctrl it takes nothing from the game");
+        played.click(F);
+        played.press(U);
+        assert_eq!(played.done[3..], [moved(F, U)]);
+        // Of one the trainer has for itself the trainer's goes first, and then the game's.
+        played.click(b'2');
+        assert!(played.says().ends_with(&format("look.keymap.again_game", &[&"2"])));
+        played.click(b'2');
+        played.press(F5);
+        assert_eq!(played.done[4..], [moved(b'2', F5)]);
+        // It needs no mouse and keyboard in the game.
+        let mut played = Played { duties: with_hotkeys(), live: false, ..Played::new() };
+        played.click(F);
+        assert_eq!(played.says(), format("look.keymap.trainer_press", &[&"F"]));
+    }
+
+    #[test]
+    fn no_key_is_given_to_the_trainer_and_the_game() {
+        let mut played = Played { duties: with_hotkeys(), ..Played::new() };
+        played.click(O);
+        for (not, why) in [(W, "look.keymap.in_use"), (F2, "look.keymap.in_use"), (0xA0, "look.keymap.refused"), (0x02, "look.keymap.refused"), (0x70, "look.keymap.refused")] {
+            played.press(not);
+            let name = truekeys::key_name(not.into());
+            assert!(played.map.waits() && played.says().starts_with(&format(why, &[&name])), "{not:#x}: {}", played.says());
+        }
+        // (In 1's place the game would lose O's for clear_wanted, which it does not have: 1 is the trainer's already.)
+        played.press(b'1');
+        assert_eq!(played.done, [Trade::Trainer(vec![(option("clear_wanted"), b'1'.into()), (option("heal"), O.into())])]);
+        // The game's do not go where the trainer would take them: to a key of its own, or for another to one it leaves.
+        played.click(W);
+        played.press(O);
+        assert!(played.map.waits() && played.says().starts_with(&format("look.keymap.in_use", &[&"O"])));
+        played.press(ESC);
+        played.click(b'1');
+        played.click(b'1');
+        played.press(W);
+        assert!(played.map.waits() && played.says().starts_with(&format("look.keymap.in_use", &[&"W"])));
+        assert_eq!(played.done.len(), 1);
     }
 
     #[test]

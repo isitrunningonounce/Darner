@@ -439,6 +439,14 @@ fn the_search_leads_to_the_keyboard(panels: &mut crate::panels::Panels) {
     look::click(state().as_mut().unwrap(), overlay::dmenu::Hit::Tab(before));
 }
 
+/// A key is in one place: in the picture. Whoever looks for its row still finds it.
+fn the_keys_are_not_in_controls_as_well() {
+    assert!(darner_input::truekeys::on());
+    assert!(look::keys_in_controls(state().as_ref().unwrap()).iter().all(|row| base::mouse::format_binding(row) == "(unbound)"));
+    let hotkey = i18n::text("look.bind.screenshot").to_owned();
+    assert!(look::found_for(state().as_mut().unwrap(), &hotkey).contains(&hotkey));
+}
+
 fn the_mouse_finds_the_way_back_from_a_trainer_page(output: [u32; 2]) {
     use overlay::dmenu::{Hit, hit_at};
     let rows = || look::page_rows(state().as_ref().unwrap());
@@ -501,6 +509,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     the_mouse_reaches_the_lines_of_a_list(output);
     the_mouse_finds_the_way_back_from_a_trainer_page(output);
     the_search_leads_to_the_keyboard(&mut panels);
+    the_keys_are_not_in_controls_as_well();
     the_picture_of_the_keyboard_is_a_tab_and_hears_the_mouse(output, pictures.as_deref());
     let mut key = |vk, down| panels.turn(Some(crate::panels::Event::Key { vk, down }), std::time::Instant::now());
     let page = || look::page_now(state().as_ref().unwrap());

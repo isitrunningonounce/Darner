@@ -203,30 +203,32 @@ pub struct TextBox {
     pub hint: String,
 }
 
-/// Whether a key of the picture does something, and whether that can go to another key.
+/// Whether a key of the picture does something, and whether that can go to another key; or that it is the trainer's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CapTone {
     Set,
     Fixed,
+    Trainer,
     Free,
 }
 
-/// A key of the picture: what is on it, and where it is (left, top, width and height, in keys).
+/// A key of the picture: what is on it, and where it is (left, top, width and height, in keys). `hotkey`: with Ctrl, Shift or Alt it is the trainer's too.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cap {
     pub label: String,
     pub at: [f32; 4],
     pub tone: CapTone,
+    pub hotkey: bool,
 }
 
-/// The picture of the keyboard and the mouse: the keys, the one it tells of and the one that waits for its new place, what the colours mean (as
-/// [`CapTone`] has them), the key's name, what it does (where, and what), and what can be done with it or was done.
+/// The picture of the keyboard and the mouse: the keys, the one it tells of and the one that waits for its new place, what the colours mean, the key's
+/// name, what it does (where, and what), and what can be done with it or was done.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyMap {
     pub caps: Vec<Cap>,
     pub at: usize,
     pub waiting: Option<usize>,
-    pub legend: [String; 3],
+    pub legend: Vec<(CapTone, String)>,
     pub name: String,
     pub lines: Vec<(String, String)>,
     pub says: String,
@@ -2094,7 +2096,9 @@ const MAP_GAP: f32 = 1.5;
 /// What is under the keys has this much at least.
 const MAP_UNDER: f32 = 175.0;
 /// The same in the column, where what stands beside it in the box is over and under it.
-const MAP_UNDER_DOCKED: f32 = 225.0;
+const MAP_UNDER_DOCKED: f32 = 245.0;
+/// A line of what the colours mean, in the column.
+const MAP_LEGEND: f32 = 20.0;
 /// How much wider than high a key may be, so that its name fits where the height is short.
 const MAP_FLAT: f32 = 1.25;
 /// From the names of the places to what the key does there.
@@ -2106,6 +2110,7 @@ fn cap_colours(tone: CapTone) -> (Rgb, f32, Rgb, Rgb) {
     match tone {
         CapTone::Set => (theme::CYAN, 0.34, theme::CYAN, theme::WHITE),
         CapTone::Fixed => (theme::LABEL, 0.2, theme::MUTED, theme::LABEL),
+        CapTone::Trainer => (theme::PINK, 0.34, theme::PINK, theme::WHITE),
         CapTone::Free => (theme::GRAPH_BG, 1.0, theme::BORDER, theme::MUTED),
     }
 }
@@ -2147,6 +2152,9 @@ fn draw_key_map(c: &mut Canvas, map: &KeyMap, g: &Geo, text: f32, k: f32, hits: 
             c.round_rect(at, p(5.0), edge, edge, 0.9, Some(hair));
             ink
         };
+        if cap.hotkey {
+            c.round_rect((at.2 - p(10.0), at.1 + p(3.0), at.2 - p(3.0), at.1 + p(10.0)), p(3.5), theme::PINK, theme::PINK, 1.0, None);
+        }
         // (Smaller rather than cut, if it must.)
         let room = (at.2 - at.0 - p(4.0)) as i32;
         let face = [14.0, 12.0, 10.5, 9.0].map(|size| font(size, true)).into_iter().find(|&face| c.text_width(&cap.label, face) <= room);
@@ -2160,9 +2168,13 @@ fn draw_key_map(c: &mut Canvas, map: &KeyMap, g: &Geo, text: f32, k: f32, hits: 
     // are right under the keys, and the other is at the foot.
     let under = top + down * high;
     let small = font(14.0, false);
-    let (mut x, mut y) = if g.dock { (LIST_LEFT, under + 18.0) } else { (g.about_left, floor - 2.5 * MAP_LINE) };
-    for (tone, says) in [CapTone::Set, CapTone::Fixed, CapTone::Free].into_iter().zip(&map.legend) {
-        let (ground, alpha, edge, _) = cap_colours(tone);
+    let (mut x, mut y) = if g.dock { (LIST_LEFT, under + 18.0) } else { (g.about_left, floor - (map.legend.len() as f32 - 0.5) * MAP_LINE) };
+    for (tone, says) in &map.legend {
+        // (In the column side by side, in a second line what has no room in the first.)
+        if g.dock && x > LIST_LEFT && x + 21.0 + c.text_width(says, small) as f32 / k > end {
+            (x, y) = (LIST_LEFT, y + MAP_LEGEND);
+        }
+        let (ground, alpha, edge, _) = cap_colours(*tone);
         let at = (p(x), p(y - 7.0), p(x + 14.0), p(y + 7.0));
         c.round_rect(at, p(3.0), ground, ground, alpha, None);
         c.round_rect(at, p(3.0), edge, edge, 0.9, Some(hair));
