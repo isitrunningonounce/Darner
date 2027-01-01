@@ -47,6 +47,28 @@ fn narrow(looks: &[Look]) -> Option<u32> {
     (lanes.len() >= LOOKS / 2 && (1..=FEW_LANES).contains(&most)).then_some(most)
 }
 
+/// Whether a card that works has its way to the PC at the slowest speed there is (PCIe 1), each time it was looked at. At rest that is usual: it saves
+/// power. Of 9237 players' logs two had it at work: 6 fps on a PC where the same card had made 35 an hour before, and 17 to 27 on a laptop.
+fn crawls(looks: &[Look]) -> bool {
+    let at_work = looks.iter().filter(|l| l.state == Some(0) && l.busy.is_some_and(|busy| busy >= 50));
+    let speeds: Vec<u32> = at_work.filter_map(|l| l.link).map(|(generation, _)| generation).collect();
+    speeds.len() >= LOOKS / 2 && speeds.iter().all(|&generation| generation == 1)
+}
+
+/// Says once that it [`crawls`], in the log and to the player.
+fn speed_seen(looks: &[Look]) {
+    static SAID: Once = Once::new();
+    if crawls(looks) {
+        SAID.call_once(|| {
+            tracing::warn!(
+                "the card itself: its way to the PC is at the slowest speed while it works (PCIe 1): everything a frame sends to it takes many times as long. \
+                 Shut the PC down, take it off the mains for a minute and start it again; if it stays so, the card, its slot or a riser needs a look"
+            );
+            crate::panels::notice("Graphics card", "Its link to the PC runs at the slowest speed (PCIe 1), so the game is slow. Shut the PC down fully, then start it again.");
+        });
+    }
+}
+
 /// Keeps what [`narrow`] says of the last looks for F3, and has the log say it once.
 fn lanes_seen(looks: &[Look]) {
     static SAID: Once = Once::new();
@@ -266,6 +288,7 @@ fn run(card: (u32, u32, u32)) {
                     tracing::info!("{line}");
                 }
                 lanes_seen(&looks);
+                speed_seen(&looks);
                 crate::render::says_refresh();
                 looks.clear();
             }
@@ -484,6 +507,18 @@ mod tests {
         assert_eq!(narrow(&[at(2, 0, 88), at(2, 0, 88), at(2, 0, 88), at(16, 0, 88)]), None, "it had them all once");
         assert_eq!(narrow(&[Look { link: None, ..at(2, 0, 88) }; LOOKS]), None, "not answered");
         assert_eq!(narrow(&[]), None);
+    }
+
+    #[test]
+    fn a_slow_way_to_the_pc_is_told_only_of_a_card_at_work() {
+        let at = |generation, state, busy| Look { link: Some((generation, 16)), state: Some(state), busy: Some(busy), ..Look::default() };
+        assert!(crawls(&[at(1, 0, 92); LOOKS]));
+        assert!(!crawls(&[at(3, 0, 92); LOOKS]), "an older board");
+        assert!(!crawls(&[at(1, 0, 20); LOOKS]), "at rest");
+        assert!(!crawls(&[at(1, 8, 92); LOOKS]), "slowed down to save power");
+        assert!(!crawls(&[at(1, 0, 92), at(1, 0, 92), at(1, 0, 20), at(1, 0, 20)]), "seen too seldom");
+        assert!(!crawls(&[at(1, 0, 92), at(1, 0, 92), at(1, 0, 92), at(4, 0, 92)]), "on its way up");
+        assert!(!crawls(&[Look { link: None, ..at(1, 0, 92) }; LOOKS]) && !crawls(&[]));
     }
 
     /// The first card NVML has here, whichever it is: only asked.
