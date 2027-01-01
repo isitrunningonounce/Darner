@@ -22,6 +22,7 @@ mod hair_shadow;
 mod instance_list;
 pub(crate) mod jobs;
 mod looks;
+mod lost_reaction;
 pub mod map_cursor;
 pub(crate) mod job_room;
 pub(crate) mod object_room;
@@ -155,6 +156,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     record_guard::install(crate::title::BUILD, base);
     record_room::install(crate::title::BUILD, base);
     instance_list::install(crate::title::BUILD, base);
+    // SAFETY: by contract.
+    unsafe { lost_reaction::install(base) };
     // SAFETY: all engine sites are still idle. Abort startup on a partial installation.
     unsafe { fast_sim::install(base)? };
     // (These two only if they are asked for: `DARNER_WEATHER_FIX=1`, `DARNER_RAIN_FIX=1` or the setting.)
