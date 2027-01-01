@@ -187,10 +187,6 @@ pub(crate) fn choose_card(which: Option<usize>) {
 pub(crate) use canvas::{meant_for, stretches};
 pub(crate) use xess::fetcher;
 
-/// Has `darner.exe` fetch somebody's files: `what` is its word for them.
-pub(crate) fn fetched_by(exe: &std::path::Path, what: &str) -> Result<(), String> {
-    xess::fetched_by(exe, what, xess::PATIENCE)
-}
 pub(crate) use prepare::{ANEW, begins_again, set_threads as set_compile_threads};
 
 /// How far the engine's bars above and below its scenes are in is known from here on.

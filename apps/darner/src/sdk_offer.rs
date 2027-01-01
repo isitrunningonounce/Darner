@@ -3,8 +3,8 @@
 //!
 //! NVIDIA's DLSS, DLSS frame generation and Streamline files, and AMD's FSR files, are theirs
 //! and not part of this program. At a start of the game (`darner run ... --execute`, which the
-//! double-click start is) where they would be used and are not found, the player is asked once
-//! in the console whether to fetch them from NVIDIA's and AMD's own GitHub ([Y/n]). A "no" is
+//! double-click start is) where they would be used and are not found, the player is asked once,
+//! on native Windows in a window that also shows the downloads (`window.rs`), else in the console, whether to fetch them from NVIDIA's and AMD's own GitHub ([Y/n]). A "no" is
 //! kept as a `declined` file in the download folder, and the start then only says they are
 //! missing; so does a start with no console to ask in (a launcher reading the output). A
 //! "yes" runs the fetcher, with its checks: Authenticode signatures by NVIDIA for NVIDIA's
@@ -22,6 +22,11 @@
 //! uses pinned SHA-256 digests and does not start PowerShell.
 
 mod portable_fetch;
+#[cfg(windows)]
+mod window;
+
+#[cfg(windows)]
+pub(crate) use window::setup;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -191,12 +196,14 @@ fn can_ask() -> bool {
     darner_core::console::can_ask()
 }
 
-/// The three downloads.
+/// The downloads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Nvidia,
     Amd,
     Intel,
+    /// SDL3, which reads more kinds of pads. Only the window has it: no start needs it.
+    Sdl,
 }
 
 impl Kind {
@@ -206,6 +213,20 @@ impl Kind {
             Kind::Nvidia => fetched::nvidia_home_in(home),
             Kind::Amd => fetched::amd_home_in(home),
             Kind::Intel => fetched::intel_home_in(home),
+            Kind::Sdl => home.join("sdl3"),
+        }
+    }
+
+    /// The key of one of its texts: `missing` or `skipped`.
+    fn text(self, what: &str) -> &'static str {
+        match (self, what) {
+            (Kind::Nvidia, "missing") => "play.dlss.missing",
+            (Kind::Nvidia, _) => "play.dlss.skipped",
+            (Kind::Amd, "missing") => "play.fsr.missing",
+            (Kind::Amd, _) => "play.fsr.skipped",
+            (Kind::Intel, "missing") => "play.xess.missing",
+            (Kind::Intel, _) => "play.xess.skipped",
+            (Kind::Sdl, _) => "setup.skip",
         }
     }
 
@@ -214,6 +235,7 @@ impl Kind {
             Kind::Nvidia => "get-dlss",
             Kind::Amd => "get-fsr",
             Kind::Intel => "get-xess",
+            Kind::Sdl => "setup",
         }
     }
 }
@@ -265,13 +287,14 @@ fn on_wine() -> bool {
 /// Runs the fetcher of `kind` into `to`; Ok: the folder of the DLLs, every file there.
 fn fetch(kind: Kind, to: &Path) -> Result<PathBuf> {
     // (A Windows without its PowerShell gets them as Wine does: the same files, each held against what it has to be.)
-    let powershell = powershell_in(&system32()).filter(|_| !on_wine());
+    let powershell = powershell_in(&system32()).filter(|_| !on_wine() && kind != Kind::Sdl);
     let Some(powershell) = powershell else {
         let bin = portable_fetch::fetch(kind, to)?;
         let ready = match kind {
             Kind::Nvidia => fetched::fetched_nvidia(&bin),
             Kind::Amd => fetched::fetched_amd(&bin),
             Kind::Intel => fetched::fetched_intel(&bin),
+            Kind::Sdl => bin.join("SDL3.dll").is_file(),
         };
         anyhow::ensure!(ready, "SDK installation did not contain every required file");
         return Ok(bin);
@@ -281,6 +304,7 @@ fn fetch(kind: Kind, to: &Path) -> Result<PathBuf> {
         Kind::Nvidia => ("get-nvidia-sdks.ps1", FETCH_NVIDIA),
         Kind::Amd => ("get-amd-fsr.ps1", FETCH_AMD),
         Kind::Intel => ("get-intel-xess.ps1", FETCH_INTEL),
+        Kind::Sdl => anyhow::bail!("fetched above"),
     };
     let script = to.join(name);
     std::fs::write(&script, text).with_context(|| format!("writing {}", script.display()))?;
@@ -295,6 +319,7 @@ fn fetch(kind: Kind, to: &Path) -> Result<PathBuf> {
         }
         Kind::Amd => (to.to_path_buf(), fetched::fetched_amd(to), "AMD's"),
         Kind::Intel => (to.to_path_buf(), fetched::fetched_intel(to), "Intel's"),
+        Kind::Sdl => anyhow::bail!("fetched above"),
     };
     anyhow::ensure!(status.success() && done, "{whose} files did not arrive (see above); the game runs without them");
     Ok(bin)
@@ -316,6 +341,7 @@ fn by_hand(kind: Kind, to: &Path) -> String {
         Kind::Nvidia => (&fetched::NVIDIA_FILES[..], fetched::nvidia_bin(to)),
         Kind::Amd => (&fetched::AMD_FILES[..], to.to_path_buf()),
         Kind::Intel => (&fetched::INTEL_FILES[..], to.to_path_buf()),
+        Kind::Sdl => (&["SDL3.dll"][..], to.to_path_buf()),
     };
     tr_format("play.fetch.by_hand", &[&files.join(", "), &folder.display()])
 }
@@ -329,6 +355,7 @@ fn ready_text(kind: Kind, bin: &Path) -> String {
         Kind::Nvidia => "play.dlss.ready",
         Kind::Amd => "play.fsr.ready",
         Kind::Intel => "play.xess.ready",
+        Kind::Sdl => "play.sdl.ready",
     };
     tr_format(key, &[&bin.display()])
 }
@@ -450,11 +477,7 @@ fn offer(kind: Kind, picked: bool, card: Option<&str>) {
     let Some(home) = darner_core::folders::home() else { return };
     let to = kind.folder(&home);
     let declined = to.join(DECLINED);
-    let missing = match kind {
-        Kind::Nvidia => "play.dlss.missing",
-        Kind::Amd => "play.fsr.missing",
-        Kind::Intel => "play.xess.missing",
-    };
+    let missing = kind.text("missing");
     let ask = ask_in(can_ask(), on_wine());
     let Some(ask) = ask.filter(|_| should_ask(std::fs::read_to_string(&declined).ok().as_deref(), picked)) else {
         println!("{}", tr(missing));
@@ -472,6 +495,7 @@ fn offer(kind: Kind, picked: bool, card: Option<&str>) {
             lines
         }
         Kind::Intel => vec![tr("play.xess.offer").to_owned(), tr("play.xess.licence").to_owned()],
+        Kind::Sdl => return,
     };
     for line in &lines {
         println!("{line}");
@@ -496,12 +520,7 @@ fn offer(kind: Kind, picked: bool, card: Option<&str>) {
     if !yes {
         let _ = std::fs::create_dir_all(&to);
         let _ = std::fs::write(&declined, declined_text(kind.command(), picked));
-        let skipped = match kind {
-            Kind::Nvidia => "play.dlss.skipped",
-            Kind::Amd => "play.fsr.skipped",
-            Kind::Intel => "play.xess.skipped",
-        };
-        println!("{}", tr(skipped));
+        println!("{}", tr(kind.text("skipped")));
         return;
     }
     let _ = std::fs::remove_file(&declined);
@@ -558,22 +577,46 @@ pub(crate) fn at_start(exe: &Path) {
     let gpu = darner_hle::rig::detect().gpu;
     let rtx = gpu.as_ref().and_then(darner_hle::rig::Gpu::rtx).map(|(generation, _)| generation);
     let plan = plan(upscaler, generation, generator, streamline, rtx);
+    let mut wanted: Vec<(Kind, bool, Option<&str>)> = Vec::new();
     if plan.dlss {
         let model = darner_gpu::dlss::model_folder().map(PathBuf::from);
         let streamline_found = !plan.streamline || darner_gpu::slfg::find_runtime().is_ok();
         // Ray Reconstruction asked (`DARNER_RR=1` or F1's row), or path tracing, which needs it: its own model too.
         let rr = crate::native::is_on(option(settings, "DARNER_RR", "ray_reconstruction").as_deref(), None) || crate::native::traces_paths(settings);
         if nvidia_missing(model.as_deref(), plan.dlssg, streamline_found, rr) {
-            offer(Kind::Nvidia, plan.dlss_picked, None);
+            wanted.push((Kind::Nvidia, plan.dlss_picked, None));
         }
     }
     if plan.fsr && amd_missing(darner_gpu::ffx::amd_folder().as_deref()) {
         let card = gpu.as_ref().map(|g| g.name.as_str()).filter(|_| !plan.fsr_picked);
-        offer(Kind::Amd, plan.fsr_picked, card);
+        wanted.push((Kind::Amd, plan.fsr_picked, card));
     }
     if plan.xess && !has_intels(&fetched::INTEL_FILES[..2]) || plan.xess_upscaler && !has_intels(&fetched::INTEL_FILES[2..]) {
-        offer(Kind::Intel, true, None);
+        wanted.push((Kind::Intel, true, None));
     }
+    if !in_window(&wanted, rtx.is_some()) {
+        wanted.into_iter().for_each(|(kind, picked, card)| offer(kind, picked, card));
+    }
+}
+
+/// Asks for all of `wanted` in the window. `false`: nobody was asked there (nothing to ask, Wine, no console, or no window).
+#[cfg(windows)]
+fn in_window(wanted: &[(Kind, bool, Option<&str>)], rtx: bool) -> bool {
+    let Some(home) = darner_core::folders::home() else { return false };
+    let open = |kind: Kind, picked| should_ask(std::fs::read_to_string(kind.folder(&home).join(DECLINED)).ok().as_deref(), picked);
+    if on_wine() || !can_ask() || !wanted.iter().any(|&(kind, picked, _)| open(kind, picked)) {
+        return false;
+    }
+    // (Complete in Darner's own folder, but another folder comes first: a second download would change nothing.)
+    if wanted.iter().all(|w| w.0 == Kind::Nvidia) && window::all_of_nvidias(&home) {
+        return false;
+    }
+    window::show(&home, rtx, &wanted.iter().map(|&(kind, picked, _)| (kind, picked)).collect::<Vec<_>>(), true).is_some()
+}
+
+#[cfg(not(windows))]
+fn in_window(_wanted: &[(Kind, bool, Option<&str>)], _rtx: bool) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -621,12 +664,13 @@ mod tests {
     fn files_put_by_hand_where_the_text_says_are_found() {
         darner_core::i18n::initialize(None);
         let to = std::env::temp_dir().join(format!("darner_by_hand_{}", std::process::id()));
-        for (kind, files, folder) in [(Kind::Nvidia, &fetched::NVIDIA_FILES[..], fetched::nvidia_bin(&to)), (Kind::Amd, &fetched::AMD_FILES[..], to.clone()), (Kind::Intel, &fetched::INTEL_FILES[..], to.clone())] {
+        for (kind, files, folder) in [(Kind::Nvidia, &fetched::NVIDIA_FILES[..], fetched::nvidia_bin(&to)), (Kind::Amd, &fetched::AMD_FILES[..], to.clone()), (Kind::Intel, &fetched::INTEL_FILES[..], to.clone()), (Kind::Sdl, &["SDL3.dll"][..], to.join("sdl3"))] {
+            let to = if kind == Kind::Sdl { to.join("sdl3") } else { to.clone() };
             let text = by_hand(kind, &to);
             assert!(files.iter().all(|f| text.contains(f)) && text.contains(&folder.display().to_string()), "{text}");
             std::fs::create_dir_all(&folder).unwrap();
             files.iter().for_each(|f| std::fs::write(folder.join(f), b"").unwrap());
-            assert!(match kind { Kind::Nvidia => fetched::fetched_nvidia(&folder), Kind::Amd => fetched::fetched_amd(&folder), Kind::Intel => fetched::fetched_intel(&folder) });
+            assert!(match kind { Kind::Nvidia => fetched::fetched_nvidia(&folder), Kind::Amd => fetched::fetched_amd(&folder), Kind::Intel => fetched::fetched_intel(&folder), Kind::Sdl => folder.join("SDL3.dll").is_file() });
         }
         let _ = std::fs::remove_dir_all(&to);
     }

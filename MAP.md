@@ -40,6 +40,7 @@ A PR that adds, moves or removes a crate, app, tool, top-level doc or `docs/` pa
 - `crates/darner-pack/`: makes the native program's `render.pack` from the player's own game files. Topics: native shaders, pack, making.
 - `crates/darner-pe/`: PE32+ image reading. Topics: PE layout, sections, imports, import libraries.
 - `crates/darner-pipeline/`: offline conversion of game data. Topics: asset conversion, conversion cache.
+- `crates/darner-setup/`: the window that fetches NVIDIA's, AMD's and Intel's files at the first start, or with `darner setup`. Topics: installer, downloads, NFO, credits, music.
 - `crates/darner-shader/`: shader translation. Topics: DXBC, DXIL, translator, rules by hash, shader cache key, cache invalidation.
 - `crates/darner-tracy/`: profiler hooks. Topics: Tracy, profiling, zones.
 - `native/crates/darner-input/src/engine/`: native input hooks. Topics: PS5 adaptive speed limiter, throttle, braking.

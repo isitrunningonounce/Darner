@@ -189,7 +189,7 @@ enum Command {
         exe: Option<PathBuf>,
     },
     /// Fetch NVIDIA's DLSS, DLSS frame generation and Streamline files from NVIDIA's GitHub
-    /// (about 70 MB, signatures checked) to where darner looks for them
+    /// (about 120 MB, signatures checked) to where darner looks for them
     /// (`<Darner folder>\nvidia-sdk`).
     GetDlss,
     /// Fetch AMD's FSR upscaling and frame generation files from AMD's GitHub (about 85 MB,
@@ -202,6 +202,10 @@ enum Command {
     /// Put the latest release's darner.exe in the place of this one (the launcher's button):
     /// downloaded from git.gtahub.st and checked against the SHA-256 the release names.
     Update,
+    /// Open the window that shows which of NVIDIA's, AMD's and Intel's files are there and
+    /// fetches the others (the first start of the game shows it by itself).
+    #[cfg(windows)]
+    Setup,
     /// Inspect or set NVIDIA's shader heap (driver setting `0x001ABC0F`) to
     /// 1024 or 2048 MiB to prevent `0x887A0005` Device Lost crashes.
     #[cfg(windows)]
@@ -383,6 +387,8 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
         Command::GetFsr => sdk_offer::get_fsr(),
         Command::GetXess => sdk_offer::get_xess(),
         Command::Update => update::run(),
+        #[cfg(windows)]
+        Command::Setup => sdk_offer::setup(),
         #[cfg(windows)]
         Command::NvProfile { mb, remove, exes } => {
             if remove {

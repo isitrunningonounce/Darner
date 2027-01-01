@@ -178,7 +178,7 @@ fn set_up() -> Result<Option<usize>, String> {
     }
     if launcher {
         // (What its rows read, in the game's order. None of the engine's code runs in this process, and nothing of its files is changed.)
-        player::picks(&at.data);
+        player::looks(&at.data, &at.game);
         let image = darner_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
         let file = at.data.join("settings.ini");
         settings::load(file.clone());

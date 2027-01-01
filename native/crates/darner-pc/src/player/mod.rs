@@ -38,6 +38,11 @@ pub(crate) fn begins(data: &Path, game: &Path) -> PathBuf {
     own
 }
 
+/// In the launcher: as [`begins`], but a save that waits is left to the game's own start. The menu can take in and give out saves from here on.
+pub(crate) fn looks(data: &Path, game: &Path) {
+    save_share::knows(&picks(data), game);
+}
+
 /// Who plays, and the folder of their saves: nothing is done to those yet.
 pub(crate) fn picks(data: &Path) -> PathBuf {
     let _ = SHARED.set(data.to_owned());

@@ -636,12 +636,18 @@ pub fn apply(data: &Path, share: &Path, stamp: &str) -> io::Result<Option<PathBu
     Ok(Some(backup.unwrap_or_else(|| data.join(PARTS[0]))))
 }
 
+/// The folders the menu uses are known from here on; an import that waits goes on waiting. Comes back with the one of the zips.
+pub fn knows(data: &Path, game: &Path) -> PathBuf {
+    let share = game.join("Saves");
+    let _ = FOLDERS.set((data.to_path_buf(), share.clone()));
+    share
+}
+
 /// At start, before the title runs: the folders the menu uses (`data`,
 /// `<data>\<title id>`; `Saves` in `game`, the executable's folder), and a
 /// staged import put in place. The player is told on the screen how that went. A line for the console, if one was.
 pub fn start(data: &Path, game: &Path) -> Option<String> {
-    let share = game.join("Saves");
-    let _ = FOLDERS.set((data.to_path_buf(), share.clone()));
+    let share = knows(data, game);
     match apply(data, &share, &stamp()) {
         Ok(None) => None,
         Ok(Some(backup)) => {

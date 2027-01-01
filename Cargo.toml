@@ -26,6 +26,7 @@ darner-game = { path = "crates/darner-game" }
 darner-archive = { path = "crates/darner-archive" }
 darner-pack = { path = "crates/darner-pack" }
 darner-tracy = { path = "crates/darner-tracy" }
+darner-setup = { path = "crates/darner-setup" }
 
 # External crates
 anyhow = "1.0.104"

@@ -91,13 +91,16 @@ pub(crate) fn quits() {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Job {
     Update,
-    /// NVIDIA's, AMD's or Intel's files.
-    Files(usize),
+    /// The window that installs NVIDIA's, AMD's and Intel's files (`crates/darner-setup`).
+    Setup,
 }
 
-/// The buttons' names, `darner.exe`'s word for each, and what comes with it.
-const FILES: [(&str, &str, &str); 3] =
-    [("DLSS", "get-dlss", "DLSS + Ray Reconstruction + Frame Generation"), ("FSR", "get-fsr", "FSR + Frame Generation"), ("XeSS", "get-xess", "XeSS + Frame Generation")];
+/// What NVIDIA's, AMD's and Intel's files bring.
+const FILES: [&str; 3] = ["DLSS + Ray Reconstruction + Frame Generation", "FSR + Frame Generation", "XeSS + Frame Generation"];
+/// The class of that window.
+const SETUP: &str = "DarnerSetup";
+/// Before its one line, which files are here after it (`apps/darner/src/sdk_offer/window.rs`).
+const SETUP_SAYS: &str = "DARNER-SETUP ";
 
 struct Jobs {
     here: [bool; 3],
@@ -120,13 +123,9 @@ fn begin(job: Job) {
     {
         let mut all = jobs();
         if all.now.is_some() {
-            return;
-        }
-        if let Job::Files(i) = job
-            && all.here[i]
-        {
-            all.said = Some((format("launcher.files.here", &[&FILES[i].2]), true));
-            TOLD.fetch_add(1, Relaxed);
+            if all.now == Some(Job::Setup) {
+                to_the_front();
+            }
             return;
         }
         (all.now, all.percent, all.said) = (Some(job), None, None);
@@ -139,12 +138,12 @@ fn begin(job: Job) {
                 Ok(said) => said,
                 Err(why) => (format("launcher.update.failed", &[&why]), false, false),
             },
-            (Job::Files(i), exe) => match exe.and_then(|exe| crate::render::fetched_by(&exe, FILES[i].1)) {
-                Ok(()) => {
-                    jobs().here[i] = true;
-                    (format("launcher.files.done", &[&FILES[i].2]), true, false)
+            (Job::Setup, exe) => match exe.and_then(|exe| setup(&exe)) {
+                Ok(here) => {
+                    let before = std::mem::replace(&mut jobs().here, here);
+                    (new_ones(before, here), true, false)
                 }
-                Err(why) => (format("launcher.files.failed", &[&FILES[i].0, &why]), false, false),
+                Err(why) => (format("launcher.files.failed", &[&"DLSS, FSR, XeSS", &why]), false, false),
             },
             (Job::Update, Err(why)) => (format("launcher.update.failed", &[&why]), false, false),
         };
@@ -162,6 +161,40 @@ fn begin(job: Job) {
     };
     if std::thread::Builder::new().name("launcher: fetches".into()).spawn(work).is_err() {
         jobs().now = None;
+    }
+}
+
+/// Shows the installer and waits until it is closed: which files are here then.
+fn setup(exe: &Path) -> Result<[bool; 3], String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut other = Command::new(exe);
+    // (In the language the menu has now.)
+    other.args(["--lang", darner_core::i18n::language(), "setup"]);
+    let out = other.stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output().map_err(|e| format!("{}: {e}", exe.display()))?;
+    here_of(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| out.status.to_string())
+}
+
+fn here_of(said: &str) -> Option<[bool; 3]> {
+    let here = said.lines().find_map(|line| line.strip_prefix(SETUP_SAYS))?.trim().as_bytes();
+    <[u8; 3]>::try_from(here).ok().map(|here| here.map(|one| one == b'1'))
+}
+
+/// Says what was not here before.
+fn new_ones(before: [bool; 3], here: [bool; 3]) -> String {
+    let new: Vec<&str> = (0..3).filter(|&i| here[i] && !before[i]).map(|i| FILES[i]).collect();
+    if new.is_empty() { String::new() } else { format("launcher.files.done", &[&new.join(", ")]) }
+}
+
+/// The installer may lie behind this window, or be put away.
+fn to_the_front() {
+    // SAFETY: plain calls with a name that has an end; a window that is gone meanwhile is refused.
+    unsafe {
+        let window = FindWindowW(wide(SETUP).as_ptr(), std::ptr::null());
+        if !window.is_null() {
+            ShowWindow(window, if IsIconic(window) != 0 { SW_RESTORE } else { SW_SHOW });
+            SetForegroundWindow(window);
+        }
     }
 }
 
@@ -218,7 +251,7 @@ enum Spot {
     Play,
 }
 
-const SPOTS: [Spot; 7] = [Spot::Switch, Spot::Do(Job::Update), Spot::Do(Job::Files(0)), Spot::Do(Job::Files(1)), Spot::Do(Job::Files(2)), Spot::Quit, Spot::Play];
+const SPOTS: [Spot; 5] = [Spot::Switch, Spot::Do(Job::Update), Spot::Do(Job::Setup), Spot::Quit, Spot::Play];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Layout {
@@ -229,7 +262,7 @@ struct Layout {
     /// The menu's picture.
     menu: Box4,
     /// As [`SPOTS`].
-    spots: [Box4; 7],
+    spots: [Box4; 5],
     /// Header space for download progress and results.
     line: Box4,
 }
@@ -254,19 +287,19 @@ impl Layout {
         let inset = s(12);
         let menu = [inset, head, (w - 2 * inset).max(1), (h - head - foot).max(1)];
         let (top, high) = (h - (foot + s(56)) / 2, s(56));
-        let mut spots = [[0; 4]; 7];
+        let mut spots = [[0; 4]; 5];
         let wide = s(376).min(w / 2);
         spots[0] = [w - edge - wide, (head - s(48)) / 2, wide, s(48)];
         let mut x = edge;
         let extra = ((w - s(1080)) / 6).clamp(0, s(40));
-        for (spot, width) in spots[1..5].iter_mut().zip([184, 146, 146, 146]) {
+        for (spot, width) in spots[1..3].iter_mut().zip([184, 290]) {
             let width = s(width) + extra;
             *spot = [x, top, width, high];
             x += width + gap;
         }
         let play = s(218) + extra;
-        spots[6] = [w - edge - play, top, play, high];
-        spots[5] = [spots[6][0] - gap - s(106), top, s(106), high];
+        spots[4] = [w - edge - play, top, play, high];
+        spots[3] = [spots[4][0] - gap - s(106), top, s(106), high];
         // Status takes the build label's place, so downloads never reflow the controls.
         let line = [s(252), (head - s(26)) / 2, (spots[0][0] - s(252) - gap).max(1), s(22)];
         Layout { size: [w, h], dpi, scale, menu, spots, line }
@@ -382,6 +415,8 @@ fn press(spot: Spot) {
             quits();
         }
         Spot::Play if jobs().now == Some(Job::Update) => {}
+        // (The game would begin with half of them: the installer comes to the front instead.)
+        Spot::Play if jobs().now == Some(Job::Setup) => to_the_front(),
         Spot::Play => {
             // (A preset that is only looked at counts, as with the menu's own restart.)
             f1::keep_all();
@@ -732,7 +767,7 @@ fn draw(c: &mut Canvas, own: &Window) {
             Some(percent) => (format("launcher.update.getting", &[&percent]), theme::CYAN),
             None => (tr("launcher.update.looking").to_owned(), theme::CYAN),
         },
-        (Some(Job::Files(i)), _) => (format("launcher.files.getting", &[&FILES[i].2]), theme::CYAN),
+        (Some(Job::Setup), _) => (tr("launcher.setup.open").to_owned(), theme::CYAN),
         (None, Some((said, good))) => (said.clone(), if *good { theme::MINT } else { theme::CORAL }),
         (None, None) => (String::new(), theme::TEXT),
     };
@@ -749,10 +784,9 @@ fn draw(c: &mut Canvas, own: &Window) {
     for (&spot, &at) in SPOTS.iter().zip(&layout.spots).skip(1) {
         let (words, rests, here) = match spot {
             Spot::Do(Job::Update) => (tr("launcher.update").to_owned(), all.now.is_some(), false),
-            Spot::Do(Job::Files(i)) if all.here[i] => (FILES[i].0.to_owned(), all.now.is_some(), true),
-            Spot::Do(Job::Files(i)) => (format("launcher.files.get", &[&FILES[i].0]), all.now.is_some(), false),
+            Spot::Do(Job::Setup) => (tr("launcher.setup").to_owned(), all.now == Some(Job::Update), all.here == [true; 3]),
             Spot::Quit => (tr("launcher.quit").to_owned(), false, false),
-            _ => (tr("launcher.play").to_owned(), all.now == Some(Job::Update), false),
+            _ => (tr("launcher.play").to_owned(), all.now.is_some(), false),
         };
         button(c, own, at, spot, &words, rests, here);
     }
@@ -792,8 +826,8 @@ fn button(c: &mut Canvas, own: &Window, [x, y, w, h]: Box4, spot: Spot, words: &
     c.round_rect(bounds, round, stroke, stroke, 1.0, Some(s(if over { 2 } else { 1 }).max(1) as f32));
 
     let colour = if rests { theme::MUTED } else if play { (19, 16, 42) } else if over { theme::WHITE } else { theme::TEXT };
-    if let Spot::Do(Job::Files(i)) = spot {
-        let label = ["NVIDIA", "AMD", "INTEL"][i];
+    if spot == Spot::Do(Job::Setup) {
+        let label = "NVIDIA  AMD  INTEL";
         let left = x + s(14);
         c.text_mid(left, mid - s(11), label, Face::mono(s(13) as u32, true), if rests { theme::MUTED } else { theme::LABEL }, false);
         let face = fitting(c, words, s(17) as u32, true, w - s(24));
@@ -882,6 +916,15 @@ mod tests {
     }
 
     #[test]
+    fn what_the_installer_says_is_told() {
+        assert_eq!(here_of("folders  x\nDARNER-SETUP 101\r\n"), Some([true, false, true]));
+        assert_eq!((here_of("DARNER-SETUP 1"), here_of("folders  x")), (None, None));
+        assert!(new_ones([true, false, false], [true, false, false]).is_empty());
+        let said = new_ones([true, false, false], [true, true, false]);
+        assert!(said.contains(FILES[1]) && !said.contains(FILES[0]), "{said}");
+    }
+
+    #[test]
     fn what_an_update_says_is_told() {
         let of = |end| said_of(Some(end)).map(|said| said.map(|(said, good, again)| (said.contains("v2027.01.02.01"), good, again)));
         assert_eq!(of("= done|v2027.01.02.01"), Some(Ok((true, true, true))));
@@ -915,6 +958,10 @@ mod tests {
     fn child(folder: &Path) {
         assert!(asked() && on() && std::env::var_os(ASKS).is_none());
         assert_eq!(jobs().here, [true, false, true]);
+        // Saves can be taken in and given out here too, and one that waits for the game's start goes on waiting.
+        std::fs::create_dir_all(folder.join("import-pending/saves")).unwrap();
+        crate::player::looks(folder, folder);
+        assert!(crate::player::save_share::share().is_some_and(|share| share == folder.join("Saves")) && folder.join("import-pending/saves").is_dir());
         let file = folder.join("settings.ini");
         crate::settings::load(file.clone());
         crate::rows::begins(0, 0);
@@ -976,9 +1023,8 @@ mod tests {
             }
             assert!(f1::menu_open());
             click(Spot::Switch);
-            click(Spot::Do(Job::Files(0)));
             after(400);
-            assert!(!f1::row_is_on(ROW) && jobs().said.as_ref().is_some_and(|(_, good)| *good) && jobs().now.is_none());
+            assert!(!f1::row_is_on(ROW) && jobs().now.is_none());
             picture("2.png");
             // Exercise a short client where the status moves into the header.
             send(WM_SIZE, 0, (680 << 16) | 1280);
@@ -1067,7 +1113,7 @@ mod tests {
         draw(&mut c, &window);
         assert_eq!(c.pixel(layout.menu[0] as u32 + 101, layout.menu[1] as u32 + 51), (0, 255, 0));
         assert_eq!(c.pixel(300, layout.menu[1] as u32 + 200), GROUND);
-        let [x, y, _, h] = layout.spots[6];
+        let [x, y, _, h] = layout.spots[4];
         assert_ne!(c.pixel((x + 12) as u32, (y + h / 2) as u32), theme::BG);
     }
 }

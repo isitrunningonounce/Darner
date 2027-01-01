@@ -20,7 +20,7 @@ Playing on Linux through Steam / Proton? See [Linux / Proton](linux-proton.md); 
 ### Step 1: Put `darner.exe` in the game folder
 Copy `darner.exe` into your game folder, beside `game_scarlett_master.exe`, and double-click it. Started with nothing after its name, darner looks for `game_scarlett_master.exe` beside itself (else in the folder `DARNER_GAME_DIR` names) and starts the game. No launcher file is needed.
 
-The launcher opens first: a screen of its own with the same settings as the F1 menu, buttons that download the DLSS, FSR and XeSS files and update Darner, and **PLAY** (F5, or the Menu button of a pad). To go straight into the game, turn off **Show launcher on startup** at its top right; F1 > Display and info > **Show launcher on startup** is the same switch.
+The launcher opens first: a screen of its own with the same settings as the F1 menu, a button that opens the installer of the DLSS, FSR and XeSS files, one that updates Darner, and **PLAY** (F5, or the Menu button of a pad). To go straight into the game, turn off **Show launcher on startup** at its top right; F1 > Display and info > **Show launcher on startup** is the same switch.
 
 `darner.exe` can also have a folder of its own. Its first start then asks where the game is and keeps the answer in `game-folder.txt` in the Darner folder (`%LOCALAPPDATA%\darner`); delete that file to be asked again. The folders `native`, `logs`, `mods` and `dlss` are then beside `darner.exe`, not in the game's folder.
 
@@ -42,7 +42,7 @@ You can also start it from PowerShell, for example to choose the console:
   `darner.exe nv-profile` without `--mb` shows the current value (no admin needed). It is also shown in **F1 > Memory > NVIDIA shader heap**. You do not need NVIDIA Profile Inspector.
 
   The same profile sets NVIDIA's power management mode for `darner.exe` to **Prefer maximum performance**, so the card keeps its clocks up in scenes where the CPU limits the frame rate. A heap that was already set before this came in does not get it by itself: run `nv-profile --mb 2048` again (as administrator) to add it. `darner.exe nv-profile` shows both.
-- **DLSS and FSR files.** NVIDIA's DLSS / frame generation files and AMD's FSR files are not part of darner. When the start would use them and they are missing, the console asks once (`[Y/n]`) whether to download them from NVIDIA's and AMD's GitHub (about 70 MB and 85 MB, signatures and checksums checked). A "no" is remembered; `darner.exe get-dlss` and `darner.exe get-fsr` fetch them later.
+- **DLSS and FSR files.** NVIDIA's DLSS / frame generation files and AMD's FSR files are not part of darner. When the start would use them and they are missing, a window lists them and downloads what you tick from NVIDIA's, AMD's and Intel's GitHub (276, 88 and 77 MB, checksums checked), then the game starts. Under Wine the question is asked in the console or a box. `darner.exe setup` opens the window at any time. A "no" is remembered; `darner.exe get-dlss` and `darner.exe get-fsr` fetch them later.
 
 ### Step 3: Laptops and PCs with two graphics cards
 darner takes the high-performance card first. To pick another card, use **F1 > Picture > GPU**. If Windows still runs `darner.exe` on the integrated GPU:

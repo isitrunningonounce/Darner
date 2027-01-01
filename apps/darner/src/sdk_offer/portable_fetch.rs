@@ -1,4 +1,4 @@
-//! SDK fetch for Wine/Proton. No shell, DLL loading, or extraction to unchecked paths.
+//! SDK fetch for Wine/Proton, and for the window on Windows (`window.rs`). No shell, DLL loading, or extraction to unchecked paths.
 
 use std::{
     fs::{self, File},
@@ -64,6 +64,11 @@ const INTEL_SHA: &str = "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead3
 /// Where each file lies in it, and what it is called here.
 const INTEL_ENTRIES: &[(&str, &str)] =
     &[("bin/libxess_fg.dll", "libxess_fg.dll"), ("bin/libxell.dll", "libxell.dll"), ("bin/libxess.dll", "libxess.dll"), ("LICENSE.txt", "intel-xess-license.txt")];
+
+const SDL_URL: &str = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22-win32-x64.zip";
+// Of the archive as its makers' release page has it.
+const SDL_SHA: &str = "274a51d063f1e66dc4a529af80e52e5f9de382be3f045b84f0560d76b277f417";
+const SDL_ENTRIES: &[(&str, &str)] = &[("SDL3.dll", "SDL3.dll"), ("LICENSE.txt", "sdl3-license.txt")];
 
 fn digest(path: &Path) -> Result<String> {
     let mut hash = Sha256::new();
@@ -136,7 +141,8 @@ fn checked_destination(root: &Path, name: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn publish(stage: &Path, dest: &Path, names: &[&str]) -> Result<()> {
+/// `keep`: a different file that is there already stays, and only those that lack are put there.
+fn publish(stage: &Path, dest: &Path, names: &[&str], keep: bool) -> Result<()> {
     let mut pending = Vec::new();
     // Verify every destination before exposing any of the new files.
     for name in names {
@@ -144,7 +150,7 @@ fn publish(stage: &Path, dest: &Path, names: &[&str]) -> Result<()> {
         let src = stage.join(name);
         if target.exists() {
             ensure!(
-                digest(&target)? == digest(&src)?,
+                keep || digest(&target)? == digest(&src)?,
                 "refusing to overwrite an existing different SDK file: {}",
                 target.display()
             );
@@ -183,6 +189,7 @@ fn download(agent: &ureq::Agent, url: &str, dest: &Path, limit: u64) -> Result<(
 pub(super) fn install_with(
     kind: Kind,
     to: &Path,
+    keep: bool,
     fetch: impl Fn(&str, &Path, u64) -> Result<()>,
 ) -> Result<PathBuf> {
     fs::create_dir_all(to)?;
@@ -198,7 +205,7 @@ pub(super) fn install_with(
             extract(&archive, NV_SHA, &stage, NV_ENTRIES)?;
             let root = checked_destination(to, "Streamline/.sdk-root-check")?;
             let root = root.parent().context("SDK path has no parent")?;
-            publish(&stage, root, NV_ENTRIES)?;
+            publish(&stage, root, NV_ENTRIES, keep)?;
             Ok(root.join("bin").join("x64"))
         }
         Kind::Amd => {
@@ -208,20 +215,21 @@ pub(super) fn install_with(
                 check_digest(&file, expected)?;
             }
             let names: Vec<_> = AMD_ENTRIES.iter().map(|(_, name, _)| *name).collect();
-            publish(&stage, to, &names)?;
+            publish(&stage, to, &names, keep)?;
             Ok(to.to_path_buf())
         }
-        Kind::Intel => {
-            let archive = staging.path().join("xess.zip");
-            fetch(INTEL_URL, &archive, INTEL_LIMIT)?;
-            let inside: Vec<_> = INTEL_ENTRIES.iter().map(|(inside, _)| *inside).collect();
+        Kind::Intel | Kind::Sdl => {
+            let (url, sha, entries) = if kind == Kind::Sdl { (SDL_URL, SDL_SHA, SDL_ENTRIES) } else { (INTEL_URL, INTEL_SHA, INTEL_ENTRIES) };
+            let archive = staging.path().join("archive.zip");
+            fetch(url, &archive, INTEL_LIMIT)?;
+            let inside: Vec<_> = entries.iter().map(|(inside, _)| *inside).collect();
             let unpacked = staging.path().join("unpacked");
-            extract(&archive, INTEL_SHA, &unpacked, &inside)?;
-            for (inside, name) in INTEL_ENTRIES {
+            extract(&archive, sha, &unpacked, &inside)?;
+            for (inside, name) in entries {
                 fs::rename(unpacked.join(inside), stage.join(name))?;
             }
-            let names: Vec<_> = INTEL_ENTRIES.iter().map(|(_, name)| *name).collect();
-            publish(&stage, to, &names)?;
+            let names: Vec<_> = entries.iter().map(|(_, name)| *name).collect();
+            publish(&stage, to, &names, keep)?;
             Ok(to.to_path_buf())
         }
     }
@@ -237,9 +245,56 @@ pub(super) fn fetch(kind: Kind, to: &Path) -> Result<PathBuf> {
         .timeout_global(Some(Duration::from_secs(180)))
         .build()
         .into();
-    install_with(kind, to, |url, dest, limit| {
+    install_with(kind, to, false, |url, dest, limit| {
         download(&agent, url, dest, limit)
     })
+}
+
+/// How many bytes [`fetch_showing`] downloads: what the pinned files are long.
+pub(super) fn size(kind: Kind) -> u64 {
+    match kind {
+        Kind::Nvidia => 276_016_170,
+        Kind::Amd => 39_184 + 29_679_376 + 57_664_272 + 65_770,
+        Kind::Intel => 76_839_749,
+        Kind::Sdl => 1_168_379,
+    }
+}
+
+/// [`fetch`] for somebody who watches: `far` is told how many bytes of how many are there, and ends it with `false`. Files that are there already stay.
+pub(super) fn fetch_showing(kind: Kind, to: &Path, far: &dyn Fn(u64, u64) -> bool) -> Result<PathBuf> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    // (A slow line may take long; one that stands still ends too, if late.)
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(5)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_recv_body(Some(Duration::from_secs(3600)))
+        .build()
+        .into();
+    let before = std::cell::Cell::new(0);
+    install_with(kind, to, true, |url, dest, limit| {
+        let response = agent.get(url).call().with_context(|| format!("retrieving {url}"))?;
+        ensure!(response.status() == 200, "unexpected response status: {}", response.status());
+        write_bounded(Watched { from: response.into_body().into_reader(), there: &before, all: size(kind), far }, dest, limit)
+    })
+}
+
+/// A reader that tells how much came through it.
+struct Watched<'a, R> {
+    from: R,
+    /// Over all the files of one download.
+    there: &'a std::cell::Cell<u64>,
+    all: u64,
+    far: &'a dyn Fn(u64, u64) -> bool,
+}
+
+impl<R: Read> Read for Watched<'_, R> {
+    fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+        let n = self.from.read(to)?;
+        self.there.set(self.there.get() + n as u64);
+        if (self.far)(self.there.get(), self.all) { Ok(n) } else { Err(io::Error::other("stopped")) }
+    }
 }
 
 #[cfg(test)]
@@ -321,21 +376,50 @@ mod tests {
         fs::write(stage.join("first"), b"new")?;
         fs::write(stage.join("second"), b"verified")?;
         fs::write(dest.join("second"), b"existing")?;
-        assert!(publish(&stage, &dest, &["first", "second"]).is_err());
+        assert!(publish(&stage, &dest, &["first", "second"], false).is_err());
         assert!(!dest.join("first").exists());
         assert_eq!(fs::read(dest.join("second"))?, b"existing");
         fs::write(dest.join("second"), b"verified")?;
-        publish(&stage, &dest, &["first", "second"])?;
-        publish(&stage, &dest, &["first", "second"])?;
+        publish(&stage, &dest, &["first", "second"], false)?;
+        publish(&stage, &dest, &["first", "second"], false)?;
         assert_eq!(fs::read(dest.join("first"))?, b"new");
         Ok(())
+    }
+
+    #[test]
+    fn the_window_adds_what_lacks_and_leaves_a_players_own_file() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (stage, dest) = (temp.path().join("stage"), temp.path().join("dest"));
+        fs::create_dir(&stage)?;
+        fs::create_dir(&dest)?;
+        fs::write(stage.join("first"), b"new")?;
+        fs::write(stage.join("second"), b"verified")?;
+        fs::write(dest.join("second"), b"the player's")?;
+        publish(&stage, &dest, &["first", "second"], true)?;
+        assert_eq!((fs::read(dest.join("first"))?, fs::read(dest.join("second"))?), (b"new".to_vec(), b"the player's".to_vec()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_watched_download_tells_how_far_it_is_and_stops_when_told() {
+        let (there, told) = (std::cell::Cell::new(5), std::cell::RefCell::new(Vec::new()));
+        let far = |n, all| {
+            told.borrow_mut().push((n, all));
+            n < 9
+        };
+        let mut input = Watched { from: &b"abcdef"[..], there: &there, all: 11, far: &far };
+        let mut two = [0; 2];
+        assert_eq!(input.read(&mut two).unwrap(), 2);
+        assert!(input.read(&mut two).is_err());
+        // The files before it count too.
+        assert_eq!(*told.borrow(), [(7, 11), (9, 11)]);
     }
 
     #[test]
     fn unverified_amd_download_cannot_appear_in_the_runtime_folder() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let target = temp.path().join("amd-fidelityfx");
-        let error = install_with(Kind::Amd, &target, |_, file, _| {
+        let error = install_with(Kind::Amd, &target, false, |_, file, _| {
             fs::write(file, b"damaged")?;
             Ok(())
         })

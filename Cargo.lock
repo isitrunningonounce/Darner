@@ -248,6 +248,7 @@ dependencies = [
  "darner-loader",
  "darner-pack",
  "darner-pe",
+ "darner-setup",
  "darner-shader",
  "darner-tracy",
  "flate2",
@@ -408,6 +409,14 @@ dependencies = [
  "darner-core",
  "darner-tracy",
  "tracing",
+]
+
+[[package]]
+name = "darner-setup"
+version = "0.1.0"
+dependencies = [
+ "darner-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
