@@ -411,7 +411,9 @@ size after 1,200 frames, others after 3,600. (Sizes are compared rounded up to 3
 RTX 3060 Ti it made no difference that could be measured: Windows leaves what lies on the card there, whatever it counts, and what is made last lies outside.
 
 So a tight card gets its room another way (`Recorder::move_pictures`). Every 30 frames, when less than 768 MiB is left of what Windows gives us (`limit::SHORT`), what is surely `over_with` and nobody wrote for 3,600 frames is copied into the PC's own memory, 32 MiB at a time, and the card's is given up; when less than 256 MiB is left, any remaining largest textures nobody wrote for 3,600 frames follow after `over_with`. The engine's object, its views and
-their slots show the new one from then on, so whoever still reads it finds the same picture, only more slowly. Once something is written into it, or copied out
+their slots show the new one from then on, so whoever still reads it finds the same picture, only more slowly. The pictures the pause menu and the map are drawn into
+(four of 3840x2160 and one for depth, 190 MiB at any resolution, kept by the engine from the first time one is opened) go 120 frames after the last that wrote them, once the menu is
+closed: on a full card with 8 GB a frame took the card 27 ms before the menu and 55 after it, until the 3,600 frames were over (issue 1482). Once something is written into it, or copied out
 of it, it lies on the card again at that frame's end, and it stays there twice as long each time. The log's line of the textures says how many lie beside the
 card, how many went and came back, and how many were written too late: by a list that still had the one before, whose bytes are lost. That was never seen.
 

@@ -10,6 +10,10 @@
 //! When there is not enough of the card's memory for everybody, Windows puts away what counts least, and what was ever drawn into counts more than all the
 //! rest by itself: so the textures of the files went, which the picture is made of, and the forgotten ones stayed. What is surely over with counts least
 //! instead. Nothing of it is lost, and it counts as before from the moment something is done with it again.
+//!
+//! The pause menu and the map are drawn into pictures of their own: four of 3840x2160 and one for depth, 190 MiB, at whatever resolution the game runs.
+//! The engine makes them when one is opened first and keeps them. On a player's card with 8 GB (issue 1482), full before that, the card took 27 ms for a
+//! frame before the menu and 55 after it. They wait for a player's hand and not for the world, so they go beside a tight card soon ([`AFTER_MENU`]).
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
@@ -20,6 +24,8 @@ use windows::core::Interface;
 pub(super) const OLD: u32 = 3600;
 /// A picture of the frame's size that is none of the frame's is over with sooner: the frame's own are written in every one.
 pub(super) const OLD_PICTURE: u32 = 1200;
+/// A picture made for a menu ([`Used::of_menu`]) is over with so long after the last frame that wrote it, once the menu is closed.
+pub(super) const AFTER_MENU: u32 = 120;
 /// After so many frames they are looked for again.
 const EVERY: u32 = 600;
 /// Written lately: within so many.
@@ -104,16 +110,25 @@ pub(super) struct Used {
     last: AtomicU32,
     /// It counts least.
     least: AtomicBool,
+    /// It was made while the game was paused.
+    menu: bool,
 }
 
 impl Used {
-    pub(super) fn now() -> Used {
-        Used { last: AtomicU32::new(NOW.load(Relaxed)), least: AtomicBool::new(false) }
+    /// `menu`: the game is paused ([`darner_input::paused`]).
+    pub(super) fn now(menu: bool) -> Used {
+        Used { last: AtomicU32::new(NOW.load(Relaxed)), least: AtomicBool::new(false), menu }
     }
 
     /// The same for one that takes its place, beside the card or on it again. (Beside it, it counts least until something is done with it.)
-    pub(super) fn of_another(last: u32, beside: bool) -> Used {
-        Used { last: AtomicU32::new(last), least: AtomicBool::new(beside) }
+    pub(super) fn of_another(other: &Used, beside: bool) -> Used {
+        Used { last: AtomicU32::new(other.last()), least: AtomicBool::new(beside), menu: other.menu }
+    }
+
+    /// Whether it is a picture a menu is drawn into, by its size: as wide as a screen, and not square as maps of shadows are, which are read without being
+    /// written (the world may be loaded from a menu).
+    pub(super) fn of_menu(&self, size: [u64; 2]) -> bool {
+        self.menu && size[0] >= WIDE && size[0] != size[1]
     }
 
     /// Something is written into it, or copied out of it. `true`: it counted least until now.
@@ -235,21 +250,25 @@ pub(super) struct Idle {
     pub(super) last: u32,
     pub(super) back: u32,
     pub(super) over: bool,
+    /// A menu's ([`Used::of_menu`]), and none is open.
+    pub(super) menu: bool,
 }
 
 /// Which of these go beside the card now: under [`Need::Short`], only what is [`over_with`]; under [`Need::Full`],
 /// [`over_with`] first and then any remaining textures nobody wrote for [`OLD`], the largest first within each group.
 /// Everything waits at least [`OLD`] frames (and twice as long each time it came back) so biome- or mode-specific
-/// frame-sized targets do not bounce across the bus after brief pauses.
+/// frame-sized targets do not bounce across the bus after brief pauses. A menu's pictures are over with [`AFTER_MENU`], however often they came back:
+/// each time a player opened one.
 pub(super) fn go_beside(all: &[Idle], need: Need) -> Vec<usize> {
     let (now, only_over) = (need.now(), matches!(need, Need::Short(_)));
     let mut old: Vec<usize> = (0..all.len())
         .filter(|&i| {
             let t = all[i];
-            (!only_over || t.over) && now.saturating_sub(t.last) >= OLD << t.back.min(8)
+            let waits = if t.menu { AFTER_MENU } else { OLD << t.back.min(8) };
+            (!only_over || t.over || t.menu) && now.saturating_sub(t.last) >= waits
         })
         .collect();
-    old.sort_by_key(|&i| (std::cmp::Reverse(all[i].over), std::cmp::Reverse(all[i].bytes)));
+    old.sort_by_key(|&i| (std::cmp::Reverse(all[i].over || all[i].menu), std::cmp::Reverse(all[i].bytes)));
     let mut bytes = 0;
     old.retain(|&i| {
         let goes = bytes == 0 || bytes + all[i].bytes <= AT_A_TIME;
@@ -350,7 +369,7 @@ mod tests {
     #[test]
     fn the_largest_old_ones_go_beside_the_card_a_few_at_a_time() {
         const MIB: u64 = 1 << 20;
-        let idle = |mib: u64, ago: u32, back: u32| Idle { bytes: mib * MIB, last: NOW_IS - ago, back, over: false };
+        let idle = |mib: u64, ago: u32, back: u32| Idle { bytes: mib * MIB, last: NOW_IS - ago, back, over: false, menu: false };
         let full = Need::Full(NOW_IS);
         let all = [idle(8, OLD, 0), idle(60, OLD - 1, 0), idle(16, 2 * OLD, 0), idle(12, OLD, 0), idle(20, OLD, 1), idle(1, 9 * OLD, 0)];
         assert_eq!(go_beside(&all, full), [2, 3, 5], "32 MiB at a time, and what is written or came back lately stays");
@@ -369,7 +388,7 @@ mod tests {
     #[test]
     fn over_with_goes_first_and_leaves_early_when_memory_is_short() {
         const MIB: u64 = 1 << 20;
-        let idle = |mib: u64, ago: u32, back: u32, over: bool| Idle { bytes: mib * MIB, last: NOW_IS - ago, back, over };
+        let idle = |mib: u64, ago: u32, back: u32, over: bool| Idle { bytes: mib * MIB, last: NOW_IS - ago, back, over, menu: false };
         let all = [
             idle(28, 5 * OLD, 0, false),    // large static map (not over_with)
             idle(10, OLD, 0, true),         // over_with texture eligible at OLD
@@ -389,9 +408,24 @@ mod tests {
         assert_eq!(go_beside(&[all[0]], Need::Full(NOW_IS)), [0]);
     }
 
+    /// The pictures of the pause menu leave a card that is short of memory soon after it is closed, and each time.
+    #[test]
+    fn a_menus_pictures_go_beside_the_card_soon() {
+        const MIB: u64 = 1 << 20;
+        let idle = |mib: u64, ago: u32, back: u32, menu: bool| Idle { bytes: mib * MIB, last: NOW_IS - ago, back, over: false, menu };
+        let all = [idle(63, AFTER_MENU, 0, true), idle(31, AFTER_MENU, 5, true), idle(31, AFTER_MENU - 1, 0, true), idle(90, 9 * OLD, 0, false), idle(31, AFTER_MENU, 0, false)];
+        for need in [Need::Short(NOW_IS), Need::Full(NOW_IS)] {
+            assert_eq!(go_beside(&all, need), [0], "{need:?}: the largest of them alone, before what may be read");
+            assert_eq!(go_beside(&all[1..], need), [0], "{need:?}: it does not matter how often it came back");
+        }
+        let used = Used::now(true);
+        assert_eq!([[3840, 2160], [2048, 2048], [512, 384]].map(|size| used.of_menu(size)), [true, false, false]);
+        assert!(Used::of_another(&used, true).of_menu([3840, 2160]) && !Used::now(false).of_menu([3840, 2160]));
+    }
+
     #[test]
     fn it_counts_as_before_once_something_is_done_with_it() {
-        let used = Used::now();
+        let used = Used::now(false);
         assert!(!used.again() && !used.is_least());
         assert!(used.goes_first() && !used.goes_first() && used.is_least());
         assert!(used.again() && !used.again() && !used.is_least());

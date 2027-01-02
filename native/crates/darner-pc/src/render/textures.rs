@@ -774,7 +774,7 @@ impl Textures {
                 let _ = unsafe { r.SetName(&name) };
             }
         }
-        Ok(Tex { resource, rest: rest(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), beside, has_compute_writes: AtomicBool::new(false), compute_writes: Mutex::new(Vec::new()), back: 0, left: AtomicBool::new(false), let_go: AtomicBool::new(false) })
+        Ok(Tex { resource, rest: rest(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(darner_input::paused()), beside, has_compute_writes: AtomicBool::new(false), compute_writes: Mutex::new(Vec::new()), back: 0, left: AtomicBool::new(false), let_go: AtomicBool::new(false) })
     }
 
     /// Which are to lie elsewhere from this frame's end on, and their objects: those beside the card that something was done with since they lie there,
@@ -795,6 +795,7 @@ impl Textures {
             // Compute `over_with` across all live textures first so active frame targets and overlapping engine addresses are visible.
             let all = self.all();
             let over = stale::over_with(&lies(&all), need.now());
+            let playing = !darner_input::paused();
             // (What the title's processor reads in place is written for it; one with samples is no picture that waits for anybody.)
             let candidates: Vec<_> = all
                 .into_iter()
@@ -803,7 +804,10 @@ impl Textures {
                 .collect();
             let idle: Vec<_> = candidates
                 .iter()
-                .map(|((_, t), over)| stale::Idle { bytes: t.bytes, last: t.used.last(), back: t.back, over: *over })
+                .map(|((_, t), over)| {
+                    let menu = playing && t.used.of_menu([t.title.width, t.title.height.into()]);
+                    stale::Idle { bytes: t.bytes, last: t.used.last(), back: t.back, over: *over, menu }
+                })
                 .collect();
             let go = stale::go_beside(&idle, need);
             if super::limit::ordinary_has(go.iter().map(|&i| idle[i].bytes).sum()) {
@@ -868,7 +872,7 @@ impl Textures {
     pub(super) fn elsewhere(&self, t: &Tex) -> Result<Arc<Tex>, String> {
         let beside = !t.beside;
         let new = self.make_there(t.title, beside)?;
-        Ok(Arc::new(Tex { laid: t.laid, used: stale::Used::of_another(t.used.last(), beside), back: t.back + u32::from(t.beside), ..new }))
+        Ok(Arc::new(Tex { laid: t.laid, used: stale::Used::of_another(&t.used, beside), back: t.back + u32::from(t.beside), ..new }))
     }
 
     /// `new` has everything that is in `old`, the texture of `object`, when the open list has run: it takes its place. `false`: the object has
