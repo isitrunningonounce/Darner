@@ -4,7 +4,7 @@ Made from Darner's source (`settings/look.rs`, `extra.rs`, `menu.rs`, `neural.rs
 
 The last column is the plan from before the menu was merged. Which rows are dim now, and what they say, is in `crates/darner-pc/src/panels/f1/base/ready.rs` (`not_ready`).
 
-Without Expert, tabs are joined: Picture (with Screen effects, Lighting, Shadows, Frame generation, Memory), Display (with Stats panel), Advanced (with Tools), and rows for experts are hidden; the search finds all. (MFG UNLOCKER is hidden only on cards it is not for: it shows on an RTX 20, 30 and 40.) It takes words from an input method too, in the language shown or in English.
+Without Expert, tabs are joined: Picture (with Screen effects, Lighting, Shadows, Frame generation, Memory), Display (with Stats panel), Advanced (with Tools), and rows for experts are hidden; the search finds all. (On a card that is not NVIDIA's the DLSS 5 tab, Ray Reconstruction and the path tracing rows are hidden too; the launcher goes by whether the driver's part for DLSS is installed.) (MFG UNLOCKER is hidden only on cards it is not for: it shows on an RTX 20, 30 and 40.) It takes words from an input method too, in the language shown or in English.
 
 Rows in this list by state (QUICK counts twice): nat-ext 2, nat-f3 16, nat-hud 5, nat-keys 15, nat-menu 45, nat-nr 9, nothing to do 4, nobody 95, works 145.
 

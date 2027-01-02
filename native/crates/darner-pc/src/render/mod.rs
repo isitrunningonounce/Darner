@@ -31,7 +31,7 @@ pub(crate) mod bundle;
 mod cached;
 mod carry;
 pub(crate) mod canvas;
-mod card;
+pub(crate) mod card;
 pub(crate) mod clock;
 pub(crate) mod compiled;
 mod crash;

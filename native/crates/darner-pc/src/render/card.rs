@@ -73,6 +73,19 @@ pub(super) fn is_nvidias() -> bool {
     IS_NVIDIAS.get().copied().unwrap_or(false)
 }
 
+/// Whether what only NVIDIA's cards do is of no use here. In the launcher, which has no card yet, by the driver's part for it: without that part no
+/// card does it. Not known is no: under Wine, or before there is a card.
+pub(crate) fn lacks_nvidias() -> bool {
+    lacks(IS_NVIDIAS.get().copied(), crate::panels::launcher::on() && !crate::panels::on_wine(), super::dlss::may_be_there)
+}
+
+fn lacks(nvidias: Option<bool>, launcher: bool, part: impl FnOnce() -> bool) -> bool {
+    match nvidias {
+        Some(is) => !is,
+        None => launcher && !part(),
+    }
+}
+
 /// Whether a card's maker and number are those of an RX 9000 card.
 fn rdna4(vendor: u32, device: u32) -> bool {
     vendor == 0x1002 && (0x7550..=0x759f).contains(&device)
@@ -530,6 +543,9 @@ mod tests {
 
     #[test]
     fn amds_cards_are_told_apart() {
+        // What only the other maker's cards do is left out where that is known, and nowhere else.
+        assert!(lacks(Some(false), false, || true) && !lacks(Some(true), true, || false));
+        assert!(lacks(None, true, || false) && !lacks(None, true, || true) && !lacks(None, false, || false));
         let of = |device| Radeon::of(0x1002, device);
         assert_eq!([0x73df, 0x73ff, 0x73ef].map(of), [Some(Radeon::Rdna2); 3]);
         assert_eq!([0x744c, 0x73f0].map(of), [Some(Radeon::Rdna3); 2]);

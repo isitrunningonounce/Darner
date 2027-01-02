@@ -1309,7 +1309,18 @@ fn tabs(s: &State) -> Vec<Tab> {
         tabs = pages;
     }
     // Search keeps the full catalog. Outside search, keep specialized controls in Expert.
-    if !s.menu.look.expert && s.menu.look.search.is_none() {
+    let plain = !s.menu.look.expert && s.menu.look.search.is_none();
+    // (And what the card cannot do, whatever is chosen.)
+    let lacks_nvidias = plain && crate::render::card::lacks_nvidias();
+    if plain {
+        if lacks_nvidias {
+            for page in &mut tabs {
+                for section in &mut page.sections {
+                    section.items.retain(|&item| !nvidias_alone(item));
+                }
+            }
+            tabs.retain(|t| t.name != "DLSS 5");
+        }
         for page in &mut tabs {
             if page.name == "look.tab.controls" {
                 for section in &mut page.sections {
@@ -1340,7 +1351,7 @@ fn tabs(s: &State) -> Vec<Tab> {
     }
     // QUICK's second part: the rows changed this session that are not cards already.
     if let Some(quick) = tabs.iter_mut().find(|t| t.name == QUICK) {
-        if let Some(first) = quick.sections.first_mut() {
+        if let Some(first) = quick.sections.first_mut().filter(|_| !lacks_nvidias) {
             first.items.insert(6.min(first.items.len()), Item::Neural("enabled"));
         }
         let cards: Vec<Item> = quick.sections.first().map(|s| s.items.clone()).unwrap_or_default();
@@ -4598,6 +4609,15 @@ fn upscaler_on(s: &State) -> bool {
     opt_of(s, "upscaler").and_then(value_of).is_none_or(|v| v != 0.0)
 }
 
+/// Whether the row is for something only NVIDIA's cards do. (Not "upscaler": the others' are in it too.)
+fn nvidias_alone(item: Item) -> bool {
+    match item {
+        Item::Neural(_) => true,
+        Item::Start(i) => matches!(super::extra::STARTS[i].key, "ray_reconstruction" | "vipt" | "vipt_night_only" | "vipt_profile" | "vipt_shadows" | "vipt_split"),
+        _ => false,
+    }
+}
+
 /// Whether the simple view has the option.
 pub(super) fn simple(key: &str) -> bool {
     matches!(
@@ -5031,7 +5051,7 @@ mod memory_tests {
 
 #[cfg(test)]
 mod switch_tests {
-    use super::{switch_default, switched};
+    use super::{Item, nvidias_alone, switch_default, switched};
     use crate::panels::f1::base::settings::SETTINGS;
 
     #[test]
@@ -5042,6 +5062,8 @@ mod switch_tests {
         }
         // (The game's own default is not known here, and these have more than two.)
         assert!(["motion_blur", "frame_generation", "reflex"].iter().all(|key| of(key).is_none()));
+        let start = |key: &str| super::super::extra::start(key).map(Item::Start).unwrap();
+        assert!(["ray_reconstruction", "vipt"].iter().all(|key| nvidias_alone(start(key))) && !nvidias_alone(start("ray_tracing")));
         // Off, on and off again: nothing stays in the file. An off that is there goes on, too.
         assert_eq!((switched(None, false), switched(Some(1), false), switched(Some(0), false)), (Some(1), None, Some(1)));
         assert_eq!((switched(None, true), switched(Some(0), true), switched(Some(1), true)), (Some(0), None, Some(0)));
