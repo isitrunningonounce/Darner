@@ -69,7 +69,7 @@
         "limits.pipelines": "Pipelines are being made ({0})",
         "limits.pipelines.help": "It passes by itself",
         "limits.processor": "The processor: the card is busy only {0}%",
-        "limits.processor.help": "Frame generation, or fewer programs beside the game; a lower render size will not help",
+        "limits.processor.help": "Frame generation or fewer other programs, not a lower render size",
         "limits.rate": "{0} fps   {1} ms",
         "limits.rate.none": "- fps",
         "limits.screen_rate": "The screen's rate: {0} real frames a second",
