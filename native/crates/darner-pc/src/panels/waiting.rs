@@ -19,8 +19,25 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_RETURN, VK_SPACE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use super::f1::i18n;
 use super::page::{ACCENT, CHOSEN, EDGE, How, LINE, Page, QUIET, Side, TEXT};
 use super::paint::{Canvas, paint};
+
+/// The catalog keys of what stands in the window, each with the number of values its text takes.
+mod said {
+    pub(super) const TITLE: &str = "waiting.title";
+    pub(super) const WHY: &str = "waiting.why";
+    pub(super) const STARTING: &str = "waiting.starting";
+    pub(super) const PERCENT: &str = "waiting.percent";
+    pub(super) const PLAY_NOW: &str = "waiting.play_now";
+    pub(super) const THEN: &str = "waiting.then";
+    pub(super) const WORKING_OUT: &str = "waiting.left.working_out";
+    pub(super) const UNDER_A_MINUTE: &str = "waiting.left.under_a_minute";
+    pub(super) const MINUTE: &str = "waiting.left.minute";
+    pub(super) const MINUTES: &str = "waiting.left.minutes";
+    #[cfg(test)]
+    pub(super) const ALL: [(&str, usize); 10] = [(TITLE, 0), (WHY, 0), (STARTING, 0), (PERCENT, 1), (PLAY_NOW, 0), (THEN, 0), (WORKING_OUT, 0), (UNDER_A_MINUTE, 0), (MINUTE, 1), (MINUTES, 1)];
+}
 
 /// What the player wants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,38 +187,36 @@ fn page(now: &Now, over: Spot) -> Page {
     page.words([MARGIN + ROOM / 2.0, 1.0], [ROOM / 2.0 - 2.0, 1.4], VERSION, How::of(QUIET).em(0.8).at(Side::Right));
     let mark = How::of(if over == Spot::Close { TEXT } else { QUIET }).em(1.4).at(Side::Middle);
     page.words(CLOSE[0], CLOSE[1], "\u{d7}", mark);
-    page.words([MARGIN, 2.7], [ROOM, 2.4], "Preparing graphics programs", How::of(TEXT).em(1.6).bold());
-    let why = "This happens at the first start and after a new graphics driver. It keeps the game from stuttering while you play.";
-    page.words([MARGIN, 5.3], [ROOM, 2.9], why, How::of(QUIET).wrap());
+    page.words([MARGIN, 2.7], [ROOM, 2.4], i18n::text(said::TITLE), How::of(TEXT).em(1.6).bold());
+    page.words([MARGIN, 5.3], [ROOM, 2.9], i18n::text(said::WHY), How::of(QUIET).wrap());
     let part = if now.begins { 1.0 } else { now.part };
     page.fill([MARGIN, 8.8], [ROOM, 0.5], LINE);
     if part > 0.0 {
         page.fill([MARGIN, 8.8], [ROOM * part, 0.5], ACCENT);
     }
     if now.begins {
-        page.words([MARGIN, 9.7], [ROOM, 1.5], "The game is starting\u{2026}", How::of(TEXT).bold());
+        page.words([MARGIN, 9.7], [ROOM, 1.5], i18n::text(said::STARTING), How::of(TEXT).bold());
         return page;
     }
-    page.words([MARGIN, 9.7], [ROOM / 2.0, 1.5], format!("{} %", (part * 100.0) as u32), How::of(TEXT).bold());
+    page.words([MARGIN, 9.7], [ROOM / 2.0, 1.5], i18n::format(said::PERCENT, &[&((part * 100.0) as u32)]), How::of(TEXT).bold());
     page.words([MARGIN + ROOM / 2.0, 9.7], [ROOM / 2.0, 1.5], how_long(now.left), How::of(QUIET).at(Side::Right));
     page.fill(BUTTON[0], BUTTON[1], if over == Spot::Button { ACCENT } else { EDGE });
     let [[x, y], [w, h]] = BUTTON;
     if over != Spot::Button {
         page.fill([x + 0.07, y + 0.07], [w - 0.14, h - 0.14], CHOSEN);
     }
-    page.words([x, y], [w, h], "Play now", How::of(TEXT).bold().at(Side::Middle));
-    let then = "The game may stutter where it is new to you. The rest is prepared at the next start.";
-    page.words([x + w + 1.2, y - 0.1], [ROOM - w - 1.2, h + 0.3], then, How::of(QUIET).em(0.88).wrap());
+    page.words([x, y], [w, h], i18n::text(said::PLAY_NOW), How::of(TEXT).bold().at(Side::Middle));
+    page.words([x + w + 1.2, y - 0.1], [ROOM - w - 1.2, h + 0.3], i18n::text(said::THEN), How::of(QUIET).em(0.88).wrap());
     page
 }
 
 fn how_long(left: Option<Duration>) -> String {
     match left.map(|l| l.as_secs()) {
-        None => "working out how long it takes".into(),
-        Some(0..60) => "less than a minute left".into(),
+        None => i18n::text(said::WORKING_OUT).into(),
+        Some(0..60) => i18n::text(said::UNDER_A_MINUTE).into(),
         Some(seconds) => {
             let minutes = seconds.div_ceil(60);
-            format!("about {minutes} minute{} left", if minutes == 1 { "" } else { "s" })
+            i18n::format(if minutes == 1 { said::MINUTE } else { said::MINUTES }, &[&minutes])
         }
     }
 }
@@ -383,6 +398,16 @@ mod tests {
         let at = |x: f32, y: f32| spot([x * 20.0, y * 20.0], 20.0, false);
         assert_eq!((at(5.0, 13.0), at(5.0, 11.0), at(34.0, 1.5), at(20.0, 3.0)), (Spot::Button, Spot::None, Spot::Close, Spot::None));
         assert_eq!(spot([100.0, 260.0], 20.0, true), Spot::None);
+    }
+
+    #[test]
+    fn what_the_window_says_is_in_the_catalog_with_its_values() {
+        for (key, values) in said::ALL {
+            let text = i18n::lookup(key).unwrap_or_else(|| panic!("{key} is not in the catalog"));
+            for at in 0..=values {
+                assert_eq!(text.contains(&format!("{{{at}}}")), at < values, "{key}: {text}");
+            }
+        }
     }
 
     /// The window itself, as Windows has it: what is pressed on it is heard, and it goes when it is told to. (With `HUSTLER_TEST_PICTURE` it is
