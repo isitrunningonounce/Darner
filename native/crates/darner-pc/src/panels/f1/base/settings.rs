@@ -236,6 +236,8 @@ const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
+/// What rays may hit has a fifth level in the title's code (+0x5c137b0), which its own menu does not offer.
+const RAY_SCENE: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0), c("highest", 4.0)];
 /// The crowd and traffic densities offered: none at all up to half again
 /// the title's own, finer below 100% where the CPU is saved.
 const CAR_DETAIL: &[Choice] = &[c("12.5%", 0.125), c("25%", 0.25), c("37.5%", 0.375), c("50%", 0.5), c("62.5%", 0.625), c("75%", 0.75), c("100%", 1.0), c("125%", 1.25), c("150%", 1.5)];
@@ -828,7 +830,7 @@ const DARNERS: &[Setting] = &[
     untested("water_quality", "Water quality", "Water as a whole. The game leaves this one unused and goes by \"Water lighting quality\" and \"Water simulation quality\": change those.", 0x4dc, Kind::I32, QUALITY, When::Now),
     untested("async_compute_enabled", "Asynchronous compute", "Lets the card compute beside the drawing. Default: on with NVIDIA cards of more than 8 GB and ray tracing. On: also with NVIDIA cards of 8 GB. Other cards: only with the title's own five recording threads.", 0x4f0, Kind::Bool, SWITCH, When::Start("the title's switch for the queue is set once, before it runs")),
     untested("alpha_transmission", "Light through thin surfaces", "Quality of light through thin surfaces (leaves, cloth).", 0x4f4, Kind::I32, QUALITY, When::Now),
-    untested("bvh_quality", "Ray-tracing structure quality", "Which things rays can hit, such as in reflections: above Low, smaller and more distant ones are there too.", 0x4f8, Kind::I32, QUALITY, When::Start("the title reads it once, when it makes the scene for its rays")),
+    untested("bvh_quality", "Ray-tracing structure quality", "Which things rays can hit, such as in reflections: above Low, smaller and more distant ones are there too. \"Highest\" is a level the game has but does not use itself: the most of them, and the heaviest for the card.", 0x4f8, Kind::I32, RAY_SCENE, When::Start("the title reads it once, when it makes the scene for its rays")),
     untested("damage_models_enabled", "Damage models", "Damage models of vehicles and objects.", 0x4fc, Kind::Bool, SWITCH, When::Now),
     untested("decal_quality", "Decal quality", "Quality of decals.", 0x500, Kind::I32, QUALITY, When::Now),
     untested("decoration_texture_shift", "Decoration texture shift", "Resolution of decoration textures, as a power-of-two shift down.", 0x504, Kind::I32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)], When::Reset),

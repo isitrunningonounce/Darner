@@ -551,6 +551,8 @@ const FOV_DEGREES_OR_GAME: &[Choice] = degrees![game;
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
+/// What rays may hit has a fifth level in the title's code (+0x5c137b0), which its own menu does not offer.
+const RAY_SCENE: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0), c("highest", 4.0)];
 const DRAW_SCALE: &[Choice] = &[
     c("20%", 0.20),
     c("30%", 0.30),
@@ -1564,7 +1566,7 @@ pub const SETTINGS: &[Setting] = &[
     untested("water_quality", "Water quality", "Water as a whole. The game leaves this one unused and goes by \"Water lighting quality\" and \"Water simulation quality\": change those.", 0x4dc, Kind::I32, QUALITY, When::Now),
     untested("async_compute_enabled", "Asynchronous compute", "Lets the title run work on its asynchronous compute queue.", 0x4f0, Kind::Bool, SWITCH, When::Start("the title's switch for the queue is set once, before it runs")),
     untested("alpha_transmission", "Light through thin surfaces", "Quality of light through thin surfaces (leaves, cloth).", 0x4f4, Kind::I32, QUALITY, When::Now),
-    untested("bvh_quality", "Ray-tracing structure quality", "Which things rays can hit, such as in reflections: above Low, smaller and more distant ones are there too.", 0x4f8, Kind::I32, QUALITY, When::Start("the title reads it once, when it makes the scene for its rays")),
+    untested("bvh_quality", "Ray-tracing structure quality", "Which things rays can hit, such as in reflections: above Low, smaller and more distant ones are there too. \"Highest\" is a level the game has but does not use itself: the most of them, and the heaviest for the card.", 0x4f8, Kind::I32, RAY_SCENE, When::Start("the title reads it once, when it makes the scene for its rays")),
     untested("damage_models_enabled", "Damage models", "Damage models of vehicles and objects.", 0x4fc, Kind::Bool, SWITCH, When::Now),
     untested("decal_quality", "Decal quality", "Quality of decals.", 0x500, Kind::I32, QUALITY, When::Now),
     untested("decoration_texture_shift", "Decoration texture shift", "Resolution of decoration textures, as a power-of-two shift down.", 0x504, Kind::I32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)], When::Reset),
@@ -1927,6 +1929,15 @@ mod tests {
         for key in ["reflection_quality", "rt_local_shadows", "bvh_quality"] {
             let s = SETTINGS.iter().find(|s| s.key == key).expect(key);
             assert!(matches!(s.when, When::Start(_)), "{key}");
+        }
+    }
+
+    /// The title's code has five levels of what rays may hit, 0 to 4; the others have four.
+    #[test]
+    fn only_what_rays_may_hit_has_a_fifth_level() {
+        for s in SETTINGS.iter().filter(|s| s.choices.iter().any(|c| c.text == "ultra")) {
+            let last = s.choices.last().map(|c| (c.text, c.value));
+            assert_eq!(last, Some(if s.key == "bvh_quality" { ("highest", 4.0) } else { ("ultra", 3.0) }), "{}", s.key);
         }
     }
 

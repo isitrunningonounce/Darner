@@ -283,7 +283,7 @@ fn display_choice(target: Target, text: &str) -> String {
         return i18n::language_name(text).unwrap_or(text).to_owned();
     }
     let key = match text {
-        "off" | "on" | "unlimited" | "low" | "medium" | "high" | "ultra" | "native" | "quality" | "balanced" | "performance" | "boost" | "full" | "auto"
+        "off" | "on" | "unlimited" | "low" | "medium" | "high" | "ultra" | "highest" | "native" | "quality" | "balanced" | "performance" | "boost" | "full" | "auto"
         | "ultra quality" | "ultra performance" | "1 level down" | "2 levels down" | "as on foot"
         | "borderless" | "windowed" | "hardware" | "software" | "centered" | "screen edges" | "left" | "right" | "no cap" | "custom" | "auto-soft" | "run" | "left out" | "game" | "rain" | "varied" => format!("menu.choice.{}", text.replace([' ', '-'], "_")),
         _ => return text.to_owned(),
