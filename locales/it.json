@@ -1226,6 +1226,8 @@
         "look.start.stats_specs.label": "DATI DEL PC (CPU, RAM, GPU)",
         "look.start.stream_budget.about": "Quante texture e geometria il gioco mira a tenere caricate. Predefinito segue lo spazio sulla scheda; un numero resta fisso. Non è un limite: un luogo che richiede di più lo ottiene. Meno fa risparmiare memoria video, ma l’immagine è più sfocata.",
         "look.start.stream_budget.label": "Budget di streaming",
+        "look.start.resolution_monitor.about": "Attivo: a ogni avvio la risoluzione prende le dimensioni del monitor principale, o le più vicine dell'elenco che ci stanno. Per lo streaming su TV o console portatile, o se cambi monitor. Disattivato per impostazione predefinita. Ha effetto al prossimo avvio.",
+        "look.start.resolution_monitor.label": "Risoluzione: segui il monitor",
         "look.start.stretch.about": "Riempie tutta la finestra con l'immagine invece di mantenerne le proporzioni con delle barre.",
         "look.start.stretch.label": "Adatta alla finestra",
         "look.start.tearing.about": "ON: I FOTOGRAMMI SONO MOSTRATI APPENA PRONTI (NESSUN TEARING CON G-SYNC O FREESYNC). OFF: ATTENDE IL REFRESH. PREDEFINITO ON. SI APPLICA AL PROSSIMO AVVIO.",

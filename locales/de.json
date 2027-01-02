@@ -1229,6 +1229,8 @@
         "look.start.stats_specs.label": "PC-DATEN (CPU, RAM, GPU)",
         "look.start.stream_budget.about": "Wie viel an Texturen und Geometrie das Spiel geladen halten will. Standard folgt dem Platz auf der Karte, eine Zahl bleibt fest. Keine Grenze: Orte, die mehr brauchen, bekommen es. Weniger spart Videospeicher und wirkt unschärfer.",
         "look.start.stream_budget.label": "Streaming-Budget",
+        "look.start.resolution_monitor.about": "An: Bei jedem Start wird die Auflösung auf die Größe des Hauptmonitors gesetzt oder auf die nächste passende in der Liste. Zum Streamen auf einen Fernseher oder Handheld oder bei wechselnden Monitoren. Standard aus. Wirkt beim nächsten Start.",
+        "look.start.resolution_monitor.label": "Auflösung: dem Monitor folgen",
         "look.start.stretch.about": "Füllt das ganze Fenster mit dem Bild, statt das Seitenverhältnis mit Balken zu halten.",
         "look.start.stretch.label": "An Fenster strecken",
         "look.start.tearing.about": "AN: FRAMES WERDEN GEZEIGT, SOBALD SIE FERTIG SIND (KEIN TEARING MIT G-SYNC ODER FREESYNC). AUS: AUF DEN REFRESH WARTEN. STANDARD AN. GILT AB DEM NÄCHSTEN START.",

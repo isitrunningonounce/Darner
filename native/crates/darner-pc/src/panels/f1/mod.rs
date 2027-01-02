@@ -24,6 +24,7 @@ mod picture;
 mod share;
 pub(super) mod textbox;
 mod tools;
+pub(crate) use tools::follow_monitor;
 mod trainer;
 
 use std::path::{Path, PathBuf};

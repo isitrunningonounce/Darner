@@ -1225,6 +1225,8 @@
         "look.start.stats_specs.label": "DANE PC (CPU, RAM, GPU)",
         "look.start.stream_budget.about": "Ile tekstur i geometrii gra stara się trzymać wczytanych. Domyślne podąża za miejscem na karcie; liczba pozostaje stała. To nie limit: miejsce, które potrzebuje więcej, dostaje więcej. Mniej oszczędza pamięć karty, ale obraz jest mniej ostry.",
         "look.start.stream_budget.label": "Budżet strumieniowania",
+        "look.start.resolution_monitor.about": "Wł.: przy każdym uruchomieniu rozdzielczość przyjmuje rozmiar głównego monitora albo najbliższy pasujący z listy. Do streamowania na telewizor lub handheld albo przy zmianie monitorów. Domyślnie wyłączone. Działa od następnego uruchomienia.",
+        "look.start.resolution_monitor.label": "Rozdzielczość: jak monitor",
         "look.start.stretch.about": "Wypełnia obrazem całe okno zamiast zachowywać proporcje z czarnymi pasami.",
         "look.start.stretch.label": "Rozciągnij do okna",
         "look.start.tearing.about": "WŁ.: KLATKI SĄ POKAZYWANE, GDY TYLKO SĄ GOTOWE (BEZ RWANIA Z G-SYNC LUB FREESYNC). WYŁ.: CZEKA NA ODŚWIEŻENIE. DOMYŚLNIE WŁ. DZIAŁA OD NASTĘPNEGO STARTU.",

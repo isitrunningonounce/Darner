@@ -1162,7 +1162,7 @@ fn registry_hags() -> Option<bool> {
 
 /// The main monitor's mode now.
 #[cfg(windows)]
-fn monitor() -> Option<Monitor> {
+pub(crate) fn monitor() -> Option<Monitor> {
     use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
     // SAFETY: plain data the call fills in.
     let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };

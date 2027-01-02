@@ -1227,6 +1227,8 @@
         "look.start.stats_specs.label": "DATOS DEL PC (CPU, RAM, GPU)",
         "look.start.stream_budget.about": "Cuántas texturas y geometría intenta mantener cargadas el juego. Por defecto sigue el espacio de la tarjeta; un número queda fijo. No es un límite: un lugar que necesita más lo recibe. Menos ahorra memoria de vídeo y se ve más borroso.",
         "look.start.stream_budget.label": "Presupuesto de streaming",
+        "look.start.resolution_monitor.about": "Activado: en cada inicio, la resolución toma el tamaño del monitor principal, o el más cercano de la lista que quepa. Para transmitir a una tele o portátil, o si cambias de monitor. Desactivado por defecto. Se aplica en el próximo inicio.",
+        "look.start.resolution_monitor.label": "Resolución: seguir al monitor",
         "look.start.stretch.about": "Llena toda la ventana con la imagen en lugar de mantener su proporción con bandas.",
         "look.start.stretch.label": "Estirar a la ventana",
         "look.start.tearing.about": "SÍ: LOS FOTOGRAMAS SE MUESTRAN EN CUANTO ESTÁN LISTOS (SIN TEARING CON G-SYNC O FREESYNC). NO: ESPERA AL REFRESCO. PREDETERMINADO SÍ. SE APLICA EN EL PRÓXIMO INICIO.",

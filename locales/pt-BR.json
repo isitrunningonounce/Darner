@@ -1225,6 +1225,8 @@
         "look.start.stats_specs.label": "Hardware do PC (CPU, RAM, GPU)",
         "look.start.stream_budget.about": "Quanto de texturas e geometria o jogo tenta manter carregado. Padrão acompanha o espaço na placa; um número fica fixo. Não é um limite: um lugar que precisa de mais recebe. Menos poupa memória de vídeo e fica mais borrado.",
         "look.start.stream_budget.label": "Limite de streaming",
+        "look.start.resolution_monitor.about": "Ligado: a cada início, a resolução assume o tamanho do monitor principal, ou o mais próximo da lista que caiba nele. Para transmitir para uma TV ou portátil, ou ao trocar de monitor. Desligado por padrão. Vale a partir do próximo início.",
+        "look.start.resolution_monitor.label": "Resolução: seguir o monitor",
         "look.start.stretch.about": "Estica a imagem para preencher toda a janela em vez de exibir barras pretas.",
         "look.start.stretch.label": "Esticar imagem na janela",
         "look.start.tearing.about": "Ligado: exibe os quadros assim que ficam prontos para menor latência (sem rasgos de tela se usar G-Sync ou FreeSync). Desligado ativa o VSync. Padrão: Ligado. Requer reiniciar.",

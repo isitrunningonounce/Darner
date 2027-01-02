@@ -1225,6 +1225,8 @@
         "look.start.stats_specs.label": "Hardware počítače",
         "look.start.stream_budget.about": "Kolik textur a geometrie se hra snaží držet načtených. Výchozí se řídí místem na kartě, číslo zůstává pevné. Není to limit: místo, které potřebuje víc, to dostane. Méně šetří paměť karty, ale obraz je rozmazanější.",
         "look.start.stream_budget.label": "Limit paměti pro načítání",
+        "look.start.resolution_monitor.about": "Zapnuto: při každém spuštění se rozlišení nastaví podle velikosti hlavního monitoru, nebo na nejbližší velikost ze seznamu, která se na něj vejde. Pro streamování na televizi či handheld nebo při střídání monitorů. Ve výchozím stavu vypnuto. Projeví se při příštím spuštění.",
+        "look.start.resolution_monitor.label": "Rozlišení: podle monitoru",
         "look.start.stretch.about": "Roztáhne obraz na celé okno. Při odlišném poměru stran se nepřidají černé pruhy.",
         "look.start.stretch.label": "Roztáhnout na celé okno",
         "look.start.tearing.about": "Zapnuto: hotové snímky se zobrazí hned. G-Sync a FreeSync přitom brání trhání obrazu. Vypnuto: snímky čekají na další obnovení displeje. Výchozí stav je zapnuto. Změna se projeví po restartu.",

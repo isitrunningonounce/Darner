@@ -1226,6 +1226,8 @@
         "look.start.stats_specs.label": "PC ÖZELLİKLERİ (CPU, RAM, GPU)",
         "look.start.stream_budget.about": "Oyunun yüklü tutmayı hedeflediği doku ve geometri miktarı. Varsayılan, karttaki boş yere uyar; sayı ise sabit kalır. Sınır değildir: daha fazlasını gerektiren yer onu alır. Düşük değer video belleği kazandırır ama görüntü bulanıklaşır.",
         "look.start.stream_budget.label": "Akış bütçesi",
+        "look.start.resolution_monitor.about": "Açık: her başlatmada çözünürlük ana monitörün boyutuna ya da listedeki sığan en yakın boyuta ayarlanır. Televizyona veya el cihazına yayın yapanlar ya da monitör değiştirenler için. Varsayılan kapalı. Bir sonraki başlatmada etkili olur.",
+        "look.start.resolution_monitor.label": "Çözünürlük: monitörü izle",
         "look.start.stretch.about": "Oranını şeritlerle korumak yerine tüm pencereyi görüntüyle doldurur.",
         "look.start.stretch.label": "Pencereye uzat",
         "look.start.tearing.about": "AÇIK: KARELER HAZIR OLUR OLMAZ GÖSTERİLİR (G-SYNC VEYA FREESYNC İLE YIRTILMA OLMAZ). KAPALI: YENİLEMEYİ BEKLER. VARSAYILAN AÇIK. SONRAKİ AÇILIŞTA UYGULANIR.",

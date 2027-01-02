@@ -995,40 +995,34 @@ fn write_first_start(
     Ok(write)
 }
 
-/// The output size of the title's list that fits a `monitor` of this size: the monitor's own
-/// where the list has it, else the largest 16:9 one inside it. None where the title's default
-/// (3840x2160) already fits.
-pub fn resolution_for_monitor((w, h): (u32, u32)) -> Option<&'static str> {
-    const LIST: [(&str, u32, u32); 7] = [
-        ("3840x2160", 3840, 2160),
-        ("5120x1440", 5120, 1440),
-        ("3440x1440", 3440, 1440),
-        ("2560x1440", 2560, 1440),
-        ("1920x1080", 1920, 1080),
-        ("1664x936", 1664, 936),
-        ("1280x720", 1280, 720),
-    ];
-    if w >= 3840 && h >= 2160 {
-        return None;
-    }
-    if let Some((name, ..)) = LIST.iter().find(|(_, lw, lh)| (*lw, *lh) == (w, h)) {
-        return Some(name);
-    }
-    LIST.iter().filter(|(_, lw, lh)| lw * 9 == lh * 16 && *lw <= w && *lh <= h).map(|(name, ..)| *name).next().or(Some("1280x720"))
+/// The size of the list for a `monitor` of this size: its own, else the largest inside it of its shape, else the largest inside it of 16:9, else the
+/// smallest.
+fn resolution_for_monitor((w, h): (u32, u32)) -> Option<&'static str> {
+    let def = crate::panels::f1::base::game::settings::SETTINGS.iter().find(|d| d.key == "resolution")?;
+    let sizes = || def.choices.iter().map(|c| (c.text, crate::panels::f1::base::settings::size_of(c.value)));
+    let largest = |(ow, oh): (u32, u32)| {
+        // (3440x1440 and 2560x1080 are both sold as 21:9.)
+        let same = |(cw, ch): (u32, u32)| (f64::from(cw) * f64::from(oh) / (f64::from(ch) * f64::from(ow)) - 1.0).abs() < 0.02;
+        sizes().filter(|&(_, (cw, ch))| cw <= w && ch <= h && same((cw, ch))).max_by_key(|&(_, (cw, ch))| cw * ch)
+    };
+    let own = sizes().find(|&(_, size)| size == (w, h)).or_else(|| largest((w, h))).or_else(|| largest((16, 9)));
+    own.or_else(|| sizes().min_by_key(|&(_, (cw, ch))| cw * ch)).map(|(text, _)| text)
 }
 
-/// Where the player never chose an output size, a Series X start on a monitor smaller than
-/// 3840x2160 gets the monitor's (written to the settings file, so F1 shows and changes it).
-/// The title's own default is 3840x2160 whatever the monitor: on a 2560x1440 one every frame
-/// was made at 4K and scaled down, and frame generation's pacing looked wrong (players' .02
-/// reports). The menu's `resolution_fitted` key keeps this to once.
-pub fn fit_resolution_to_monitor(settings: &Path, series_s: bool, monitor: Option<(u32, u32)>) {
-    let Some(monitor) = monitor else { return };
-    if series_s || std::env::var_os("DARNER_RESOLUTION").is_some_and(|v| !v.is_empty()) {
+/// "Resolution: follow the monitor" (`resolution_monitor`): the settings file gets the main monitor's size before it is read, at every start, so F1
+/// and the launcher show what it is. For players whose monitor changes: a game streamed to a television has one of that size.
+pub(crate) fn follow_monitor(settings: &Path) {
+    // (The environment counts before the file.)
+    if std::env::var_os("DARNER_RESOLUTION").is_some_and(|v| !v.is_empty()) {
         return;
     }
-    let mut values = super::menu_values(settings);
-    if values.contains_key("resolution_fitted") {
+    if let Some(monitor) = rig::monitor() {
+        follow(settings, (monitor.width, monitor.height));
+    }
+}
+
+fn follow(settings: &Path, monitor: (u32, u32)) {
+    if super::menu_value(settings, "resolution_monitor").as_deref() != Some("1") {
         return;
     }
     let text = match super::read_text(settings) {
@@ -1036,23 +1030,44 @@ pub fn fit_resolution_to_monitor(settings: &Path, series_s: bool, monitor: Optio
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => super::file::default_text(),
         Err(_) => return,
     };
+    let Some(size) = resolution_for_monitor(monitor) else { return };
     let mut file = super::file::File::parse(&text);
-    let chosen = file.entries().any(|e| e.key == "resolution" && !e.value.eq_ignore_ascii_case("default"));
-    values.insert("resolution_fitted".to_owned(), "1".to_owned());
-    if !chosen
-        && let Some(fit) = resolution_for_monitor(monitor)
-        && let Some(def) = crate::panels::f1::base::game::settings::SETTINGS.iter().find(|d| d.key == "resolution")
-    {
-        file.set("resolution", fit, def.page);
-        match super::save(settings, &file.text()) {
-            Ok(()) => tracing::info!("settings       resolution {fit}: the monitor is {}x{} (F1 > Picture > Resolution changes it)", monitor.0, monitor.1),
-            Err(e) => {
-                tracing::info!("settings       resolution for the {}x{} monitor not written ({e})", monitor.0, monitor.1);
-                return;
-            }
-        }
+    if file.entries().any(|e| e.key == "resolution" && e.value.eq_ignore_ascii_case(size)) {
+        return;
     }
-    let _ = write_menu_values(settings, &values);
+    let Some(def) = crate::panels::f1::base::game::settings::SETTINGS.iter().find(|d| d.key == "resolution") else { return };
+    file.set("resolution", size, def.page);
+    match super::save(settings, &file.text()) {
+        Ok(()) => tracing::info!("settings: resolution {size}, as the main monitor is {}x{} (F1: \"Resolution: follow the monitor\")", monitor.0, monitor.1),
+        Err(e) => tracing::warn!("settings: the resolution for the {}x{} monitor is not written: {e}", monitor.0, monitor.1),
+    }
+}
+
+#[test]
+fn the_resolution_follows_the_monitor_only_where_the_player_wants_it() {
+    for (monitor, size) in [
+        ((3840, 2160), "3840x2160"), ((2560, 1440), "2560x1440"), ((3440, 1440), "3440x1440"), ((1920, 1200), "1920x1200"), ((5120, 2880), "3840x2160"),
+        ((3072, 1920), "2560x1600"), ((1600, 900), "1280x720"), ((1280, 1024), "1280x720"), ((800, 600), "1280x720"),
+    ] {
+        assert_eq!(resolution_for_monitor(monitor), Some(size), "{monitor:?}");
+    }
+    let folder = std::env::temp_dir().join(format!("darner-monitor-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("settings.ini");
+    let is = || {
+        let text = super::read_text(&file).unwrap();
+        super::file::File::parse(&text).entries().find(|e| e.key == "resolution").map(|e| e.value.to_owned())
+    };
+    super::save(&file, "resolution = 2560x1440\ncrowd_density = default\n").unwrap();
+    follow(&file, (3840, 2160));
+    assert_eq!(is().as_deref(), Some("2560x1440"), "nobody asked for it");
+    super::save(&super::menu_path(&file), "resolution_monitor = 1\n").unwrap();
+    follow(&file, (3840, 2160));
+    assert_eq!(is().as_deref(), Some("3840x2160"));
+    follow(&file, (1920, 1080));
+    assert_eq!(is().as_deref(), Some("1920x1080"), "another monitor at the next start");
+    assert!(super::read_text(&file).unwrap().contains("crowd_density = default"));
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// The menu's own file beside `settings` written with `values`.

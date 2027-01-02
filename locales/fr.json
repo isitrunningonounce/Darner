@@ -1229,6 +1229,8 @@
         "look.start.stats_specs.label": "CONFIG DU PC (CPU, RAM, GPU)",
         "look.start.stream_budget.about": "Quantité de textures et de géométrie que le jeu vise à garder chargée. Défaut suit la place sur la carte ; un nombre reste fixe. Ce n’est pas une limite : un lieu qui demande plus l’obtient. Moins économise la mémoire vidéo, mais l’image est plus floue.",
         "look.start.stream_budget.label": "Budget de streaming",
+        "look.start.resolution_monitor.about": "Activé : à chaque démarrage, la résolution prend la taille de l'écran principal, ou la plus proche de la liste qui y tient. Pour le streaming vers une télé ou une console portable, ou si vous changez d'écran. Désactivé par défaut. Prend effet au prochain démarrage.",
+        "look.start.resolution_monitor.label": "Résolution : suivre l'écran",
         "look.start.stretch.about": "Remplit toute la fenêtre au lieu de garder les proportions avec des bandes.",
         "look.start.stretch.label": "Étirer à la fenêtre",
         "look.start.tearing.about": "OUI : LES IMAGES S'AFFICHENT DÈS QU'ELLES SONT PRÊTES (PAS DE TEARING AVEC G-SYNC OU FREESYNC). NON : ATTEND LE RAFRAÎCHISSEMENT. PAR DÉFAUT OUI. S'APPLIQUE AU PROCHAIN LANCEMENT.",

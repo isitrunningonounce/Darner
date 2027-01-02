@@ -551,6 +551,8 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("windowed", "look.display.windowed"), ("borderless", "look.display.borderless")],
         first: Some("DARNER_DISPLAY_MODE"),
     },
+    // (Read before the settings are, at every start: `tools::follow_monitor`.)
+    Start { key: "resolution_monitor", store: Store::Menu, values: OFF_ON, first: None },
     Start { key: "stretch", store: Store::Menu, values: OFF_ON, first: Some("DARNER_STRETCH") },
     // F1 > Display and info > Output: the black bars beside the pause menu and map on a wide
     // output (`crate::panels::f1::base::gpu::planes`), at once.

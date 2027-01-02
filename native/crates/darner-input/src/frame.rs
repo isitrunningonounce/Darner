@@ -367,7 +367,7 @@ pub(crate) fn next() -> Keys {
             if by_pad || by_key {
                 reader.by_key = by_key && !by_pad;
             }
-            // (What is held now is the game's again only once it was let go.)
+            // (A press that began in this very frame is the game's again in the next one: whoever takes it says so until it is let go.)
             (pad, typed, keyboard) = (reader.game_pad(true, all), PadState::REST, reader.keys.pass(true, down));
             ours = 0;
             reader.out = true;

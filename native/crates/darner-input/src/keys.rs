@@ -396,6 +396,23 @@ mod tests {
         (0..6).map(|i| latch.frame(Keys::default(), from + i * step, keep).has(b'W')).collect()
     }
 
+    /// As `frame::next` asks: the game's part first, then nothing, since the press was for an entry of ours in the pause menu.
+    #[test]
+    fn a_press_taken_from_the_game_in_its_own_frame_has_to_be_held_out_until_it_is_let_go() {
+        let (a, none) = (keys(b"A"), Keys::default());
+        let taken = |kept: &mut Kept, down| {
+            kept.pass(false, down);
+            kept.pass(true, down)
+        };
+        let mut kept = Kept::default();
+        assert_eq!([kept.pass(false, none), taken(&mut kept, a)], [none; 2]);
+        assert_eq!(kept.pass(false, a), a, "one frame is not enough: the game has the rest of it");
+        let mut kept = Kept::default();
+        kept.pass(false, none);
+        assert_eq!([a, a, none].map(|down| taken(&mut kept, down)), [none; 3]);
+        assert_eq!([kept.pass(false, none), kept.pass(false, a)], [none, a], "the next press is the game's again");
+    }
+
     #[test]
     fn a_key_that_stays_down_after_it_was_let_go_is_told_once() {
         let (a, none) = (keys(b"A"), Keys::default());
