@@ -161,9 +161,9 @@ fn library() -> Result<(), String> {
         .clone()
 }
 
-/// Whether this card has it: one that DLSS runs on.
+/// Whether this card has it: one that DLSS runs on. (In the launcher nobody has asked the card yet: there it is enough that NVIDIA's driver has its part for it.)
 pub(crate) fn offered() -> bool {
-    dlss::there()
+    dlss::there() || (crate::panels::launcher::on() && dlss::may_be_there())
 }
 
 /// Whether it can be switched on and do something: such a card, and the library.

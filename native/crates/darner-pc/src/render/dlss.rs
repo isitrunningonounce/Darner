@@ -120,6 +120,12 @@ pub(super) fn there() -> bool {
     NGX.get().is_some()
 }
 
+/// Whether the driver brings its part, looked at once and without the card. (That is no promise: NGX says so for a card only when it is asked.)
+pub(super) fn may_be_there() -> bool {
+    static MAY: OnceLock<bool> = OnceLock::new();
+    *MAY.get_or_init(|| cores().iter().any(|core| std::path::Path::new(core).is_file()))
+}
+
 /// Its file alone is missing: the card could have it.
 static FILE_MISSING: AtomicBool = AtomicBool::new(false);
 
