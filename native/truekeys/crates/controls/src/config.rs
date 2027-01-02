@@ -133,6 +133,14 @@ pub enum CameraMode {
 }
 
 impl CameraMode {
+    /// A drone turns by the look actions, as by a pad's right stick; turning the camera alone does not turn it.
+    pub fn flying(self, drone: bool) -> Self {
+        match self {
+            Self::Native | Self::Direct if drone => Self::Look,
+            _ => self,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             CameraMode::Native => "native",
@@ -1307,7 +1315,11 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         let names = |c: &Config, state| c.chain(state, false).into_iter().map(|i| c.sections[i].name.clone()).collect::<Vec<_>>();
         assert_eq!(names(&c, "drone"), ["drone", "heli", "vehicle", "common"]);
         let of = |c: &Config, key| c.lookup(&c.chain("drone", false), key_code(key).unwrap()).map(<[Target]>::to_vec).unwrap();
-        // The camera turns it: the right stick's keys are not taken from it.
+        for mode in [CameraMode::Native, CameraMode::Direct] {
+            assert_eq!((mode.flying(true), mode.flying(false)), (CameraMode::Look, mode));
+        }
+        assert_eq!(CameraMode::Off.flying(true), CameraMode::Off);
+        // The look actions turn it: the right stick's keys are not taken from it.
         for (key, action) in [("Space", "VEH_FLY_THROTTLE_UP"), ("LShift", "VEH_FLY_THROTTLE_DOWN"), ("W", "VEH_FLY_PITCH_UD"), ("A", "VEH_FLY_ROLL_LR"), ("J", "LOOK_LR"), ("L", "LOOK_LR")] {
             assert!(of(&c, key).iter().any(|t| matches!(&t.what, What::Action(n, ..) if n == action)), "{key}");
         }

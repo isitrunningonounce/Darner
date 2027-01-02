@@ -3292,7 +3292,9 @@ mod game {
         let play_cursor = focus.is_some() && (state != "menu" || photo);
         let live = play_cursor && !phone_nav && !pad_mode;
         let menu_blocks_look = k.picker_open || shop_accept;
-        let camera_mode = k.photo.camera(k.cfg.mouse.camera);
+        // (Also for who has no [drone] keys.)
+        let drone = live && (state == "drone" || state == "heli" && host::darner::in_a_drone());
+        let camera_mode = k.photo.camera(k.cfg.mouse.camera).flying(drone);
         let native = camera_mode == CameraMode::Native && crate::LOOK_HOOKED.load(Ordering::Relaxed);
         camera::NATIVE_Y_FACTOR.store(k.cfg.mouse.vertical_sensitivity.to_bits(), Ordering::Relaxed);
         // With a controller the right stick looks as the game has it: coasting, the vehicle

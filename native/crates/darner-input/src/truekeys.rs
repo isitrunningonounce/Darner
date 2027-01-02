@@ -337,7 +337,7 @@ fn droning(text: &str) -> Option<String> {
     }
     let usual: Vec<&str> = USUAL.lines().skip_while(|line| !line.starts_with("[drone")).take_while(|line| !line.trim().is_empty()).collect();
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let new = ["", "# A drone, put in by Darner: it turns with the camera (the mouse, J / L)."].into_iter().chain(usual);
+    let new = ["", "# A drone, put in by Darner: the mouse or J / L turn it."].into_iter().chain(usual);
     Some(text.lines().chain(new).collect::<Vec<_>>().join(end) + end)
 }
 
