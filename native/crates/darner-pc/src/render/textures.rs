@@ -1200,13 +1200,15 @@ impl Textures {
         let all = self.all();
         let now = all.iter().map(|(_, t)| t.used.last()).max().unwrap_or(0);
         let over_with = stale::over_with(&lies(&all), now);
-        let mut kinds: Vec<([u64; 4], u64, u64)> = Vec::new();
+        let (mut kinds, mut whole) = (Kinds::default(), Kinds::default());
         let (mut old, mut over, mut least, mut beside) = ([0; 2], [0; 2], 0, [0; 2]);
         for ((_, t), over_with) in all.iter().zip(over_with) {
             if t.beside {
                 beside = [beside[0] + 1, beside[1] + t.bytes];
                 continue;
             }
+            let kind = [t.title.width, t.title.height.into(), t.title.depth.into(), t.title.format.into()];
+            whole.add(kind, t.bytes);
             if over_with {
                 over = [over[0] + 1, over[1] + t.bytes];
             }
@@ -1217,18 +1219,12 @@ impl Textures {
                 continue;
             }
             old = [old[0] + 1, old[1] + t.bytes];
-            let kind = [t.title.width, t.title.height.into(), t.title.depth.into(), t.title.format.into()];
-            match kinds.iter_mut().find(|(k, ..)| *k == kind) {
-                Some((_, n, bytes)) => (*n, *bytes) = (*n + 1, *bytes + t.bytes),
-                None => kinds.push((kind, 1, t.bytes)),
-            }
+            kinds.add(kind, t.bytes);
         }
-        kinds.sort_by_key(|&(_, _, bytes)| std::cmp::Reverse(bytes));
-        let most: Vec<String> = kinds.iter().take(8).map(|([w, h, d, f], n, bytes)| format!("{n}x {w}x{h}x{d} f{f} {}", bytes >> 20)).collect();
         let moved = [&self.counts.moved[1], &self.counts.moved[0], &self.counts.moved_bytes, &LATE].map(|n| n.load(Relaxed));
         format!(
-            "; {} with {} MiB nobody wrote for {} frames ({}); {} with {} MiB are surely over with, {} MiB go first when the card is full; {} with {} MiB lie beside the card ({} went there, {} came back, {} MiB in all, {} written too late; the way back put off for {} frames at the most)",
-            old[0], old[1] >> 20, stale::OLD, most.join(", "), over[0], over[1] >> 20, least >> 20, beside[0], beside[1] >> 20, moved[0], moved[1], moved[2] >> 20, moved[3], self.counts.put_off[1].load(Relaxed)
+            "; {} with {} MiB nobody wrote for {} frames ({}); {} with {} MiB are surely over with, {} MiB go first when the card is full; {} with {} MiB lie beside the card ({} went there, {} came back, {} MiB in all, {} written too late; the way back put off for {} frames at the most); most of the card's memory have {}",
+            old[0], old[1] >> 20, stale::OLD, kinds.most(8), over[0], over[1] >> 20, least >> 20, beside[0], beside[1] >> 20, moved[0], moved[1], moved[2] >> 20, moved[3], self.counts.put_off[1].load(Relaxed), whole.most(12)
         )
     }
 
@@ -1315,6 +1311,38 @@ fn lies(all: &[(usize, Arc<Tex>)]) -> Vec<stale::Lies> {
             stale::Lies { at, bytes, size: [t.title.width, t.title.height.into()], last: t.used.last() }
         })
         .collect()
+}
+
+/// Textures by size and format (width, height, depth, format): how many, and their bytes.
+#[derive(Default)]
+struct Kinds(std::collections::HashMap<[u64; 4], [u64; 2]>);
+
+impl Kinds {
+    fn add(&mut self, kind: [u64; 4], bytes: u64) {
+        let of = self.0.entry(kind).or_default();
+        *of = [of[0] + 1, of[1] + bytes];
+    }
+
+    /// The `n` kinds that have most, in MiB, for the log.
+    fn most(&self, n: usize) -> String {
+        let mut all: Vec<_> = self.0.iter().collect();
+        all.sort_by_key(|&(kind, [_, bytes])| (std::cmp::Reverse(*bytes), *kind));
+        let all: Vec<String> = all.iter().take(n).map(|([w, h, d, f], [n, bytes])| format!("{n}x {w}x{h}x{d} f{f} {}", bytes >> 20)).collect();
+        all.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod kinds_tests {
+    #[test]
+    fn the_log_names_the_kinds_that_have_most() {
+        let mut kinds = super::Kinds::default();
+        for (kind, mib) in [([64, 64, 1, 50], 1), ([2048, 2048, 1, 10], 32), ([1024, 1024, 1, 40], 4), ([2048, 2048, 1, 10], 32)] {
+            kinds.add(kind, mib << 20);
+        }
+        assert_eq!(kinds.most(2), "2x 2048x2048x1 f10 64, 1x 1024x1024x1 f40 4");
+        assert_eq!(super::Kinds::default().most(2), "");
+    }
 }
 
 #[cfg(test)]
