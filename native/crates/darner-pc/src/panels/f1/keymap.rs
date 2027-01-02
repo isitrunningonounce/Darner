@@ -609,7 +609,7 @@ impl KeyMap {
                 self.says = Some(format(says, &[&from.name, &to.name]));
             }
             // (It goes on waiting: another key may be pressed at once.)
-            Err(why) => self.says = Some(why),
+            Err(why) => self.says = Some(super::why::why(why)),
         }
     }
 

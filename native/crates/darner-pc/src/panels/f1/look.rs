@@ -652,7 +652,7 @@ fn hotkey_owner(h: Hotkey, i: usize) -> Result<Option<String>, String> {
     match h {
         Hotkey::Pad(c) => {
             if let Some(why) = bindings::refusal(c) {
-                return Err(t(why).to_owned());
+                return Err(super::why::why(why));
             }
             Ok(match bindings::bound_at(c) {
                 Action::Title => None,
@@ -874,7 +874,7 @@ fn finish_mapping(s: &mut State, taken: [u16; 20], save: bool) {
     s.menu.note = Some(match mouse::set_pad_buttons(Some(&text)) {
         Ok(_) if std::env::var_os("DARNER_PAD_BUTTONS").is_some() => crate::panels::f1::base::core::i18n::format("look.padmap.env_wins", &[&text]),
         Ok(_) => crate::panels::f1::base::core::i18n::format("look.padmap.done", &[&text]),
-        Err(e) => crate::panels::f1::base::core::i18n::format("look.padmap.not_saved", &[&e]),
+        Err(e) => crate::panels::f1::base::core::i18n::format("look.padmap.not_saved", &[&super::why::why(&e)]),
     });
 }
 
@@ -1043,7 +1043,7 @@ fn set_profile(s: &mut State, to: usize) {
     }
     match mouse::set_profile(p) {
         Ok(path) => tracing::info!("settings       menu: key layout -> {} ({})", p.as_str(), path.display()),
-        Err(e) => s.menu.note = Some(crate::panels::f1::base::core::i18n::format("look.mnk.not_saved", &[&e])),
+        Err(e) => s.menu.note = Some(crate::panels::f1::base::core::i18n::format("look.mnk.not_saved", &[&super::why::why(&e)])),
     }
 }
 
@@ -2311,7 +2311,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
 fn set_to(s: &mut State, item: Item, to: usize) {
     match item {
         Item::Neural(k) => {
-            s.menu.note = neural::set(&s.path, k, Some(to)).err();
+            s.menu.note = neural::set(&s.path, k, Some(to)).err().map(super::why::why);
         }
         // Online rows have one value: Enter runs them.
         Item::Online(_) => {}
@@ -2405,7 +2405,7 @@ fn set_mnk(s: &mut State, on: bool) {
     }
     match mouse::set_live_enabled(on) {
         Ok(path) => tracing::info!("settings       menu: mouse and keyboard -> {} ({})", if on { "on" } else { "off" }, path.display()),
-        Err(e) => s.menu.note = Some(crate::panels::f1::base::core::i18n::format("look.mnk.not_saved", &[&e])),
+        Err(e) => s.menu.note = Some(crate::panels::f1::base::core::i18n::format("look.mnk.not_saved", &[&super::why::why(&e)])),
     }
 }
 
@@ -3157,7 +3157,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 let r = neural::row(k);
                 let n = r.values.len();
                 let to = (act & RESET == 0).then_some((r.at + if back { n - 1 } else { 1 }) % n);
-                s.menu.note = neural::set(&s.path, k, to).err();
+                s.menu.note = neural::set(&s.path, k, to).err().map(super::why::why);
             }
             Some(Item::Heap) => {
                 if act & RESET == 0 {
@@ -3241,7 +3241,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     } else {
                         s.menu.note = Some(match mouse::reset_defaults() {
                             Ok(_) => t("look.reset_controls.done").to_owned(),
-                            Err(e) => crate::panels::f1::base::core::i18n::format("look.mnk.not_saved", &[&e]),
+                            Err(e) => crate::panels::f1::base::core::i18n::format("look.mnk.not_saved", &[&super::why::why(&e)]),
                         });
                     }
                 }
@@ -3252,7 +3252,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 } else if act & RESET != 0 {
                     s.menu.note = Some(match mouse::set_pad_buttons(None) {
                         Ok(_) => t("look.padmap.reset").to_owned(),
-                        Err(e) => crate::panels::f1::base::core::i18n::format("look.padmap.not_saved", &[&e]),
+                        Err(e) => crate::panels::f1::base::core::i18n::format("look.padmap.not_saved", &[&super::why::why(&e)]),
                     });
                 }
             }
@@ -3280,7 +3280,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                                 s.menu.note = Some(crate::panels::f1::base::core::i18n::format(super::menu::said::RESET, &[&t(&mouse::name_key(meta.key)), &name, &file]));
                             }
                             Err(e) => {
-                                s.menu.note = Some(crate::panels::f1::base::core::i18n::format(super::menu::said::RESET_FAILED, &[&t(&mouse::name_key(meta.key)), &e]));
+                                s.menu.note = Some(crate::panels::f1::base::core::i18n::format(super::menu::said::RESET_FAILED, &[&t(&mouse::name_key(meta.key)), &super::why::why(&e)]));
                             }
                         }
                     }
