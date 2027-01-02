@@ -44,7 +44,7 @@ use crate::achievements::page::{self as awards_page, Go};
 use figures::Figures;
 use load::Load;
 use notice::Notices;
-pub(crate) use notice::{brief, lasting as lasting_notice, show as notice};
+pub(crate) use notice::{Said, brief, brief_said as brief_notice_said, lasting as lasting_notice, lasting_said as lasting_notice_said, show as notice, show_said as notice_said};
 use page::Page;
 
 /// Other programs hold so many GB of the card's memory.
