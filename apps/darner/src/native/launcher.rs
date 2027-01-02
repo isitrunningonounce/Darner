@@ -5,10 +5,13 @@
 //! When the game starts itself again, as the menu's restarts do, nobody is asked. Where the launcher fails, the game begins without it.
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 /// Tells the program to be the launcher: with which of the makers' files are here (NVIDIA's, AMD's, Intel's), `1` or `0` each.
 const ASKS: &str = "HUSTLER_LAUNCHER";
+/// How long its process may take to be gone once it has spoken.
+const GOING: Duration = Duration::from_secs(3);
 /// What it says stands behind this.
 const SAYS: &str = "DARNER-LAUNCHER ";
 
@@ -50,9 +53,13 @@ pub(super) fn show(mut run: Command, log: Option<&Path>) -> Said {
             return Said::Play(Vec::new());
         }
     };
-    let lines = shown.stdout.take().map(|out| BufReader::new(out).lines().map_while(Result::ok).collect::<Vec<_>>()).unwrap_or_default();
-    let ended = shown.wait();
-    let said = heard(lines.iter().map(String::as_str));
+    // (Its word counts when it comes. Windows can hold a process that ends itself for as long as a driver is busy with it, and its end of the pipe stays
+    // open until then: whoever reads on to that end waits with it, and no game comes.)
+    let said = shown.stdout.take().and_then(|out| heard(BufReader::new(out).lines().map_while(Result::ok)));
+    let ended = ended(&mut shown, GOING);
+    if ended.is_none() {
+        println!("native         the launcher's process is still there after {} s: not waited for", GOING.as_secs());
+    }
     match &said {
         Some(said) => println!("native         the launcher: {said:?}"),
         None => println!("native         the launcher ended without a word ({ended:?}): the game goes on without it"),
@@ -60,10 +67,26 @@ pub(super) fn show(mut run: Command, log: Option<&Path>) -> Said {
     said.unwrap_or(Said::Play(Vec::new()))
 }
 
-/// Nothing: it did not come so far.
-fn heard<'a>(lines: impl Iterator<Item = &'a str>) -> Option<Said> {
+/// How it ended. `None`: it has not after `most`, though it was told to.
+fn ended(shown: &mut Child, most: Duration) -> Option<ExitStatus> {
+    let since = Instant::now();
+    loop {
+        if let Ok(Some(how)) = shown.try_wait() {
+            return Some(how);
+        }
+        if since.elapsed() >= most {
+            let _ = shown.kill();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// What it says, as soon as it has said it. Nothing: it did not come so far.
+fn heard(lines: impl Iterator<Item = impl AsRef<str>>) -> Option<Said> {
     let mut with = Vec::new();
-    for line in lines.filter_map(|line| line.strip_prefix(SAYS)) {
+    for line in lines {
+        let Some(line) = line.as_ref().strip_prefix(SAYS) else { continue };
         match line.trim_end() {
             "play" => return Some(Said::Play(with)),
             "quit" => return Some(Said::Quit),
@@ -95,5 +118,21 @@ mod tests {
         assert_eq!(of("DARNER-LAUNCHER env DARNER_PROFILE=a=b\nDARNER-LAUNCHER env PATH=x\nDARNER-LAUNCHER play"), Some(Said::Play(vec![("DARNER_PROFILE".into(), "a=b".into())])));
         assert_eq!((of("DARNER-LAUNCHER quit"), of("DARNER-LAUNCHER again")), (Some(Said::Quit), Some(Said::Again)));
         assert_eq!(of("DARNER-LAUNCHER env DARNER_PROFILE=x"), None, "it broke off");
+        // Nothing is read after its word, for that may never come.
+        let then_silent = ["DARNER-LAUNCHER play"].into_iter().chain(std::iter::from_fn(|| panic!("read on")));
+        assert_eq!(heard(then_silent), Some(Said::Play(vec![])));
+    }
+
+    /// One that has spoken and does not go.
+    #[test]
+    fn nobody_waits_for_one_that_stays() {
+        let mut run = Command::new("cmd");
+        run.args(["/d", "/c", "echo DARNER-LAUNCHER play& ping -n 30 127.0.0.1 >nul"]);
+        let since = Instant::now();
+        assert_eq!(show(run, None), Said::Play(Vec::new()));
+        assert!(since.elapsed() >= GOING && since.elapsed() < Duration::from_secs(15), "{:?}", since.elapsed());
+        let mut quick = Command::new("cmd");
+        quick.args(["/d", "/c", "echo DARNER-LAUNCHER quit"]);
+        assert_eq!(show(quick, None), Said::Quit);
     }
 }
