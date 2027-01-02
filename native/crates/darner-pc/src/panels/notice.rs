@@ -21,11 +21,13 @@ const MOST: usize = 16;
 pub(crate) struct Said {
     key: &'static str,
     args: Vec<String>,
+    /// Places that are themselves texts of the catalog.
+    keys: Vec<(usize, &'static str)>,
 }
 
 impl Said {
     pub(crate) fn new(key: &'static str) -> Said {
-        Said { key, args: Vec::new() }
+        Said { key, args: Vec::new(), keys: Vec::new() }
     }
 
     /// With what stands in the next of its places.
@@ -34,8 +36,18 @@ impl Said {
         self
     }
 
+    /// With a text of the catalog in the next of its places.
+    pub(crate) fn with_key(mut self, key: &'static str) -> Said {
+        self.keys.push((self.args.len(), key));
+        self.with("")
+    }
+
     pub(crate) fn words(&self) -> String {
-        let args: Vec<&dyn std::fmt::Display> = self.args.iter().map(|arg| arg as &dyn std::fmt::Display).collect();
+        let mut args: Vec<&dyn std::fmt::Display> = self.args.iter().map(|arg| arg as &dyn std::fmt::Display).collect();
+        let looked_up: Vec<(usize, String)> = self.keys.iter().map(|&(at, key)| (at, i18n::text(key).to_owned())).collect();
+        for (at, words) in &looked_up {
+            args[*at] = words;
+        }
         i18n::format(self.key, &args)
     }
 }

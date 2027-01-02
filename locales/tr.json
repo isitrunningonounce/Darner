@@ -6,6 +6,18 @@
         "tr-CY"
     ],
     "messages": {
+        "bench.fail.letters": "{0} yolunda aktarılamayan karakterler var",
+        "bench.fail.no_data": "oyunun veri klasörü henüz yok",
+        "bench.fail.no_goal": "böyle bir hedef yok",
+        "bench.fail.no_parent": "veri klasörünün üst klasörü yok",
+        "bench.fail.not_copy": "{0} zaten var ve bizim oluşturduğumuz bir kopya değil",
+        "bench.fail.saving": "Oyun hâlâ kayıt yapıyor. Birazdan tekrar deneyin.",
+        "bench.head": "Benchmark",
+        "bench.run.not_reached": "{0}: hedefe ulaşılamadı, {1} FPS",
+        "bench.run.reached": "{0}: hedefe ulaşıldı, {1} FPS",
+        "bench.why.few_first": "ilk değerlerden yeterli kare alınamadı",
+        "bench.why.few_picked": "seçilen ayarlardan yeterli kare alınamadı",
+        "bench.why.stuck": "{0}. adım {1} dakika içinde bitmedi",
         "card.refused.head": "{0} desteklenmiyor",
         "card.refused.text": "Oyunun ihtiyaç duyduğu bir özelliği yok, bu yüzden {0} çiziyor ve bu çok yavaş olabilir. Ayarlar bunu değiştirmez. Neyin eksik olduğu logda yazar.",
         "compare.all": "Art arda {0} test, yaklaşık {1} dakika. Oyunu açık bırakın",
