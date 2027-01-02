@@ -130,7 +130,7 @@ pub(super) fn took(ms: f64) {
     match note {
         Note::Copies => {
             tracing::warn!("PC renderer: the card crawls ({ms:.0} ms a frame): from the next start on what the processor writes goes to it by copies");
-            crate::panels::lasting_notice("Very slow graphics card", "It reads Darner's data far too slowly. Restart the game: Darner then works another way.");
+            crate::panels::lasting_notice_said(crate::panels::Said::new("notice.crawl"), crate::panels::Said::new("notice.crawl.restart"));
         }
         Note::NoUse => tracing::warn!("PC renderer: the card crawls ({ms:.0} ms a frame) by copies too: the next start is without them again"),
     }

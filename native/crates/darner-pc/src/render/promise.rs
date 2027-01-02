@@ -105,12 +105,12 @@ fn tell(left: u64, at_last: u64) {
         None => return,
     }
     drop(told);
-    crate::panels::notice(
-        "Memory",
-        match word {
-            Some(Word::Nothing) => "Windows has none left: the game may close. Save now, then close other programs or make the page file larger.",
-            _ => "Windows has almost none left to give. Close other programs or make the page file larger.",
-        },
+    crate::panels::notice_said(
+        crate::panels::Said::new("notice.memory"),
+        crate::panels::Said::new(match word {
+            Some(Word::Nothing) => "notice.memory.none",
+            _ => "notice.memory.little",
+        }),
     );
 }
 
