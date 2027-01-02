@@ -615,6 +615,22 @@ const PIPELINE_NOTES: [&str; 3] = ["static-samplers.txt", "quad-pipelines.txt", 
 /// The largest of them taken: they are lists of names, a few hundred KB.
 const PIPELINE_NOTE_MAX: u64 = 8 << 20;
 
+/// The PC renderer's list of the pipelines no list of ours had: numbers only (hashes of programs, and their states), no code and no names.
+const OWN_LIST: &str = "pc/created.bin";
+/// What it begins with. Anything else there is left out.
+const OWN_LIST_TAG: &[u8] = b"VICPSOS1";
+
+/// Adds [`OWN_LIST`] as it is (it is no text) from the first of `dirs` that has it.
+fn add_own_list(entries: &mut Vec<(String, Vec<u8>)>, dirs: &[PathBuf]) {
+    let Some(path) = dirs.iter().map(|dir| dir.join(OWN_LIST)).find(|p| p.is_file()) else { return };
+    if fs::metadata(&path).is_ok_and(|m| m.len() <= PIPELINE_NOTE_MAX)
+        && let Ok(list) = fs::read(&path)
+        && list.starts_with(OWN_LIST_TAG)
+    {
+        entries.push((format!("cache/pipelines/{OWN_LIST}"), list));
+    }
+}
+
 /// The pipelines folders to look in, the one in use first:
 /// `DARNER_PIPELINE_CACHE_DIR` (`explicit`), `pipelines` under the cache
 /// darner uses (`cache`), and under the `cache` folder beside darner, which the
@@ -772,7 +788,9 @@ pub fn run() -> Result<()> {
     // 4. the text files beside the compiled pipelines
     let cache = darner_core::Config::load().ok().map(|c| c.cache_dir);
     let explicit = std::env::var("DARNER_PIPELINE_CACHE_DIR").ok();
-    add_pipeline_notes(&mut entries, &pipeline_dirs(explicit.as_deref(), cache.as_deref(), root));
+    let dirs = pipeline_dirs(explicit.as_deref(), cache.as_deref(), root);
+    add_pipeline_notes(&mut entries, &dirs);
+    add_own_list(&mut entries, &dirs);
 
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1223,7 +1241,7 @@ mod place_tests {
 
 #[cfg(test)]
 mod contents_tests {
-    use super::{PIPELINE_NOTES, add_keys, add_logs, add_pipeline_notes, add_title_files, pipeline_dirs};
+    use super::{PIPELINE_NOTES, add_keys, add_logs, add_own_list, add_pipeline_notes, add_title_files, pipeline_dirs};
 
     #[test]
     fn aliased_log_dirs_only_add_each_log_once() {
@@ -1341,5 +1359,26 @@ mod contents_tests {
             ]
         );
         assert!(PIPELINE_NOTES.contains(&"static-samplers.txt"));
+    }
+
+    /// The list goes in byte for byte; another file by its name, and the programs beside it, do not.
+    #[test]
+    fn the_pc_renderers_own_list_is_taken_as_it_is() {
+        let root = scratch("own-list");
+        std::fs::create_dir_all(root.join("pc")).unwrap();
+        let take = || {
+            let mut entries = Vec::new();
+            add_own_list(&mut entries, &[root.join("missing"), root.clone()]);
+            entries
+        };
+        assert!(take().is_empty());
+        std::fs::write(root.join("pc/programs.bin"), b"VICPSOS1 code").unwrap();
+        std::fs::write(root.join("pc/created.bin"), b"something else").unwrap();
+        assert!(take().is_empty());
+        let list = b"VICPSOS1\xff\xfe\0\x80\r\n".to_vec();
+        std::fs::write(root.join("pc/created.bin"), &list).unwrap();
+        let taken = take();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(taken, [("cache/pipelines/pc/created.bin".to_owned(), list)]);
     }
 }

@@ -285,12 +285,13 @@ pub fn keys(home: &Path) -> Vec<(String, PathBuf)> {
     all.filter(|(path, _)| path.is_file()).map(|(path, name)| (name, path)).collect()
 }
 
-/// Zips what [`entries`] takes. Where the zip is.
-pub fn collect(logs: &[(&str, PathBuf)], files: &[(&str, PathBuf)], to: &Path, stamp: &str, when: (u16, u16)) -> io::Result<PathBuf> {
-    let entries = entries(logs, files);
+/// Zips what [`entries`] takes, and `more` as it is (what is no text). Where the zip is.
+pub fn collect(logs: &[(&str, PathBuf)], files: &[(&str, PathBuf)], more: Option<zip::Entry>, to: &Path, stamp: &str, when: (u16, u16)) -> io::Result<PathBuf> {
+    let mut entries = entries(logs, files);
     if entries.is_empty() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "there are no logs yet"));
     }
+    entries.extend(more);
     write_new(to, &format!("darner-logs-{stamp}"), &zip::write_packed(&entries, when, 9)?)
 }
 
@@ -362,12 +363,12 @@ mod tests {
         let go = || {
             let logs = [("logs", at.join("logs")), ("again", at.join("logs"))];
             let files = [("settings.ini", at.join("settings.ini")), ("crashes.log", at.join("none"))];
-            collect(&logs, &files, &at, "t", (0, 0)).unwrap()
+            collect(&logs, &files, Some(("own.bin".to_owned(), vec![0xff, 0, 0x80])), &at, "t", (0, 0)).unwrap()
         };
         let (first, second) = (go(), go());
         assert_eq!([&first, &second].map(|p| p.file_name().unwrap().to_str().unwrap()), ["darner-logs-t.zip", "darner-logs-t-2.zip"]);
         let read = zip::read(&fs::read(first).unwrap()).unwrap();
-        assert_eq!(read, [("logs/play.log".to_owned(), br"in C:\Users\<user>\x".to_vec()), ("settings.ini".to_owned(), b"hdr = on".to_vec())]);
+        assert_eq!(read, [("logs/play.log".to_owned(), br"in C:\Users\<user>\x".to_vec()), ("settings.ini".to_owned(), b"hdr = on".to_vec()), ("own.bin".to_owned(), vec![0xff, 0, 0x80])]);
         fs::remove_dir_all(&at).unwrap();
     }
 
@@ -379,7 +380,7 @@ mod tests {
             fs::create_dir_all(at.join(name).parent().unwrap()).unwrap();
             fs::write(at.join(name), name).unwrap();
         }
-        let zip = collect(&[("logs", at.join("own")), ("logs-beside-the-game", at.join("beside"))], &[], &at, "t", (0, 0)).unwrap();
+        let zip = collect(&[("logs", at.join("own")), ("logs-beside-the-game", at.join("beside"))], &[], None, &at, "t", (0, 0)).unwrap();
         let names: Vec<String> = zip::read(&fs::read(zip).unwrap()).unwrap().into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["logs/a.txt", "logs-beside-the-game/Darner-play-1.log", "logs-beside-the-game/native.log"]);
         // (What a bug bundle takes too.)

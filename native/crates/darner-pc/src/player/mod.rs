@@ -176,7 +176,9 @@ fn has_a_save(data: &Path) -> bool {
 
 /// The logs and settings in a new zip in Darner's folder `logs`, with the player's name left out of paths.
 pub fn zip_logs() -> std::io::Result<PathBuf> {
-    with_report_sources(|logs, files, to| logs::collect(logs, files, to, &stamp_for_a_name(), save_share::dos_now()))
+    // (What no list of pipelines had, a player's log only counts: numbers, no code and no names.)
+    let own = crate::render::met_here().map(|list| ("cache/pipelines/pc/created.bin".to_owned(), list));
+    with_report_sources(|logs, files, to| logs::collect(logs, files, own, to, &stamp_for_a_name(), save_share::dos_now()))
 }
 
 pub(crate) fn stamp_for_a_name() -> String {

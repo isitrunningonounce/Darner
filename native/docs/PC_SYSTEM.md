@@ -346,7 +346,8 @@ first, nothing that is there is written over, and if a step fails everything is 
 file in it open, as a virus scanner has new ones for a moment: each step waits up to three seconds for that.) A notice over the picture says how it
 went. The game's own settings are in no such zip. A save another player shared can wait for a profile of its own instead, `p999` ("Community"), which is
 made for the first one and starts next with the game's settings of who played: the player's own save stays as it is. **Logs**: the
-logs, `settings.ini`, `crashes.log` and `bindings.ini` in a new zip in Darner's `logs`, without the player's name in paths.
+logs, `settings.ini`, `crashes.log` and `bindings.ini` in a new zip in Darner's `logs`, without the player's name in paths, and this PC's own list of pipelines
+(`created.bin`: hashes and states of those no list had, no code; what a player waited for in play can be added to the list we carry).
 
 **Bug bundle** (`src/bug_bundle.rs`): Ctrl+F12 or the row under Folders writes `darner-bug-bundle-<date>.zip` beside the log zip: the picture
 (`render/bundle.rs`), a summary, a scene that goes back to the spot, and what the log zip takes, with the account and

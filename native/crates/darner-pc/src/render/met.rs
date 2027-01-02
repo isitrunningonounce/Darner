@@ -9,7 +9,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
@@ -81,6 +81,7 @@ impl Met {
     pub(super) fn work(&self, folder: &Path, lists: &[PathBuf], make: Option<&dyn Fn(&Pipeline)>) {
         // SAFETY: a plain call on the thread itself.
         let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+        let _ = HERE.set(folder.join(PIPELINES));
         match Book::open(folder, lists) {
             Ok(mut book) => loop {
                 self.look(&mut book, make.unwrap_or(&|_| ()));
@@ -111,6 +112,22 @@ impl Met {
         let without = self.without.lock().unwrap_or_else(PoisonError::into_inner).0.len();
         format!("{} pipelines created, {} of them in no list so far, {without} programs not in the pack", self.created.load(Relaxed), self.unheard.load(Relaxed))
     }
+}
+
+/// Where this run writes its list.
+static HERE: OnceLock<PathBuf> = OnceLock::new();
+/// More than that is no list that grew by what a player met.
+const MOST: u64 = 8 << 20;
+
+/// This PC's own list as it stands, for the zip of logs: hashes of programs and their states. (The programs themselves lie in another file, which
+/// nobody is given.)
+pub(crate) fn here() -> Option<Vec<u8>> {
+    read(HERE.get()?)
+}
+
+fn read(path: &Path) -> Option<Vec<u8>> {
+    let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= MOST);
+    small.then(|| std::fs::read(path).ok()).flatten().filter(|list| list.starts_with(created::TAG))
 }
 
 /// The files, and what stands in them.
@@ -202,6 +219,24 @@ mod tests {
         words.extend(hash.to_le_bytes());
         words.push(0);
         words.into()
+    }
+
+    #[test]
+    fn a_zip_gets_the_list_and_nothing_else() {
+        let folder = folder("met-read");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(PIPELINES);
+        assert_eq!(read(&path), None);
+        std::fs::write(&path, b"another file").unwrap();
+        assert_eq!(read(&path), None);
+        // Read while the game still has it open to write.
+        std::fs::remove_file(&path).unwrap();
+        let mut book = Book::open(&folder, &[]).unwrap();
+        assert!(book.pipeline(&compute(7)).is_some());
+        let list = read(&path).unwrap();
+        assert!(list.starts_with(created::TAG) && list.len() > created::TAG.len());
+        drop(book);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
