@@ -49,6 +49,9 @@ impl Opt {
     /// cuts the edges of leaves with is the same in every one: DLSS and FSR average nothing then, and what moves flickers. So 0 is for the engine's own
     /// upscaler alone (its pass for that does not run under DLSS and FSR anyway).
     fn for_engine(&self, upscaled: bool) -> Option<f64> {
+        if self.def.key == "vrs_enabled" && crate::render::vrs::wants_tier1() {
+            return Some(1.0);
+        }
         self.begun.unwrap_or_else(|| self.value()).filter(|&v| !(upscaled && self.def.key == TAA && v == 0.0))
     }
 

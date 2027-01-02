@@ -158,6 +158,7 @@ mod tick;
 mod turns;
 pub(crate) mod views;
 pub(crate) mod vipt;
+pub(crate) mod vrs;
 pub(crate) mod warp;
 pub(crate) mod wine;
 pub(crate) mod xess;

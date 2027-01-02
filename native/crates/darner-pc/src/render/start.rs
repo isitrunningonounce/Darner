@@ -127,6 +127,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let card::Card { device, graphics, .. } = card::get().ok_or("PC renderer: there is no device")?;
     let device = device.clone();
     let bg_work_disabled = driver::leaves_programs(&device);
+    super::vrs::init(&device);
     let folder = folder(places);
     prepare::before_play(&device, places);
     let (compiled, drawn, before) = kept(&device, graphics, folder.as_deref());
