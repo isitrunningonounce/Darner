@@ -93,6 +93,11 @@ pub(crate) fn wide() -> bool {
     WIDE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether it will have, with an output of this size and "Ultrawide compatibility" at `mode`. (For the launcher: no game has said it yet.)
+pub(crate) fn wide_for(mode: &str, (width, height): (u32, u32)) -> bool {
+    Layout::from_menu(Some(mode), None).plane(width, height) != INTERFACE
+}
+
 /// The interface's size, if it is narrower than 16:9.
 pub(crate) fn narrow() -> Option<(u32, u32)> {
     let size = NARROW.load(std::sync::atomic::Ordering::Relaxed);
@@ -167,6 +172,14 @@ mod tests {
         assert_eq!(Layout::from_menu(Some("enabled"), Some("80")).plane(5120, 1440), (9600, 2700));
         assert_eq!(Layout::from_menu(Some("auto"), Some("120")).plane(5120, 1440), (6400, 1800));
         assert_eq!(Layout::from_menu(Some("?"), Some("0")).plane(1366, 768), INTERFACE);
+    }
+
+    #[test]
+    fn the_launcher_knows_a_wide_interface_before_the_game() {
+        for size in [(3440, 1440), (5120, 1440), (2560, 1600)] {
+            assert!(wide_for("auto", size) && wide_for("enabled", size) && !wide_for("disabled", size), "{size:?}");
+        }
+        assert!(!wide_for("auto", (2560, 1440)) && !wide_for("auto", (1366, 768)) && wide_for("enabled", (1366, 768)));
     }
 
     #[test]

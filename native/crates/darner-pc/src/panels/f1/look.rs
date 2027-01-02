@@ -1133,8 +1133,19 @@ pub(super) fn picked_beyond_two(def: &crate::panels::f1::base::settings::Setting
     held && def.key == "frame_generation" && wanted.is_some_and(|i| def.choices[i].value > 1.0)
 }
 
+/// Whether the interface has the shape of a picture that isn't 16:9: some rows do nothing with it, and one only there. In the launcher, by what is
+/// chosen now.
+fn wide_interface(s: &State) -> bool {
+    if !crate::panels::launcher::on() {
+        return crate::engine::budget::wide();
+    }
+    let mode = menu::value(s, "ultrawide");
+    crate::settings::output().is_some_and(|size| crate::engine::budget::wide_for(mode.as_deref().unwrap_or("auto"), size))
+}
+
 /// The tabs with the options there are, every option in one of them.
 fn tabs(s: &State) -> Vec<Tab> {
+    let wide = wide_interface(s);
     let find = |key: &str| s.opts.iter().position(|o| o.def.key == key);
     let mut placed = vec![false; s.opts.len()];
     let mut tabs: Vec<Tab> = LAYOUT
@@ -1177,7 +1188,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                                 return Some(Item::PadMap);
                             }
                             if let Some(key) = k.strip_prefix('+') {
-                                if key == "ultrawide_scale" && !crate::engine::budget::wide() {
+                                if key == "ultrawide_scale" && !wide {
                                     return None;
                                 }
                                 if key == "antilag2" && !crate::render::antilag::offered() {
@@ -1193,7 +1204,7 @@ fn tabs(s: &State) -> Vec<Tab> {
                             let o = find(k).filter(|&o| matches!(s.opts[o].def.page, Page::Picture | Page::Untested))?;
                             placed[o] = true;
                             // The native wide plane replaces the two corner-only radar controls.
-                            if matches!(k, "hud_placement" | "hud_scale") && crate::engine::budget::wide() {
+                            if matches!(k, "hud_placement" | "hud_scale") && wide {
                                 return None;
                             }
                             // Frame Warp only where the card offers it (NGX ready).

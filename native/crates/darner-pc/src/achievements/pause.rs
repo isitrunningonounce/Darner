@@ -1126,14 +1126,29 @@ impl Quits {
     }
 }
 
+/// What comes when a press of ours is let go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum After {
+    Nothing,
+    /// The settings' menu opens over the pause menu, so that the world stays still.
+    Menu,
+}
+
 struct First {
     confirmed: bool,
-    /// The settings' menu opens once the press is let go, over the pause menu, so that the world stays still.
-    opens: bool,
+    /// A press of ours is held still, and this comes once it is let go.
+    after: Option<After>,
     quits: Quits,
 }
 
 impl First {
+    /// A press of ours goes on: none if there is none, else what comes once it is let go. All of it is kept from the game: TrueKeys reads the pad and
+    /// the keys by itself, and a game that gets the rest of the press opens its Settings, whose row ours are copies of.
+    fn still(&mut self, held: bool) -> Option<Option<After>> {
+        self.after?;
+        Some(if held { None } else { self.after.take() })
+    }
+
     /// Whether a press that confirms begins with this frame. Every frame counts, the ones without a press too: else a run would have one press only.
     fn is_new(&mut self, confirms: bool) -> bool {
         !std::mem::replace(&mut self.confirmed, confirms) && confirms
@@ -1142,12 +1157,11 @@ impl First {
 
 /// A frame's input before the game has it ([`darner_input::Host::first_look`]): a press that confirms one of our entries is ours.
 pub(crate) fn first_look(confirms: bool, held: bool) -> Look {
-    static FIRST: Mutex<First> = Mutex::new(First { confirmed: false, opens: false, quits: Quits(None) });
+    static FIRST: Mutex<First> = Mutex::new(First { confirmed: false, after: None, quits: Quits(None) });
     let mut first = FIRST.lock().unwrap_or_else(PoisonError::into_inner);
     let new = first.is_new(confirms);
-    if first.opens {
-        if !held {
-            first.opens = false;
+    if let Some(let_go) = first.still(held) {
+        if let_go == Some(After::Menu) {
             crate::panels::open_menu();
         }
         return Look::Ours;
@@ -1161,8 +1175,9 @@ pub(crate) fn first_look(confirms: bool, held: bool) -> Look {
     }
     match entry {
         Some(Entry::Achievements) => super::page::open(),
-        Some(Entry::DarnerMenu) => first.opens = true,
+        Some(Entry::DarnerMenu) => first.after = Some(After::Menu),
         Some(Entry::Quit) => {
+            first.after = Some(After::Nothing);
             let before = first.quits.0;
             if first.quits.press(Instant::now()) {
                 crate::system::ending::end("the pause menu's Quit game");
@@ -1199,9 +1214,19 @@ mod tests {
 
     #[test]
     fn every_press_that_confirms_is_looked_at_once() {
-        let mut first = First { confirmed: false, opens: false, quits: Quits(None) };
+        let mut first = First { confirmed: false, after: None, quits: Quits(None) };
         let frames = [false, true, true, false, false, true, false, true, true];
         assert_eq!(frames.map(|confirms| first.is_new(confirms)), [false, true, false, false, false, true, false, true, false]);
+    }
+
+    #[test]
+    fn all_of_a_press_of_ours_is_kept_from_the_game() {
+        for after in [After::Menu, After::Nothing] {
+            let mut first = First { confirmed: true, after: Some(after), quits: Quits(None) };
+            assert_eq!([first.still(true), first.still(true)], [Some(None); 2], "held");
+            assert_eq!(first.still(false), Some(Some(after)), "let go");
+            assert_eq!([first.still(false), first.still(true)], [None; 2], "the next press is looked at again");
+        }
     }
 
     #[test]
