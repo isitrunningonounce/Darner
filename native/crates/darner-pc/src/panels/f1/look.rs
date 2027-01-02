@@ -2282,13 +2282,17 @@ fn t(key: &str) -> &str {
     crate::panels::f1::base::core::i18n::text(key)
 }
 
-/// Of a row of Darner's own that is either off or on: which of the two it is without a value in the file. Such a row is a switch, with a value or not.
-/// (A row of the game's own has a third state, whatever the game has there.)
-fn switch_default(def: &crate::panels::f1::base::settings::Setting) -> Option<bool> {
+/// Of a row that is either off or on: which of the two it is without a value in the file. Such a row is a switch, with a value or not. What the game has
+/// for a row of its own (`title`) is not known in the launcher: there the row has three values, with a value or not.
+fn switch_default(def: &crate::panels::f1::base::settings::Setting, title: Option<f64>) -> Option<bool> {
     let [off, on] = def.choices else { return None };
+    if (off.text, on.text) != ("off", "on") {
+        return None;
+    }
     match def.target.layer_default() {
-        Some(usual @ ("off" | "on")) if off.text == "off" && on.text == "on" => Some(usual == "on"),
-        _ => None,
+        Some(usual @ ("off" | "on")) => Some(usual == "on"),
+        Some(_) => None,
+        None => title.map(|v| v == on.value),
     }
 }
 
@@ -2301,7 +2305,7 @@ fn switched(wanted: Option<usize>, default: bool) -> Option<usize> {
 /// Whether a row's value is another than `before`; both as [`values_of`] counts.
 fn is_other(s: &State, item: Item, before: usize, now: usize) -> bool {
     let plain = |at: usize| match item {
-        Item::Opt(o) if at == 0 => switch_default(s.opts[o].def).map_or(0, |on| usize::from(on) + 1),
+        Item::Opt(o) if at == 0 => switch_default(s.opts[o].def, s.opts[o].title).map_or(0, |on| usize::from(on) + 1),
         _ => at,
     };
     plain(before) != plain(now)
@@ -3074,7 +3078,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     } else if act & CONFIRM != 0
         && let Some((n, now)) = list.get(at).and_then(|i| values_of(s, i))
         && n > 2
-        && !matches!(list.get(at), Some(&Item::Opt(o)) if switch_default(s.opts[o].def).is_some())
+        && !matches!(list.get(at), Some(&Item::Opt(o)) if switch_default(s.opts[o].def, s.opts[o].title).is_some())
     {
         s.menu.look.choosing = Some(now);
     } else if act & (LEFT | RIGHT | CONFIRM | RESET) != 0 {
@@ -3339,7 +3343,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             Some(&Item::Opt(o)) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
                 Some(var) => s.menu.note = Some(crate::panels::f1::base::core::i18n::format("menu.note.fixed_by_env", &[&var])),
                 None if act & RESET != 0 => menu::change(s, o, None),
-                None if let Some(default) = switch_default(s.opts[o].def) => {
+                None if let Some(default) = switch_default(s.opts[o].def, s.opts[o].title) => {
                     let to = switched(s.opts[o].wanted, default);
                     menu::change(s, o, to);
                 }
@@ -3818,11 +3822,9 @@ fn view(s: &State) -> View {
                             let values: Vec<String> = std::iter::once(opt.display_text(None))
                                 .chain((0..opt.def.choices.len()).map(|i| opt.display_text(Some(i))))
                                 .collect();
-                            let texts: Vec<&str> = opt.def.choices.iter().map(|c| c.text).collect();
-                            let control = match (opt.wanted, switch_default(opt.def)) {
-                                (Some(i), _) if texts == ["off", "on"] => Control::Switch(i == 1),
-                                (None, Some(on)) => Control::Switch(on),
-                                _ => Control::Choice,
+                            let control = match switch_default(opt.def, opt.title) {
+                                Some(usual) => Control::Switch(opt.wanted.map_or(usual, |i| i == 1)),
+                                None => Control::Choice,
                             };
                             let pending = opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_))
                                 || crate::settings::interface_waits(opt.def.key);
@@ -4676,8 +4678,7 @@ fn with_size(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> 
                 Some((_, v)) => *v,
                 None => pick.map_or(crate::render::upscaler::part_unsaid(), |i| opt.def.choices[i].value),
             };
-            let side = |x: u32| (((x as f64 * r) / 16.0).round() as u32 * 16).max(16);
-            Some((side(w), side(h)))
+            Some(crate::render::upscaler::size_of_part((w, h), r))
         }
         _ => None,
     };
@@ -5056,11 +5057,14 @@ mod switch_tests {
 
     #[test]
     fn a_switch_has_two_sides_and_is_one_without_a_value_too() {
-        let of = |key: &str| switch_default(SETTINGS.iter().find(|row| row.key == key).unwrap());
+        let with = |key: &str, title: Option<f64>| switch_default(SETTINGS.iter().find(|row| row.key == key).unwrap(), title);
+        let of = |key: &str| with(key, None);
         for key in ["first_person", "first_person_prompt", "stay_under_screen", "sharper_textures"] {
             assert_eq!(of(key), Some(false), "{key}");
         }
-        // (The game's own default is not known here, and these have more than two.)
+        // One of the game's own is a switch where its value is known.
+        assert_eq!([Some(1.0), Some(0.0)].map(|title| with("motion_blur", title)), [Some(true), Some(false)]);
+        // (It is not known here, and these have more than two.)
         assert!(["motion_blur", "frame_generation", "reflex"].iter().all(|key| of(key).is_none()));
         let start = |key: &str| super::super::extra::start(key).map(Item::Start).unwrap();
         assert!(["ray_reconstruction", "vipt"].iter().all(|key| nvidias_alone(start(key))) && !nvidias_alone(start("ray_tracing")));

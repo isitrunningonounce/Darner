@@ -297,6 +297,13 @@ pub(super) fn drawn_for(who: Who, output: i32, part: f32) -> i32 {
     steps.min(output / GRID).max(1) * GRID
 }
 
+/// The size drawn for `output` with such a part, as the menu says it: with the upscaler asked for now.
+pub(crate) fn size_of_part((width, height): (u32, u32), part: f64) -> (u32, u32) {
+    let who = asked().who;
+    let side = |n: u32| drawn_for(who, n.min(1 << 16) as i32, part as f32) as u32;
+    (side(width), side(height))
+}
+
 extern "system" fn size(fsr: usize, width: *mut i32, height: *mut i32, of_width: i32, of_height: i32) -> i32 {
     // SAFETY: the function whose place this took, called as it was.
     let engine: extern "system" fn(usize, *mut i32, *mut i32, i32, i32) -> i32 = unsafe { std::mem::transmute(SIZE.load(Acquire)) };
@@ -375,6 +382,8 @@ mod tests {
         assert_eq!((drawn(1920, 2.0 / 3.0), drawn(1080, 2.0 / 3.0)), (1280, 720));
         assert_eq!([2560, 3440, 1440].map(|n| drawn(n, 0.77)), [1968, 2656, 1104]);
         assert_eq!((drawn(1080, 1.0), drawn(4, 0.5)), (1080, 16));
+        // (The menu said 1920 x 1088 for all of it.)
+        assert_eq!((size_of_part((1920, 1080), 1.0), size_of_part((1920, 1080), 0.5)), ((1920, 1080), (960, 544)));
         for output in [720, 1080, 1440, 1600, 2160, 1280, 1920, 2560, 3440, 3840, 5120] {
             for part in [0.77, 2.0 / 3.0, 0.58, 0.5, 1.0 / 3.0, 0.99] {
                 for who in [Who::Dlss, Who::Fsr, Who::Xess] {
