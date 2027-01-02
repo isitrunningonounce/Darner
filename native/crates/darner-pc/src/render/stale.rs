@@ -62,10 +62,26 @@ impl Need {
     }
 }
 
+/// Whether any go beside the card at all (`DARNER_BESIDE=0`: none do, to tell whether a fault comes of it).
+fn goes_beside() -> bool {
+    static GOES: OnceLock<bool> = OnceLock::new();
+    *GOES.get_or_init(|| {
+        let goes = goes_beside_for(std::env::var("DARNER_BESIDE").ok().as_deref());
+        if !goes {
+            tracing::info!("PC renderer: no texture goes beside the card, by DARNER_BESIDE=0");
+        }
+        goes
+    })
+}
+
+fn goes_beside_for(asked: Option<&str>) -> bool {
+    asked.map(str::trim) != Some("0")
+}
+
 /// The frame's number and how tight the card is, when it is time to look.
 pub(super) fn need() -> Option<Need> {
     let now = NOW.load(Relaxed);
-    if !now.is_multiple_of(LOOK) {
+    if !now.is_multiple_of(LOOK) || !goes_beside() {
         return None;
     }
     let [used, room] = super::card::memory_to_fill()?;
@@ -342,6 +358,12 @@ mod tests {
         assert_eq!(go_beside(&[idle(127, OLD, 0), idle(1, OLD, 0)], full), [0], "one goes however large it is");
         assert_eq!(go_beside(&[idle(1, OLD, 0); 40], full).len(), 16);
         assert!(go_beside(&all[1..2], full).is_empty());
+    }
+
+    #[test]
+    fn only_a_zero_keeps_all_on_the_card() {
+        assert!(goes_beside_for(None) && goes_beside_for(Some("1")) && goes_beside_for(Some("")));
+        assert!(!goes_beside_for(Some("0")) && !goes_beside_for(Some(" 0 ")));
     }
 
     #[test]
