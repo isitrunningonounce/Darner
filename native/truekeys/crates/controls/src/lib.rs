@@ -58,6 +58,7 @@ mod grate;
 mod radiomenu;
 #[cfg_attr(test, allow(dead_code))]
 mod cable;
+mod chain;
 mod confine;
 mod device;
 mod interaction;
@@ -906,7 +907,7 @@ mod game {
         if msg == host::os::WM_MOUSEWHEEL && !overlay && !host::darner::held_out() {
             add_wheel(i32::from(((wparam >> 16) as u16) as i16));
         }
-        let r = host::os::call_window_proc(OLD_WNDPROC.load(Ordering::Acquire), hwnd, msg, wparam, lparam);
+        let r = crate::chain::on(wheel_wndproc as *const () as isize, &OLD_WNDPROC, hwnd, (msg, wparam, lparam));
         crate::confine::after(hwnd, msg);
         crate::confine::activation_result(msg, lparam, r)
     }

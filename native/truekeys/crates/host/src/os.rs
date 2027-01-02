@@ -7,6 +7,8 @@ use crate::win::{self, Lazy};
 
 pub type Hwnd = *mut c_void;
 pub const GWLP_WNDPROC: i32 = -4;
+/// The class's procedure, for [`get_class_long_ptr`].
+pub const GCLP_WNDPROC: i32 = -24;
 pub const WM_ACTIVATE: u32 = 0x0006;
 pub const WM_SETFOCUS: u32 = 0x0007;
 pub const WM_KILLFOCUS: u32 = 0x0008;
@@ -60,6 +62,7 @@ static GET_ASYNC_KEY_STATE: Lazy = Lazy::new("user32.dll", "GetAsyncKeyState");
 static GET_FOREGROUND_WINDOW: Lazy = Lazy::new("user32.dll", "GetForegroundWindow");
 static GET_WINDOW_THREAD_PROCESS_ID: Lazy = Lazy::new("user32.dll", "GetWindowThreadProcessId");
 static GET_WINDOW_LONG_PTR_W: Lazy = Lazy::new("user32.dll", "GetWindowLongPtrW");
+static GET_CLASS_LONG_PTR_W: Lazy = Lazy::new("user32.dll", "GetClassLongPtrW");
 static SET_WINDOW_LONG_PTR_W: Lazy = Lazy::new("user32.dll", "SetWindowLongPtrW");
 static CALL_WINDOW_PROC_W: Lazy = Lazy::new("user32.dll", "CallWindowProcW");
 static DEF_WINDOW_PROC_W: Lazy = Lazy::new("user32.dll", "DefWindowProcW");
@@ -482,6 +485,18 @@ pub fn read_memory(at: usize, out: &mut [u8]) -> bool {
 /// `hwnd` is a window.
 pub unsafe fn get_window_long_ptr(hwnd: Hwnd, index: i32) -> isize {
     let f = GET_WINDOW_LONG_PTR_W.get();
+    if f == 0 {
+        return 0;
+    }
+    core::mem::transmute::<usize, extern "system" fn(Hwnd, i32) -> isize>(f)(hwnd, index)
+}
+
+/// `GetClassLongPtrW` (0 when user32 isn't there).
+///
+/// # Safety
+/// `hwnd` is a window.
+pub unsafe fn get_class_long_ptr(hwnd: Hwnd, index: i32) -> isize {
+    let f = GET_CLASS_LONG_PTR_W.get();
     if f == 0 {
         return 0;
     }
