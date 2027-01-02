@@ -1663,7 +1663,7 @@ fn waiting(s: &State, i: usize) -> Option<&'static str> {
     let key = super::extra::STARTS[i].key;
     if key == "aspect_ratio" {
         let size = opt_of(s, "resolution").and_then(value_of).map(crate::panels::f1::base::game::settings::size_of);
-        return shape_note(size, super::menu::series_s(s), super::extra::current(s, i));
+        return shape_note(size, super::menu::series_s(s), super::extra::current(s, i)).map(super::base::ready::shown);
     }
     if key == "ds_speed_limiter" {
         let triggers = super::extra::start("ds_triggers")?;
