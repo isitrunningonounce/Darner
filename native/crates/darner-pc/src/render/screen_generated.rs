@@ -172,6 +172,8 @@ struct Frame {
     over_bright: bool,
     /// Whether [`Pictures::moves`] is said.
     moves: bool,
+    /// The engine's bars in this frame ([`canvas::bars`]).
+    bars: f32,
     panes: Vec<Arc<Pane>>,
 }
 
@@ -647,7 +649,7 @@ impl State {
             Err(_) => g.refused = Some(made_for),
         }
         generate::refused(g.refused == Some(made_for));
-        let frame = Arc::new(Frame { pictures, made, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), moves, panes: of.panes.to_vec() });
+        let frame = Arc::new(Frame { pictures, made, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), moves, bars: canvas::bars(of.size), panes: of.panes.to_vec() });
         if let Err(why) = done {
             ends_if_gone(&self.device, &format!("a generated frame: {why}"));
             if field.is_some() {
@@ -768,7 +770,8 @@ impl State {
             One::Generated(i) if frame.moves => pictures.moves.get(i),
             _ => None,
         };
-        let laid = Laid { under: Part { texture, format: pictures.of.1, bright: frame.bright }, over, moves, white: chain.white };
+        let bars = if matches!(one, One::Generated(_)) { frame.bars } else { 0.0 };
+        let laid = Laid { under: Part { texture, format: pictures.of.1, bright: frame.bright }, over, moves, bars, white: chain.white };
         // SAFETY: an open list of ours; the buffer, our pictures (kept with the list) and the panels' sheets live until it has run.
         unsafe {
             barrier(&list, buffer, Use::Shown, Use::Target);

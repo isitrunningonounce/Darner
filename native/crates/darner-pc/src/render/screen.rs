@@ -416,7 +416,7 @@ impl State {
             }
             let under = || Part { texture: turned.as_ref().unwrap_or(texture), format: format_of_it, bright };
             if let Some((plain, view)) = &plain {
-                let laid = Laid { under: under(), over: None, moves: None, white: chain.white };
+                let laid = Laid { under: under(), over: None, moves: None, bars: 0.0, white: chain.white };
                 target(&list, plain, true);
                 self.pass.draw(&self.device, &list, n as u32, *view, canvas, picture_is, shown, &laid, false)?;
                 target(&list, plain, false);
@@ -425,6 +425,7 @@ impl State {
             barrier(&list, buffer, Use::Shown, Use::Target);
             let laid = Laid {
                 moves: None,
+                bars: 0.0,
                 under: under(),
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
@@ -1232,6 +1233,8 @@ struct Laid<'a> {
     over: Option<Part<'a>>,
     /// What its signs move by in a generated picture ([`markers`]).
     moves: Option<&'a ID3D12Resource>,
+    /// How much of a generated picture's height is black under the interface, from above and from below ([`canvas::bars`]).
+    bars: f32,
     /// On a screen in HDR: how bright white is that nobody made for it (nits). 0: the screen is none.
     white: f32,
 }
@@ -1447,7 +1450,7 @@ impl Pass {
                 slot, slot + 1, what, laid.white.to_bits(),
                 width, height, wanted.times().to_bits(), fit,
                 radar, edge, left, top,
-                by.to_bits(), beside.to_bits(), lift, 0,
+                by.to_bits(), beside.to_bits(), lift, laid.bars.to_bits(),
                 red, green, blue,
             ];
             list.SetDescriptorHeaps(&[Some(self.views.clone())]);

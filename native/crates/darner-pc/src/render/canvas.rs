@@ -15,6 +15,8 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 
 /// How far the engine's bars are in: 0 to 1.
 const BARS_IN: usize = 0x98C_16CC;
+/// How much of the height each of them takes, by the shape a script or the camera wants (half of what is missing to it) and by how far they are in.
+const BARS_HIGH: usize = 0x98C_16D8;
 pub(crate) fn set_stretch(on: bool) {
     STRETCHES.store(on, Relaxed);
 }
@@ -74,6 +76,17 @@ fn bars_in() -> f32 {
 /// the game; as much as the engine's bars take, which it draws into the interface only (for a picture of 2:1, a ninth of the height in all).
 pub(super) fn beside() -> f32 {
     if PAUSE_BARS.load(Relaxed) && darner_input::paused() { 1.0 } else { bars_in() / 18.0 }
+}
+
+/// How much of the height the engine's bars take from above and from below in a picture of 16:9, once they are all the way in. (While they move, a
+/// frame that is shown a little later has them elsewhere. In other shapes there are others besides.)
+pub(super) fn bars([w, h]: [u32; 2]) -> f32 {
+    if u64::from(w) * 9 != u64::from(h) * 16 || bars_in() != 1.0 {
+        return 0.0;
+    }
+    // SAFETY: as in `bars_in`, which has seen that there is a program.
+    let high = unsafe { ((BASE.load(Relaxed) + BARS_HIGH) as *const f32).read_volatile() };
+    if (0.0..0.25).contains(&high) { high } else { 0.0 }
 }
 
 /// The window's buffers and where the picture lies in them.

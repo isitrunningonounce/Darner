@@ -106,7 +106,7 @@ impl Window {
 
     fn shown(&mut self, moves: Option<usize>) -> Vec<[u8; 4]> {
         let part = |texture| Part { texture, format: FORMAT, bright: false };
-        let laid = Laid { under: part(&self.under), over: Some(part(&self.over)), moves: moves.map(|n| &self.moves[n]), white: 0.0 };
+        let laid = Laid { under: part(&self.under), over: Some(part(&self.over)), moves: moves.map(|n| &self.moves[n]), bars: 0.0, white: 0.0 };
         let shot = drawn_laid(&self.gpu, &mut self.pass, Canvas::of(SIZE, None), FORMAT, SIZE, &laid, 0, true);
         shot.rows.chunks(shot.pitch).flat_map(|row| row[..SIZE[0] as usize * 4].chunks_exact(4).map(|t| [t[0], t[1], t[2], t[3]])).collect()
     }

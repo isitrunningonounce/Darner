@@ -478,6 +478,7 @@ fn drawn_on(
         under: Part { texture: &under.resource, format: DXGI_FORMAT(under.format as i32), bright },
         over: over.map(|o| Part { texture: &o.resource, format: DXGI_FORMAT(o.format as i32), bright: false }),
         moves: None,
+        bars: 0.0,
         white,
     };
     drawn_laid(gpu, pass, canvas, format, [under.title.width as u32, under.title.height], &laid, divider, shown)
@@ -624,6 +625,28 @@ fn a_canvas_has_black_around_the_picture() {
             _ => 0xff00_0000,
         };
         assert_eq!(at(&shot, x, y), want, "{x} {y}");
+    }
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
+/// What a generator moves into the engine's bars is not seen, and the texts that lie there are.
+#[test]
+fn a_generated_picture_is_black_where_the_bars_are() {
+    let Some(gpu) = Gpu::get() else { return };
+    const SIZE: [u32; 2] = [64, 36];
+    let textures = Textures::new(&gpu.device).unwrap();
+    let under = texture(&gpu, &textures, 0x100, SIZE, 28, |_, _| 0xff20_4060);
+    let over = texture(&gpu, &textures, 0x200, SIZE, 28, |x, y| if (x, y) == (3, 35) { 0xffff_ffff } else { 0 });
+    let mut pass = Pass::new(&gpu.device).unwrap();
+    pass.wanted = || PLAIN;
+    let part = |t: &Tex| Part { texture: unsafe { std::mem::transmute::<&ID3D12Resource, &'static ID3D12Resource>(&t.resource) }, format: DXGI_FORMAT(28), bright: false };
+    for bars in [0.0, 1.0 / 18.0] {
+        let laid = Laid { under: part(&under), over: Some(part(&over)), moves: None, bars, white: 0.0 };
+        let shot = drawn_laid(&gpu, &mut pass, Canvas::of(SIZE, None), DXGI_FORMAT_R8G8B8A8_UNORM, SIZE, &laid, 0, true);
+        let edge = if bars > 0.0 { 0xff00_0000 } else { 0xff20_4060 };
+        assert_eq!([0, 1, 2, 18, 33, 34, 35].map(|y| at(&shot, 9, y)), [edge, edge, 0xff20_4060, 0xff20_4060, 0xff20_4060, edge, edge]);
+        assert_eq!(at(&shot, 3, 35), 0xffff_ffff, "a text in them");
     }
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
@@ -781,7 +804,7 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
             let part = |t: &'static ID3D12Resource, format: u32, bright| Part { texture: t, format: DXGI_FORMAT(format as i32), bright };
             // (They outlive the call.)
             let lent = |t: &Tex| std::mem::transmute::<&ID3D12Resource, &'static ID3D12Resource>(&t.resource);
-            let laid = Laid { under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), moves: None, white };
+            let laid = Laid { under: part(lent(under), under.format, bright), over: over.map(|o| part(lent(o), o.format, false)), moves: None, bars: 0.0, white };
             pass.draw(&gpu.device, l, 0, view, Canvas::of(SIZE, None), SIZE, FORMAT, &laid, true).unwrap();
             barrier(l, &target, Use::Target, Use::CopiedFrom);
             read = Some(read_back(&gpu.device, l, &target).unwrap());

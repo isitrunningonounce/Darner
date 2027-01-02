@@ -23,7 +23,9 @@ cbuffer C : register(b0) {
     float beside;
     // How much lighter its dark parts get, on an ordinary screen (from Darner's planes.rs, GPL-3.0-or-later).
     float lift;
-    float unused;
+    // How much of a generated picture's height is black under the interface, from above and from below: the engine's bars are there, and what a generator
+    // makes of the picture moves into them. Of the engine's own pictures: 0.
+    float bars;
     // What its red, green and blue are multiplied by besides, for how warm it is (`Wanted::tint`); 1 each: they stay as they are.
     float3 tint;
 };
@@ -152,6 +154,8 @@ float4 texel(float4 pixel : SV_Position) : SV_Target {
         Texture2D<float4> laid = ResourceDescriptorHeap[over];
         // (Two pixels of the black are under the interface's edge.)
         if (abs(at.x / size.x - 0.5) * 2.0 > fit - 4.0 / size.x && min(at.y, size.y - at.y) < beside * size.y)
+            c.rgb = 0.0;
+        if (min(at.y, size.y - at.y) < bars * size.y)
             c.rgb = 0.0;
         float4 i = interface_at(laid, at / size);
         if (what & OVER_IS_PLAIN)
