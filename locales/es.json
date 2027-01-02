@@ -1707,7 +1707,7 @@
         "setting.alpha_transmission.label": "Luz a través de superficies finas",
         "setting.async_compute_enabled.about": "Permite que la tarjeta calcule mientras dibuja. Predeterminado: activado en tarjetas NVIDIA de más de 8 GB con trazado de rayos. Sí: también en tarjetas NVIDIA de 8 GB, con algo más de uso de su memoria. Otras tarjetas: solo con los hilos de grabación en los 5 del juego.",
         "setting.async_compute_enabled.label": "Cómputo asíncrono",
-        "setting.bvh_quality.about": "Calidad de las estructuras de trazado de rayos.",
+        "setting.bvh_quality.about": "Lo que los rayos pueden alcanzar, por ejemplo en los reflejos: por encima de Bajo también están las cosas más pequeñas y lejanas.",
         "setting.bvh_quality.label": "Calidad de estructuras de trazado",
         "setting.car_detail_distance.about": "Hasta qué distancia los coches conservan todo su detalle, como parte de la del propio juego (10% a 150%). El juego tiene una distancia propia para los coches que no cambian ni la distancia de dibujado ni la de detalle de objetos. Bajarla ayuda sobre todo en tiroteos y explosiones con muchos coches o restos, y poco en el juego normal. Al 50% las piezas sueltas pequeñas desaparecen antes; desde el 37,5% los coches lejanos tienen faros y molduras más simples; al 25% o menos los coches cercanos se ven angulosos.",
         "setting.car_detail_distance.label": "Distancia de detalle de los coches",

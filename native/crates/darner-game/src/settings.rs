@@ -1564,7 +1564,7 @@ pub const SETTINGS: &[Setting] = &[
     untested("water_quality", "Water quality", "Water as a whole. The game leaves this one unused and goes by \"Water lighting quality\" and \"Water simulation quality\": change those.", 0x4dc, Kind::I32, QUALITY, When::Now),
     untested("async_compute_enabled", "Asynchronous compute", "Lets the title run work on its asynchronous compute queue.", 0x4f0, Kind::Bool, SWITCH, When::Start("the title's switch for the queue is set once, before it runs")),
     untested("alpha_transmission", "Light through thin surfaces", "Quality of light through thin surfaces (leaves, cloth).", 0x4f4, Kind::I32, QUALITY, When::Now),
-    untested("bvh_quality", "Ray-tracing structure quality", "Quality of the ray-tracing structures.", 0x4f8, Kind::I32, QUALITY, When::Now),
+    untested("bvh_quality", "Ray-tracing structure quality", "Which things rays can hit, such as in reflections: above Low, smaller and more distant ones are there too.", 0x4f8, Kind::I32, QUALITY, When::Start("the title reads it once, when it makes the scene for its rays")),
     untested("damage_models_enabled", "Damage models", "Damage models of vehicles and objects.", 0x4fc, Kind::Bool, SWITCH, When::Now),
     untested("decal_quality", "Decal quality", "Quality of decals.", 0x500, Kind::I32, QUALITY, When::Now),
     untested("decoration_texture_shift", "Decoration texture shift", "Resolution of decoration textures, as a power-of-two shift down.", 0x504, Kind::I32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)], When::Reset),
@@ -1920,10 +1920,11 @@ mod tests {
         }
     }
 
-    /// A change of either while the game runs ended it for players.
+    /// A change of the first two while the game runs ended it for players; one of the last did nothing (the scene for the rays had as many things in
+    /// it as before).
     #[test]
     fn what_the_game_makes_once_waits_for_the_next_start() {
-        for key in ["reflection_quality", "rt_local_shadows"] {
+        for key in ["reflection_quality", "rt_local_shadows", "bvh_quality"] {
             let s = SETTINGS.iter().find(|s| s.key == key).expect(key);
             assert!(matches!(s.when, When::Start(_)), "{key}");
         }

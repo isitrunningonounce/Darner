@@ -1705,7 +1705,7 @@
         "setting.alpha_transmission.label": "Luz em superfícies finas",
         "setting.async_compute_enabled.about": "Permite que a placa calcule enquanto desenha. Padrão: ligado em placas NVIDIA com mais de 8 GB e ray tracing. Ligado: também em placas NVIDIA de 8 GB, usando um pouco mais da memória delas. Outras placas: só com as threads de gravação nas 5 do jogo.",
         "setting.async_compute_enabled.label": "Computação assíncrona",
-        "setting.bvh_quality.about": "Qualidade das estruturas internas de Ray Tracing (BVH).",
+        "setting.bvh_quality.about": "O que os raios podem atingir, por exemplo nos reflexos: acima de Baixo, coisas menores e mais distantes também aparecem.",
         "setting.bvh_quality.label": "Qualidade das estruturas RT",
         "setting.car_detail_distance.about": "Distância em que os carros mantêm todos os detalhes (10% a 150% do padrão). Reduzir ajuda em tiroteios e explosões com muitos carros. Em 50% peças pequenas somem antes; em 25% ou menos até carros próximos ficam bem simples.",
         "setting.car_detail_distance.label": "Distância de detalhe dos carros",

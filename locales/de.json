@@ -1709,7 +1709,7 @@
         "setting.alpha_transmission.label": "Lichtdurchlässigkeit",
         "setting.async_compute_enabled.about": "Lässt die Karte neben dem Zeichnen rechnen. Standard: an bei NVIDIA-Karten mit mehr als 8 GB und Raytracing. An: auch bei NVIDIA-Karten mit 8 GB, braucht etwas mehr von deren Speicher. Andere Karten: nur mit „Aufzeichnungs-Threads“ auf den 5 des Spiels.",
         "setting.async_compute_enabled.label": "Asynchrones Compute",
-        "setting.bvh_quality.about": "Qualität der Raytracing-Strukturen.",
+        "setting.bvh_quality.about": "Was Strahlen treffen können, etwa in Spiegelungen: Über Niedrig sind auch kleinere und weiter entfernte Dinge dabei.",
         "setting.bvh_quality.label": "Raytracing-Struktur",
         "setting.car_detail_distance.about": "Wie weit Autos ihre vollen Details behalten, als Anteil an der Reichweite des Spiels (10 % bis 150 %). Das Spiel hat für Autos eine eigene Reichweite, die Sichtweite und Objekt-Detaildistanz nicht ändern. Weniger hilft am meisten bei Kämpfen und Explosionen mit vielen Autos oder Wracks, sonst kaum. Bei 50 % verschwinden kleine lose Wrackteile früher, ab 37,5 % haben entfernte Autos einfachere Lichter und Zierteile, ab 25 % wirken auch nahe Autos kantig.",
         "setting.car_detail_distance.label": "Auto-Detaildistanz",
