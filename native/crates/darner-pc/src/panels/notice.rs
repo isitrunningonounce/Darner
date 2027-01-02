@@ -74,6 +74,14 @@ pub(crate) fn lasting_said(head: Said, text: Said) {
     put(Notice { head: String::new(), text: String::new(), stays: LASTS, said: Some([head, text]) });
 }
 
+/// A notice of words that are put together (heading, text). `words` is asked in English for the log and again for the screen.
+pub(crate) fn made(lasts: bool, words: impl Fn() -> [String; 2]) {
+    let [head, text] = darner_core::i18n::in_english(&words);
+    tracing::info!("notice: {head}: {text}");
+    let [head, text] = words();
+    queue(Notice { head, text, stays: if lasts { LASTS } else { STAYS }, said: None });
+}
+
 /// Whether one waits to be seen. (One may come before there is anybody to show it.)
 pub(super) fn waits() -> bool {
     !lock(&WAITING).is_empty()
@@ -85,6 +93,10 @@ fn put(notice: Notice) {
         Some([head, text]) => darner_core::i18n::in_english(|| tracing::info!("notice: {}: {}", head.words(), text.words())),
         None => tracing::info!("notice: {}: {}", notice.head, notice.text),
     }
+    queue(notice);
+}
+
+fn queue(notice: Notice) {
     let mut waiting = lock(&WAITING);
     if waiting.len() < MOST {
         waiting.push_back(notice);
