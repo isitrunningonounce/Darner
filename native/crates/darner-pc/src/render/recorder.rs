@@ -708,6 +708,8 @@ struct Fixed {
     bounds: Option<[u32; 2]>,
     topology: Option<i32>,
     index: Option<(u64, u32, bool)>,
+    vrs_colours: u32,
+    vrs_rate: u32,
 }
 
 /// See the module.
@@ -1952,8 +1954,28 @@ impl Recorder {
                 }
             }
             self.targets_of = Some((views, colours));
+            self.fixed.vrs_colours = colours;
             if rr::makes() {
                 rr::targets(&formats[..colours as usize], &self.bound, r.space.frames());
+            }
+        }
+        if super::vrs::active() {
+            let pass_ok = match super::vrs::mode() {
+                super::vrs::Mode::GBuffer => self.fixed.vrs_colours >= 2,
+                super::vrs::Mode::On => true,
+                super::vrs::Mode::Off => false,
+            };
+            let want_rate = if pass_ok { ctx!(self, at::SHADING_RATE, u32) & 0x00ff_ffff } else { 0 };
+            if self.fixed.vrs_rate != want_rate {
+                self.fixed.vrs_rate = want_rate;
+                let add = super::vrs::caps().is_some_and(|c| c.additional);
+                let (base, comb) = super::vrs::decode_rate(want_rate, add, super::vrs::tier2());
+                if let Some(s) = &mut self.offload {
+                    s.rs_set_shading_rate(base, comb);
+                } else {
+                    // SAFETY: plain RSSetShadingRate on our graphics command list (ID3D12GraphicsCommandList7).
+                    unsafe { list.RSSetShadingRate(base, comb.as_ref().map(|c| c.as_ptr())) };
+                }
             }
         }
         self.tracker.bind(&self.bound);

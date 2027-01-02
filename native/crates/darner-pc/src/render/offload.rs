@@ -195,6 +195,7 @@ enum Cmd {
     ClearDsv { dsv: usize, flags: i32, depth: f32, stencil: u8 },
     RsSetViewport(D3D12_VIEWPORT),
     RsSetScissor(RECT),
+    RsSetShadingRate { base: i32, has_comb: bool, comb: [i32; 2] },
     OmSetBlendFactor([f32; 4]),
     OmSetStencilRef(u32),
     OmSetDepthBounds(f32, f32),
@@ -465,6 +466,10 @@ impl Channel {
                 }
                 Cmd::RsSetViewport(vp) => list.RSSetViewports(&[vp]),
                 Cmd::RsSetScissor(rect) => list.RSSetScissorRects(&[rect]),
+                Cmd::RsSetShadingRate { base, has_comb, comb } => {
+                    let c = [D3D12_SHADING_RATE_COMBINER(comb[0]), D3D12_SHADING_RATE_COMBINER(comb[1])];
+                    list.RSSetShadingRate(D3D12_SHADING_RATE(base), has_comb.then_some(c.as_ptr()));
+                }
                 Cmd::OmSetBlendFactor(f) => list.OMSetBlendFactor(Some(&f)),
                 Cmd::OmSetStencilRef(s) => list.OMSetStencilRef(s),
                 Cmd::OmSetDepthBounds(a, b) => list.OMSetDepthBounds(a, b),
@@ -970,6 +975,18 @@ impl Sink {
 
     pub(super) fn rs_set_scissor(&mut self, rect: RECT) {
         self.push(Cmd::RsSetScissor(rect), false);
+    }
+
+    pub(super) fn rs_set_shading_rate(
+        &mut self,
+        base: D3D12_SHADING_RATE,
+        comb: Option<[D3D12_SHADING_RATE_COMBINER; 2]>,
+    ) {
+        let (has_comb, raw) = match comb {
+            Some([c0, c1]) => (true, [c0.0, c1.0]),
+            None => (false, [0, 0]),
+        };
+        self.push(Cmd::RsSetShadingRate { base: base.0, has_comb, comb: raw }, false);
     }
 
     pub(super) fn om_set_blend_factor(&mut self, factor: [f32; 4]) {

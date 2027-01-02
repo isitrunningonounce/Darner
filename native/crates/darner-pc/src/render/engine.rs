@@ -49,6 +49,8 @@ pub(crate) mod at {
     pub(crate) const BLEND_STATE: usize = 0x12378;
     pub(crate) const PIPELINE_BITS: usize = 0x1237a;
     pub(crate) const TOPOLOGY: usize = 0x1237d;
+    /// `RSSetShadingRate` packed word written by `0x248_C0D0` / `0x248_C0F0`: byte0=rate, byte1=comb0, byte2=comb1.
+    pub(crate) const SHADING_RATE: usize = 0x12380;
     pub(crate) const FORMATS: usize = 0x12410;
     pub(crate) const VERTEX: usize = 0x12420;
     /// Raised bits that wait for the next draw, and for the next dispatch.

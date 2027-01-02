@@ -1805,6 +1805,69 @@ fn rows_for_streamed_memory_leave_it_to_windows() {
     unsafe { VirtualFree(own as *mut _, 0, MEM_RELEASE) }.expect("freed");
 }
 
+#[test]
+fn vrs_tracks_per_draw_rate_and_gbuffer_filter() {
+    use super::super::vrs::{self, Mode};
+    let Some(mut d) = Desk::new("vrs", &[], &[]) else { return };
+    let caps = vrs::init_for_test(&d.r.device);
+    if caps.tier < D3D12_VARIABLE_SHADING_RATE_TIER_1.0 {
+        return;
+    }
+
+    let shape = |format, flags, w: u32, h: u32| [3, 0, 0, 0, w, 0, h, 1 | 1 << 16, format, 1, 0, 0, flags, 0u32];
+    let c0 = api::plain(shape(28, TARGET, 64, 64), 0);
+    let c1 = api::plain(shape(28, TARGET, 64, 64), 0);
+    let onto0 = d.onto(0, c0, false, None);
+    let onto1 = d.onto(0, c1, false, None);
+    d.set(at::TARGETS, [onto0, onto1]);
+    d.set(at::TARGET_COUNT, 1u32);
+    d.set(at::VIEWPORT, [0f32, 0.0, 64.0, 64.0, 0.0, 1.0]);
+
+    let bind = |d: &mut Desk| {
+        // SAFETY: context belongs to this thread and is initialized above.
+        unsafe {
+            assert!(d.rec.begin());
+            let list = d.rec.raw_list();
+            d.rec.bind_targets(&list).expect("targets");
+            d.rec.emit_barriers();
+            d.rec.worked = true;
+        }
+    };
+
+    // Mode::On: default rate stays 0 (no redundant call), switches to 2x2 (0x05) and back to 0.
+    {
+        let _g = vrs::with_test_mode(Mode::On);
+        assert_eq!(d.rec.fixed.vrs_rate, 0);
+        bind(&mut d);
+        assert_eq!(d.rec.fixed.vrs_rate, 0);
+
+        d.set(at::SHADING_RATE, 0x05u32);
+        bind(&mut d);
+        assert_eq!(d.rec.fixed.vrs_rate, 0x05);
+
+        d.set(at::SHADING_RATE, 0u32);
+        bind(&mut d);
+        assert_eq!(d.rec.fixed.vrs_rate, 0);
+        d.rec.segment();
+    }
+
+    // Mode::GBuffer: skips single-target pass (colours == 1), applies on MRT (colours == 2).
+    {
+        let _g = vrs::with_test_mode(Mode::GBuffer);
+        d.set(at::TARGET_COUNT, 1u32);
+        d.set(at::SHADING_RATE, 0x05u32);
+        bind(&mut d);
+        assert_eq!(d.rec.fixed.vrs_rate, 0, "GBuffer mode must skip single-target draws");
+
+        d.set(at::TARGET_COUNT, 2u32);
+        bind(&mut d);
+        assert_eq!(d.rec.fixed.vrs_rate, 0x05, "GBuffer mode must apply on MRT draws");
+        d.rec.segment();
+    }
+
+    d.quiet();
+}
+
 #[path = "device_tests.rs"]
 mod device;
 
