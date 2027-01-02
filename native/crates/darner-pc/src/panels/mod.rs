@@ -53,6 +53,12 @@ pub(crate) fn others_hold(gigabytes: &str) {
     lasting_notice(i18n::text("card.others.head"), i18n::format("card.others.text", &[&gigabytes]));
 }
 
+/// The game was started without mods, and these loaders of mods are in it all the same: they lie in the folder `native`, where Windows loads them.
+pub(crate) fn mods_stay(loaders: &str) {
+    use f1::i18n;
+    lasting_notice(i18n::text("mods.stay.head"), i18n::format("mods.stay.text", &[&loaders]));
+}
+
 /// A panel as it lies over a picture.
 pub(crate) struct Pane {
     /// Its upper left corner in the picture.

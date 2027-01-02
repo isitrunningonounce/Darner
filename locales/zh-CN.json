@@ -1547,6 +1547,8 @@
         "building.done": "已完成 {0}",
         "card.others.head": "显卡内存",
         "card.others.text": "其他程序占用了约 {0} GB，游戏可能会慢很多。请关闭它们，然后重新启动游戏。",
+        "mods.stay.head": "模组仍被加载",
+        "mods.stay.text": "native 文件夹中的 {0} 仍会加载模组。要在没有模组的情况下测试，请关闭游戏并重命名该文件。",
         "native.step.programs": "正在转换着色器",
         "native.make.title": "正在准备游戏",
         "native.make.about": "用你自己的游戏文件生成，只需一次。全部保留在这台电脑上。",

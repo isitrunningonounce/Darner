@@ -1544,6 +1544,8 @@
         "building.done": "{0} tamamlandı",
         "card.others.head": "Ekran kartı belleği",
         "card.others.text": "Diğer programlar yaklaşık {0} GB kullanıyor, bu yüzden oyun çok daha yavaş çalışabilir. Onları kapatıp oyunu yeniden başlatın.",
+        "mods.stay.head": "Modlar hâlâ yüklü",
+        "mods.stay.text": "native klasöründeki {0} hâlâ mod yüklüyor. Modsuz denemek için oyunu kapatıp bu dosyanın adını değiştirin.",
         "native.step.programs": "Gölgelendiriciler dönüştürülüyor",
         "native.make.title": "Oyun hazırlanıyor",
         "native.make.about": "Kendi oyun dosyalarından bir kez yapılır. Hepsi bu bilgisayarda kalır.",

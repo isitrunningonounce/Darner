@@ -18,6 +18,21 @@ const MOST: usize = 60;
 /// player had 20 frames a second and long waits at each present, and 45 after the step of turning it off.
 const SMOOTH_MOTION: &str = "nvpresent64.dll";
 
+/// Names of Windows' libraries that loaders of mods go by. Beside the program they are taken instead of Windows' own, whatever is set about mods.
+const LOADERS: [&str; 8] =
+    ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll", "winmm.dll", "version.dll", "dinput8.dll", "winhttp.dll", "dsound.dll"];
+
+/// Those of `loaded` that lie beside the program `own` and go by one of the names of [`LOADERS`].
+fn loaders(loaded: &[PathBuf], own: &Path) -> Vec<&'static str> {
+    let low = |p: &Path| {
+        let p = p.to_string_lossy().to_lowercase();
+        p.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(p)
+    };
+    let Some(folder) = own.parent().map(low) else { return Vec::new() };
+    let there: HashSet<String> = loaded.iter().map(|p| low(p)).collect();
+    LOADERS.into_iter().filter(|name| there.contains(&format!("{}\\{name}", folder.trim_end_matches('\\')))).collect()
+}
+
 /// Looks now and every half minute, on a thread of its own.
 pub(super) fn watch() {
     static ONCE: Once = Once::new();
@@ -27,8 +42,18 @@ pub(super) fn watch() {
             let windows = of("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
             let own = std::env::current_exe().unwrap_or_default();
             let mut seen = HashSet::new();
+            // (Who started without mods to see whether a fault is theirs would take them for innocent.)
+            let mut tells = crate::mods::without();
             while seen.len() < MOST {
-                let new = strangers(loaded(), &windows, &own, &mut seen, signed);
+                let all = loaded();
+                let stay = if tells { loaders(&all, &own) } else { Vec::new() };
+                if !stay.is_empty() {
+                    tells = false;
+                    let stay = stay.join(", ");
+                    tracing::warn!("mods: started without them, but {stay} lies beside this program in the folder native, and Windows loads it with what it loads");
+                    crate::panels::mods_stay(&stay);
+                }
+                let new = strangers(all, &windows, &own, &mut seen, signed);
                 if !new.is_empty() {
                     tracing::info!("files of others in the game: {}", new.join("; "));
                 }
@@ -120,6 +145,21 @@ mod tests {
         let mut later = all();
         later.push(r"D:\Mods\late.dll".into());
         assert_eq!(strangers(later, Path::new(r"C:\Windows"), own, &mut seen, signed), [r"D:\Mods\late.dll (not signed)"]);
+    }
+
+    #[test]
+    fn a_loader_beside_the_program_is_found_and_windows_own_is_not() {
+        let own = Path::new(r"E:\games\Title\native\Darner_Native.exe");
+        let all = [
+            r"C:\Windows\System32\winmm.dll",
+            r"\\?\E:\Games\Title\native\XInput1_4.dll",
+            r"E:\games\Title\native\plugins\version.dll",
+            r"E:\games\Title\dinput8.dll",
+            r"E:\games\Title\native\SDL3.dll",
+        ]
+        .map(PathBuf::from);
+        assert_eq!(loaders(&all, own), ["xinput1_4.dll"]);
+        assert!(loaders(&all[..1], own).is_empty());
     }
 
     #[test]

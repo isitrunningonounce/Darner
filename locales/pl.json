@@ -1543,6 +1543,8 @@
         "building.done": "Gotowe: {0}",
         "card.others.head": "Pamięć karty graficznej",
         "card.others.text": "Inne programy zajmują około {0} GB, więc gra może działać dużo wolniej. Zamknij je i uruchom grę ponownie.",
+        "mods.stay.head": "Mody są nadal wczytane",
+        "mods.stay.text": "{0} w folderze native nadal wczytuje mody. Aby sprawdzić grę bez nich, zamknij ją i zmień nazwę tego pliku.",
         "native.step.programs": "Konwertowanie shaderów",
         "native.make.title": "Przygotowywanie gry",
         "native.make.about": "Tworzone raz z twoich plików gry. Wszystko zostaje na tym PC.",

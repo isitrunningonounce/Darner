@@ -1546,6 +1546,8 @@
         "building.done": "已完成 {0}",
         "card.others.head": "顯示卡記憶體",
         "card.others.text": "其他程式佔用了約 {0} GB，遊戲可能會慢很多。請關閉它們，然後重新啟動遊戲。",
+        "mods.stay.head": "模組仍被載入",
+        "mods.stay.text": "native 資料夾中的 {0} 仍會載入模組。要在沒有模組的情況下測試，請關閉遊戲並重新命名該檔案。",
         "native.step.programs": "正在轉換著色器",
         "native.make.title": "正在準備遊戲",
         "native.make.about": "用你自己的遊戲檔案製作，只需一次。全部保留在這台電腦上。",

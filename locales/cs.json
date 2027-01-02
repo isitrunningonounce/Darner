@@ -1543,6 +1543,8 @@
         "building.done": "Hotovo: {0}",
         "card.others.head": "Paměť grafické karty",
         "card.others.text": "Jiné programy zabírají asi {0} GB, takže hra může běžet mnohem pomaleji. Zavřete je a spusťte hru znovu.",
+        "mods.stay.head": "Mody jsou stále načtené",
+        "mods.stay.text": "{0} ve složce native stále načítá mody. Pro test bez nich zavřete hru a soubor přejmenujte.",
         "native.step.programs": "Převádějí se shadery",
         "native.make.title": "Příprava hry",
         "native.make.about": "Vytvoří se jednou z vašich souborů hry. Vše zůstane v tomto PC.",

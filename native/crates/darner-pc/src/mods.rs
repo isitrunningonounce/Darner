@@ -283,6 +283,11 @@ fn left_out(set: Option<&str>) -> bool {
     set.is_some_and(|set| matches!(set.trim(), "1" | ONCE))
 }
 
+/// Whether this start leaves the mods out.
+pub(crate) fn without() -> bool {
+    left_out(std::env::var(NO_MODS).ok().as_deref())
+}
+
 /// Loads the [`PROXIES`], then the `.dll` and `.asi` mods ([`dirs_of`], [`load_folders`]); neither if [`NO_MODS`] says so.
 pub fn load_mods() {
     if let Ok(set) = std::env::var(NO_MODS)

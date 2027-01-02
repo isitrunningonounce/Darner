@@ -1590,6 +1590,8 @@
         "building.done": "{0} done",
         "card.others.head": "Graphics card memory",
         "card.others.text": "Other programs hold about {0} GB of it, so the game can run much slower. Close them and start the game again.",
+        "mods.stay.head": "Mods are still loaded",
+        "mods.stay.text": "{0} in the folder native still loads mods. To test without them, close the game and rename that file.",
         "native.step.programs": "Converting the shaders",
         "native.make.title": "Preparing the game",
         "native.make.about": "Made once from your own game files. It all stays on this PC.",

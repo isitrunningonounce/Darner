@@ -1545,6 +1545,8 @@
         "building.done": "{0} listos",
         "card.others.head": "Memoria de la tarjeta gráfica",
         "card.others.text": "Otros programas ocupan unos {0} GB, así que el juego puede ir mucho más lento. Ciérralos y vuelve a iniciar el juego.",
+        "mods.stay.head": "Los mods siguen cargados",
+        "mods.stay.text": "{0} en la carpeta native sigue cargando mods. Para probar sin ellos, cierra el juego y cambia el nombre de ese archivo.",
         "native.step.programs": "Convirtiendo los shaders",
         "native.make.title": "Preparando el juego",
         "native.make.about": "Se crea una vez con tus archivos del juego. Todo queda en este PC.",
