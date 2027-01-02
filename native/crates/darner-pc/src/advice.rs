@@ -1,5 +1,6 @@
 //! What the start says about the PC (Darner's "Start-up advice", `advisor.rs`): only what costs frames or ends the game, and only what the player can
 //! change. Nothing is changed here.
+use crate::panels::{Said, lasting_notice_said, notice_said};
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -16,9 +17,11 @@ pub(crate) fn driver_profile(name: String) {
 }
 
 /// The notice names the profile the driver goes by: a player who set the value may have done so in another one. (How much there is stands in the log.)
-fn little_room(profile: Option<&str>) -> String {
-    let named = profile.map(|name| format!(" in its profile \"{}\"", name.chars().take(24).collect::<String>())).unwrap_or_default();
-    format!("Its room for shaders{named} is small. Raise it: F1 > Memory > NVIDIA shader heap.")
+fn little_room(profile: Option<&str>) -> Said {
+    match profile {
+        Some(name) => Said::new("notice.driver.little_room_profile").with(name.chars().take(24).collect::<String>()),
+        None => Said::new("notice.driver.little_room"),
+    }
 }
 
 pub(crate) fn driver_keeps_little_room() {
@@ -45,16 +48,16 @@ pub(crate) fn begins() {
         return;
     }
     if LITTLE_ROOM.load(Relaxed) {
-        crate::panels::notice("Graphics driver", little_room(PROFILE.get().map(String::as_str)));
+        notice_said(Said::new("notice.driver"), little_room(PROFILE.get().map(String::as_str)));
     }
     if CLOSED.load(Relaxed) {
-        crate::panels::notice("Graphics driver", "Its profiles can only be read as administrator here, so its room for shaders is unknown.");
+        notice_said(Said::new("notice.driver"), Said::new("notice.driver.closed"));
     }
     if NO_FILES.load(Relaxed) {
-        crate::panels::notice("Graphics driver", "Its shader cache is off, so every start is slow. Set Shader Cache Size to Driver Default.");
+        notice_said(Said::new("notice.driver"), Said::new("notice.driver.no_cache"));
     }
     if let Some((runs, made_for)) = slow_memory() {
-        crate::panels::notice("Memory", format!("It runs at {runs} MT/s and is made for {made_for}: XMP or EXPO is off in the BIOS."));
+        notice_said(Said::new("notice.memory"), Said::new("notice.memory.slow").with(runs).with(made_for));
     }
 }
 
@@ -100,7 +103,7 @@ pub(crate) fn drive_answered(reads: u64, milliseconds: u64) {
     let Some(mean) = DRIVE.lock().unwrap_or_else(|e| e.into_inner()).line(reads, milliseconds) else { return };
     tracing::warn!("files: the drive the game is on takes {mean} ms for a read, again and again: as a hard disk does, or an SSD with a fault. Models and textures come late, and settings do not help");
     if crate::rows::advice() {
-        crate::panels::lasting_notice("The game's drive is too slow", "Models and textures come late, and lower settings do not help. Is it a hard disk? Move the game to an SSD.");
+        lasting_notice_said(Said::new("notice.drive"), Said::new("notice.drive.slow"));
     }
 }
 
@@ -136,7 +139,7 @@ pub(crate) fn processor_goes(percent: f64) {
     }
     tracing::warn!("the PC holds its processor at {percent:.0} % of its usual clock, for two minutes now: for want of power, for its heat, or as a program or a power setting says. Lower graphics settings do not help");
     if crate::rows::advice() {
-        crate::panels::lasting_notice("The PC slows its processor down", "Lower settings do not help. Laptop? Use its own charger and keep its vents free. Check its power mode.");
+        lasting_notice_said(Said::new("notice.processor"), Said::new("notice.processor.held"));
     }
 }
 
@@ -194,9 +197,9 @@ mod tests {
 
     #[test]
     fn little_room_names_the_profile_the_driver_goes_by() {
-        assert_eq!(little_room(Some("Some game")), "Its room for shaders in its profile \"Some game\" is small. Raise it: F1 > Memory > NVIDIA shader heap.");
-        assert!(little_room(Some(&"x".repeat(2000))).len() < 120);
-        assert_eq!(little_room(None), "Its room for shaders is small. Raise it: F1 > Memory > NVIDIA shader heap.");
+        assert_eq!(little_room(Some("Some game")).words(), "Its room for shaders in its profile \"Some game\" is small. Raise it: F1 > Memory > NVIDIA shader heap.");
+        assert!(little_room(Some(&"x".repeat(2000))).words().len() < 120);
+        assert_eq!(little_room(None).words(), "Its room for shaders is small. Raise it: F1 > Memory > NVIDIA shader heap.");
     }
 
     #[test]

@@ -152,6 +152,22 @@ pub(crate) fn is_key(vk: usize) -> bool {
     darner_input::screenshot_keys().iter().any(|&key| usize::from(key) == vk)
 }
 
+/// Why there is none, as the log has it.
+const NO_FOLDER: &str = "there is no folder for it";
+const NAMES_TAKEN: &str = "every name for it is taken";
+const NO_PICTURE: &str = "no picture came";
+
+/// The same on the screen. (What Windows says stays as it is.)
+fn shown(why: &str) -> String {
+    let key = match why {
+        NO_FOLDER => "screenshot.why.no_folder",
+        NAMES_TAKEN => "screenshot.why.names_taken",
+        NO_PICTURE => "screenshot.why.no_picture",
+        _ => return why.to_owned(),
+    };
+    panels::Said::new(key).words()
+}
+
 /// Takes one of what is shown now, and says so when it is there. Nobody waits for it.
 pub(crate) fn take() {
     begin();
@@ -164,7 +180,7 @@ fn begin() -> Option<PathBuf> {
     }
     let failed = |why: String| {
         tracing::warn!("screenshot: {why}");
-        panels::notice("Screenshot", format!("not taken: {why}"));
+        panels::notice_said(panels::Said::new("notice.screenshot"), panels::Said::new("notice.screenshot.failed").with(shown(&why)));
         UNDER_WAY.store(false, Relaxed);
     };
     let path = place().map_err(failed).ok()?;
@@ -177,7 +193,7 @@ fn begin() -> Option<PathBuf> {
                 // (Briefly, and never one after the other: whoever takes several wants to see the picture. Its name is in the log.)
                 tracing::info!("screenshot: {} is there", path.file_name().unwrap_or_default().to_string_lossy());
                 if crate::rows::shot_notice() {
-                    panels::brief_notice("Screenshot saved");
+                    panels::brief_notice_said(panels::Said::new("notice.screenshot.saved"));
                 }
                 UNDER_WAY.store(false, Relaxed);
             }
@@ -215,9 +231,9 @@ pub(crate) extern "system" fn of_the_game(_user: usize, shot: *mut Shot) -> HRES
 }
 
 fn place() -> Result<PathBuf, String> {
-    let folder = folder().ok_or("there is no folder for it")?;
+    let folder = folder().ok_or(NO_FOLDER)?;
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    name(&folder, &names(), &time()).ok_or_else(|| "every name for it is taken".into())
+    name(&folder, &names(), &time()).ok_or_else(|| NAMES_TAKEN.into())
 }
 
 fn taken(path: &Path) -> Result<(), String> {
@@ -230,12 +246,20 @@ fn taken(path: &Path) -> Result<(), String> {
         }
         std::thread::sleep(every);
     }
-    Err("no picture came".into())
+    Err(NO_PICTURE.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn why_there_is_none_is_in_the_catalog() {
+        for why in [NO_FOLDER, NAMES_TAKEN, NO_PICTURE] {
+            assert_eq!(shown(why), why);
+        }
+        assert_eq!(shown("C:\\x: Access is denied."), "C:\\x: Access is denied.");
+    }
 
     #[test]
     fn it_goes_where_darners_go() {
