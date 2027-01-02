@@ -132,9 +132,17 @@ const UPLOAD: D3D12_HEAP_PROPERTIES = D3D12_HEAP_PROPERTIES {
 struct Heap {
     heap: ID3D12Heap,
     /// Kept: its mapping is where the processor writes.
-    _whole: ID3D12Resource,
+    whole: ID3D12Resource,
     /// (0: the processor does not see it.)
     cpu: usize,
+}
+
+impl Heap {
+    /// Where the card has it, and its bytes.
+    fn lies(&self) -> (u64, u64) {
+        // SAFETY: plain queries.
+        unsafe { (self.whole.GetGPUVirtualAddress(), self.whole.GetDesc().Width) }
+    }
 }
 
 /// How large the heaps are whose granules are dealt out: `DARNER_PC_RENDER_BUFFER_HEAP=1` or `4` (MiB), or what fits the system. (Mandy, 27f063eb: on
@@ -865,7 +873,7 @@ impl Space {
             let Some(h) = b.heaps[heap as usize].heap.as_ref().filter(|h| h.cpu != 0) else { return };
             let Some((resource, at)) = self.place(g * GRANULE) else { return };
             let cpu = h.cpu + (u64::from(tile) * GRANULE) as usize;
-            all.push(super::alike::Both { what: what(cpu), resource: resource.clone(), at, cpu, _holds: Some(h._whole.clone()) });
+            all.push(super::alike::Both { what: what(cpu), resource: resource.clone(), at, cpu, _holds: Some(h.whole.clone()) });
         };
         if let Some(a) = self.arena.get() {
             let first = a.address / GRANULE;
@@ -895,7 +903,9 @@ impl Space {
     pub(crate) fn whereabouts(&self) -> String {
         let shown = self.shown.iter().filter_map(OnceLock::get).map(|s| (s.va, s.to - s.from));
         let windows = self.parts.iter().filter_map(OnceLock::get).flat_map(|p| [&p.window, &p.earlier[0], &p.earlier[1]]).filter_map(OnceLock::get);
-        format!("the title's own memory at {}; windows at {}", runs(shown.collect()), runs(windows.map(|w| (w.va, 2 * STEP)).collect()))
+        // (Nobody waits for a lock when everything has stopped.)
+        let heaps = self.backing.try_lock().map_or("?".into(), |b| runs(b.heaps.iter().filter_map(|t| t.heap.as_ref()).map(Heap::lies).collect()));
+        format!("the title's own memory at {}; windows at {}; heaps at {heaps}", runs(shown.collect()), runs(windows.map(|w| (w.va, 2 * STEP)).collect()))
     }
 
     /// What lies at one of the card's addresses, for the report of a card that stopped.
@@ -923,7 +933,15 @@ impl Space {
                 ));
             }
         }
-        None
+        // (A card may tell the address of what a window shows instead of the window's.)
+        let b = self.backing.try_lock().ok()?;
+        let inside = |h: &Heap| Some(h.lies()).filter(|(at, len)| va.wrapping_sub(*at) < *len).map(|(at, _)| va - at);
+        let there = b.heaps.iter().enumerate().find_map(|(n, t)| {
+            let at = inside(t.heap.as_ref()?)?;
+            let (used, tiles) = (t.used, t.shows.len());
+            Some(if tiles == 0 { format!("byte {at:#x} of heap {n}, somebody's as a whole") } else { format!("byte {at:#x} of heap {n}, {used} of its {tiles} tiles in use") })
+        });
+        there.or_else(|| b.gone.iter().find_map(|(sent, h)| inside(h).map(|at| format!("byte {at:#x} of a heap that goes once the mappings are at {sent}"))))
     }
 
     /// The same for an address nothing was put at yet: a view may name it (what has no memory reads as nothing).
@@ -1854,7 +1872,7 @@ impl Space {
                 second.not_for_ours(at, count);
             }
         })?;
-        let (resource, cpu) = (h._whole.clone(), h.cpu);
+        let (resource, cpu) = (h.whole.clone(), h.cpu);
         let mut b = self.lock();
         let n = b.heaps.len() as u32;
         b.heaps.push(Tiles::whole(h));
@@ -2114,7 +2132,7 @@ impl Space {
             }
             let now = self.counts.heaps.fetch_add(bytes, Relaxed) + bytes;
             self.counts.heaps_most.fetch_max(now, Relaxed);
-            Ok(Heap { heap, _whole: whole, cpu: cpu as usize })
+            Ok(Heap { heap, whole, cpu: cpu as usize })
         }
     }
 
@@ -2649,6 +2667,11 @@ mod tests {
             assert!(gpu.read_buffer(window, at, bytes.len() as u64) == *bytes, "at {address:#x}");
         }
         assert_eq!((space.counts.heaps.load(Relaxed), space.counts.given_back.load(Relaxed)), (HEAP, 3 * GRANULE));
+        // A card that stops may name the heap's own address, not the window's.
+        let (at, len) = space.lock().heaps[0].there().lies();
+        assert!(at != 0 && len == HEAP);
+        assert!(space.what_is(at + len - 1).is_some_and(|s| s.contains("of heap 0, ")) && space.what_is(at + len).is_none_or(|s| !s.contains("of heap 0, ")));
+        assert!(space.whereabouts().contains(&format!("; heaps at {at:#x} to {:#x}", at + len)));
         println!("{}", space.line());
     }
 
