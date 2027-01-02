@@ -77,6 +77,8 @@ const VEH_COMP_TAGS: usize = 0x0d;
 const VEH_TAGS_BITSET_OFF: u64 = 0x680;
 const VEH_TAG_MGR: usize = 0x0856_6280;
 const VEH_TAG_WHEELCHAIR: u32 = 0xb9c8_d333;
+/// On the drones, whose type is a helicopter's.
+const VEH_TAG_DRONE: u32 = 0xbee6_6aeb;
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -995,6 +997,13 @@ pub(crate) unsafe fn drives(base: usize) -> bool {
         let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
         is_driver_of(base, vehicle, player) && !is_wheelchair_veh(base, vehicle)
     }
+}
+
+/// Whether the vehicle the player is in is a drone.
+pub(crate) fn in_a_drone() -> bool {
+    let base = IMAGE.load(Ordering::Acquire);
+    // SAFETY: `IMAGE` is set only for the image of build b99f876b; the vehicle and its tags are checked before they are read through.
+    base != 0 && unsafe { players_vehicle(base).is_some_and(|(_, handle)| veh_has_tag(base, handle, VEH_TAG_DRONE)) }
 }
 
 /// Whether the vehicle the player is in has a gearbox, by its model's type: a car, a quad, a motorbike, and what is not known.

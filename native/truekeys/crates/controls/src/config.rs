@@ -938,6 +938,17 @@ impl Config {
     }
 
     /// Whether the file has a section `name`.
+    /// The actions for up and down that [drone] itself has keys for.
+    pub fn drone_lifts(&self) -> [Option<usize>; 2] {
+        ["VEH_FLY_THROTTLE_UP", "VEH_FLY_THROTTLE_DOWN"].map(|name| {
+            let section = self.index("drone")?;
+            self.sections[section].binds.iter().flat_map(|(_, targets)| targets).find_map(|t| match &t.what {
+                What::Action(n, id, _) if n == name => *id,
+                _ => None,
+            })
+        })
+    }
+
     pub fn has_section(&self, name: &str) -> bool {
         self.index(name).is_some()
     }
@@ -1291,6 +1302,30 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     }
 
     #[test]
+    fn a_drone_has_its_own_up_and_down() {
+        let (mut c, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        let names = |c: &Config, state| c.chain(state, false).into_iter().map(|i| c.sections[i].name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&c, "drone"), ["drone", "heli", "vehicle", "common"]);
+        let of = |c: &Config, key| c.lookup(&c.chain("drone", false), key_code(key).unwrap()).map(<[Target]>::to_vec).unwrap();
+        // The camera turns it: the right stick's keys are not taken from it.
+        for (key, action) in [("Space", "VEH_FLY_THROTTLE_UP"), ("LShift", "VEH_FLY_THROTTLE_DOWN"), ("W", "VEH_FLY_PITCH_UD"), ("A", "VEH_FLY_ROLL_LR"), ("J", "LOOK_LR"), ("L", "LOOK_LR")] {
+            assert!(of(&c, key).iter().any(|t| matches!(&t.what, What::Action(n, ..) if n == action)), "{key}");
+        }
+        // Not known to the game yet, then known.
+        assert_eq!(c.drone_lifts(), [None; 2]);
+        for (_, targets) in c.sections.iter_mut().flat_map(|s| &mut s.binds) {
+            for t in targets {
+                if let What::Action(n, id, _) = &mut t.what {
+                    *id = match n.as_str() { "VEH_FLY_THROTTLE_UP" => Some(1), "VEH_FLY_THROTTLE_DOWN" => Some(2), _ => None };
+                }
+            }
+        }
+        assert_eq!(c.drone_lifts(), [Some(1), Some(2)]);
+        // A player's file without such keys keeps the game's own.
+        assert_eq!(Config::parse("[drone : heli]\nW = @PITCH_DOWN\n").0.drone_lifts(), [None; 2]);
+    }
+
+    #[test]
     fn notes_bad_lines_and_keeps_the_rest() {
         let (c, notes) = Config::parse("[foot]\nW = MOVE_UD*x\nNotAKey = JUMP\nSpace = JUMP @nope\n");
         assert_eq!(notes.len(), 3, "{notes:?}");
@@ -1422,7 +1457,7 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     fn default_file_parses_cleanly() {
         let (c, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
         assert!(notes.is_empty(), "{notes:?}");
-        for state in ["foot", "car", "motorbike", "bicycle", "boat", "heli", "plane", "passenger", "menu"] {
+        for state in ["foot", "car", "motorbike", "bicycle", "boat", "heli", "drone", "plane", "passenger", "menu"] {
             assert!(!c.chain(state, false).is_empty(), "{state}");
         }
     }

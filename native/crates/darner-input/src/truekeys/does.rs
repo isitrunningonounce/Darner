@@ -150,6 +150,7 @@ fn places_of(section: &str) -> u8 {
         "vehicle" | "car" | "motorbike" | "bicycle" | "boat" | "passenger" => WHEEL | EVERYWHERE,
         "heli" | "plane" => AIR | EVERYWHERE,
         "menu" | "map" => MENUS | EVERYWHERE,
+        // (A drone's as well: beside the helicopter's they would say two things of one key in the air.)
         _ => 0,
     }
 }

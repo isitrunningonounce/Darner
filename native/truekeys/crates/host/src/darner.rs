@@ -56,6 +56,19 @@ pub fn pads_behind_windows() -> bool {
     HELD_OUT.load(Ordering::Acquire) != 0 && !held_out()
 }
 
+static DRONE: AtomicUsize = AtomicUsize::new(0);
+
+/// Who knows whether the vehicle the player is in is a drone, which is a helicopter by its kind. Asked on the game's input thread.
+pub fn ask_for_drones(of: fn() -> bool) {
+    DRONE.store(of as usize, Ordering::Release);
+}
+
+pub fn in_a_drone() -> bool {
+    let f = DRONE.load(Ordering::Acquire);
+    // SAFETY: only ever a `fn() -> bool` ([`ask_for_drones`]).
+    f != 0 && unsafe { core::mem::transmute::<usize, fn() -> bool>(f)() }
+}
+
 pub fn says(line: &str) {
     let f = SAYS.load(Ordering::Acquire);
     if f != 0 {

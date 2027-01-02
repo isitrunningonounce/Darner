@@ -211,6 +211,7 @@ unsafe fn player_state(base: usize, cfg: &Config) -> &'static str {
         Some("motorbike") => "motorbike",
         Some("bicycle") => "bicycle",
         Some("boat") => "boat",
+        Some("heli") if cfg.has_section("drone") && truekeys_host::darner::in_a_drone() => "drone",
         Some("heli") => "heli",
         Some("plane") => "plane",
         _ => "vehicle",

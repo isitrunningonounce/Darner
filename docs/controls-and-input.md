@@ -10,6 +10,8 @@ Turn on **Mouse & keyboard** in **F1 → Controls** or use a KBM launcher. Fresh
 
 Started as Native (the default), the keyboard and mouse are played with **TrueKeys** by FiveNine: each key does the game's own action for what you are doing, prompts show your keys, and the mouse turns the camera directly. The keys and options are in `%LOCALAPPDATA%\darner\truekeys.ini`; a saved change counts within a second, only lines under `[native]` need a new start. A file made by a version up to v2026.12.24.04 gets one line at the next start, without which its nitro key did nothing, and one made up to v2026.12.25.01 gets I J K L as the pad's right stick in stores and on screens, if those keys are free. In the games on arcade machines and consoles they are that stick too (aiming, turning); a file whose I J K L lines are unchanged gets that by itself. A `truekeys.ini` beside the game is taken over the first time. Mouse sensitivity, up and down swapped and the camera in vehicles are also in **F1 → Controls**.
 
+A drone has keys of its own there (`[drone]`): `W` `A` `S` `D` fly it, `Space` and the left `Shift` are up and down, and the mouse or `J` and `L` turn it. A file whose helicopter keys were changed keeps those for drones too.
+
 **F1 → Keyboard/Mouse** shows TrueKeys' keys on a keyboard and a mouse (native program only). **F1 → Controls → Key bindings** beside it has only what is on no key yet, and **Reset keys and mouse**; the search finds the row of every key:
 
 - Keys that do something and can be changed are cyan, keys that do something and stay as they are (the left and right mouse button, the wheel, `Esc`, `F7`) are grey, and free keys are dark. The letters are those of your keyboard's layout.

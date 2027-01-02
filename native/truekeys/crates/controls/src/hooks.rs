@@ -236,6 +236,14 @@ pub static MUTED_WHEEL: AtomicUsize = AtomicUsize::new(0);
 /// Crouching, while its key is the weapon wheel's for dropping.
 pub static MUTED_DUCK: AtomicUsize = AtomicUsize::new(0);
 
+/// Flying a drone, up and down: what the plug-in says is all the game sees of them, whatever its own keys do.
+pub static OURS_ALONE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
+#[inline]
+fn ours_alone(state: usize) -> bool {
+    OURS_ALONE.iter().any(|one| state == one.load(Ordering::Relaxed))
+}
+
 #[inline]
 fn muted(state: usize) -> bool {
     [&MUTED_HOLSTER, &MUTED_WHEEL, &MUTED_DUCK].iter().any(|one| state == one.load(Ordering::Relaxed))
@@ -298,6 +306,7 @@ unsafe fn row(count: u32, rows: *const Row, index: u32, state: *const u8, counte
     if muted(state as usize) {
         return &IDLE_ROW;
     }
+    let original: *const Row = if ours_alone(state as usize) { &IDLE_ROW } else { original };
     minigame_seen(state as usize);
     if core::ptr::eq(counter, &READ_NOW) {
         // The step, when the pad update doesn't run it (a cheap count first: reads are many).
@@ -406,7 +415,7 @@ unsafe extern "system" fn digital_press(action: *const u8) -> bool {
     }
     let base = BASE.load(Ordering::Relaxed);
     let native: unsafe extern "system" fn(*const u8) -> bool = core::mem::transmute(base + DIGITAL_PRESS as usize);
-    if native(action) {
+    if native(action) && (action.is_null() || !ours_alone(action as usize + 0xD0)) {
         if !action.is_null() {
             learn::hit(action as usize + 0xD0);
             // A pressure action with the meter at (about) zero: let go, so raising the meter again

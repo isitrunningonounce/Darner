@@ -123,6 +123,11 @@ fn begin(game: &Path) -> std::io::Result<()> {
             tracing::info!(file = %file.display(), "keyboard and mouse: I J K L are the right stick everywhere now");
         }
         let now = sticks.or(now);
+        let drones = droning(now.as_ref().unwrap_or(&theirs));
+        if drones.is_some() {
+            tracing::info!(file = %file.display(), "keyboard and mouse: a drone has keys of its own now ([drone]): W A S D fly it, Space and LShift are up and down");
+        }
+        let now = drones.or(now);
         let back = pressed(now.as_ref().unwrap_or(&theirs)).map(|(text, keys)| {
             let keys = keys.join(", ");
             tracing::info!(file = %file.display(), "keyboard and mouse: other lines press {keys}, which [native] did not have: put back");
@@ -321,6 +326,19 @@ fn playing(text: &str) -> Option<String> {
         .collect();
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
     changed.then(|| lines.join(end) + end)
+}
+
+/// A file made before the usual one had it, with the keys for a drone. `None`: it has them, or a helicopter's are not the usual ones, and then the
+/// player flies a drone with keys of their own.
+fn droning(text: &str) -> Option<String> {
+    let of = |text: &str, section: &str| -> BTreeMap<String, String> { lines_of(text).into_iter().filter(|((s, _), _)| s.split(':').next().is_some_and(|s| s.trim() == section)).map(|((_, key), what)| (key, what)).collect() };
+    if text.lines().any(|line| line.trim_start().to_ascii_lowercase().starts_with("[drone")) || of(text, "heli") != of(USUAL, "heli") {
+        return None;
+    }
+    let usual: Vec<&str> = USUAL.lines().skip_while(|line| !line.starts_with("[drone")).take_while(|line| !line.trim().is_empty()).collect();
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let new = ["", "# A drone, put in by Darner: it turns with the camera (the mouse, J / L)."].into_iter().chain(usual);
+    Some(text.lines().chain(new).collect::<Vec<_>>().join(end) + end)
 }
 
 /// A file made before the usual one had them, with I J K L as the whole right stick wherever something asks for it, not on foot alone. `None`: they are
@@ -614,6 +632,7 @@ pub(crate) unsafe fn install(base: usize, game: &Path) {
     let Some(folder) = folder() else { return };
     crate::mouselook::watched_elsewhere(base);
     truekeys_controls::darner_camera::tell_of_camera(&CAMERA);
+    truekeys_controls::darner_camera::ask_for_drones(crate::vehicle::in_a_drone);
     let folder = folder.as_os_str().encode_wide().chain([u16::from(b'\\')]).collect();
     // SAFETY: the caller's promise.
     let began = unsafe { truekeys_runtime::truekeys_start(base, folder, held_out, |line| tracing::info!("TrueKeys: {}", line.trim_end())) };
@@ -924,6 +943,18 @@ mod tests {
         // One from before all of them gets there in the same start.
         let first: String = before.lines().filter(|l| !l.contains("SCRIPT_RIGHT_AXIS_")).map(|l| format!("{l}\n")).collect();
         assert!(sticking(&turning(&first).unwrap()).is_some_and(|text| lines_of(&text) == lines_of(&before_photo())));
+    }
+
+    #[test]
+    fn a_file_from_before_gets_keys_for_a_drone() {
+        let mut drone = false;
+        let before: String = USUAL.lines().filter(|l| { if l.starts_with('[') { drone = l.starts_with("[drone"); } !drone }).map(|l| format!("{l}\r\n")).collect();
+        let after = droning(&before).expect("they are put in");
+        assert!(lines_of(&after) == lines_of(USUAL) && !after.replace("\r\n", "").contains('\n'));
+        assert_eq!((droning(&after), droning(USUAL)), (None, None));
+        // Who flies helicopters with keys of their own is left alone.
+        assert_eq!(droning(&before.replace("Num8 = @PITCH_DOWN", "W = @PITCH_DOWN")), None);
+        assert_eq!(droning("[foot]\nW = MOVE_UP_ONLY\n"), None);
     }
 
     #[test]

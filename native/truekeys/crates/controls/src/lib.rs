@@ -1006,6 +1006,7 @@ mod game {
             Some("motorbike") => "motorbike",
             Some("bicycle") => "bicycle",
             Some("boat") => "boat",
+            Some("heli") if cfg.has_section("drone") && host::darner::in_a_drone() => "drone",
             Some("heli") => "heli",
             Some("plane") => "plane",
             _ => "vehicle",
@@ -2759,6 +2760,10 @@ mod game {
             k.wheel_key_ms = now;
         }
         runtime::set_wheel_open(wheel_key);
+        let lifts = if state == "drone" && !pad_mode { k.cfg.drone_lifts() } else { [None; 2] };
+        for (ours, id) in hooks::OURS_ALONE.iter().zip(lifts) {
+            ours.store(id.map_or(0, state_for), Ordering::Relaxed);
+        }
         let no_duck = k.wheel_duck.step(&k.cfg, wheel_key, &held, now);
         hooks::MUTED_DUCK.store(if no_duck { state_for(crate::wheel_duck::DUCK) } else { 0 }, Ordering::Relaxed);
         let aim = aim && !wheel_key;

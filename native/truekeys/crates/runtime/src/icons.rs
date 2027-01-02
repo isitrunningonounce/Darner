@@ -114,6 +114,7 @@ pub const BUTTONS: &[(u32, Pad, &str)] = &[
 pub fn primary(state: &str, button: &str) -> &'static [&'static str] {
     let family = match state {
         "foot" | "menu" | "heli" | "plane" | "bicycle" => state,
+        "drone" => "heli",
         _ => "vehicle",
     };
     match (family, button) {
