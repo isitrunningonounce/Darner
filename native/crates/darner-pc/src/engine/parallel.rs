@@ -200,11 +200,15 @@ pub(super) fn asked() -> bool {
         let variable = std::env::var("DARNER_PARALLEL_COMPUTE").ok().filter(|_| !crate::render::vipt::holds());
         let said = said(variable.as_deref(), crate::settings::async_compute());
         let fits = crate::render::card_is_nvidias() && crate::render::rays();
-        let on = is_for(said, fits, crate::render::limit::of(crate::render::card_memory()));
+        let memory = crate::render::limit::of(crate::render::card_memory());
+        let on = is_for(said, fits, memory);
         if !on && said == Some(true) {
             tracing::info!("parallel compute: only on NVIDIA's cards and with ray tracing, so it stays off");
         } else if !on && said == Some(false) && fits {
             tracing::info!("parallel compute: off, as the settings say");
+        } else if said.is_none() {
+            // (So that a player's log tells whether the row on Off changes anything.)
+            tracing::info!("parallel compute: {} by default, NVIDIA's card with ray tracing: {fits}, {} MiB", if on { "on" } else { "off" }, memory >> 20);
         }
         on
     })
