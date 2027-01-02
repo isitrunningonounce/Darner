@@ -64,7 +64,7 @@ fn speed_seen(looks: &[Look]) {
                 "the card itself: its way to the PC is at the slowest speed while it works (PCIe 1): everything a frame sends to it takes many times as long. \
                  Shut the PC down, take it off the mains for a minute and start it again; if it stays so, the card, its slot or a riser needs a look"
             );
-            crate::panels::notice("Graphics card", "Its link to the PC runs at the slowest speed (PCIe 1), so the game is slow. Shut the PC down fully, then start it again.");
+            crate::panels::notice_said(crate::panels::Said::new("notice.card"), crate::panels::Said::new("notice.card.link"));
         });
     }
 }
