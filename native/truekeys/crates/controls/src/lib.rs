@@ -69,6 +69,7 @@ mod phone_call;
 mod phone_hud;
 mod phone_navigation;
 mod viewfinder;
+mod wheel_duck;
 mod tap_hold;
 #[cfg_attr(test, allow(dead_code))]
 mod vodka;
@@ -790,6 +791,7 @@ mod game {
         /// When the weapon wheel's key was last held; a blocked wheel step was logged.
         wheel_key_ms: u64,
         viewfinder: crate::viewfinder::Viewfinder,
+        wheel_duck: crate::wheel_duck::WheelDuck,
         wheel_ui_noted: bool,
         /// Keys hold the right stick (`pad:RS_*`).
         rstick_keys: bool,
@@ -2756,6 +2758,8 @@ mod game {
             k.wheel_key_ms = now;
         }
         runtime::set_wheel_open(wheel_key);
+        let no_duck = k.wheel_duck.step(&k.cfg, wheel_key, &held, now);
+        hooks::MUTED_DUCK.store(if no_duck { state_for(crate::wheel_duck::DUCK) } else { 0 }, Ordering::Relaxed);
         let aim = aim && !wheel_key;
         // `layer:` sections: from toggles that are on, then from held keys.
         let mut layers: Vec<String> = Vec::new();
@@ -4482,6 +4486,7 @@ mod game {
                 phone_navigation: Default::default(),
                 wheel_key_ms: 0,
                 viewfinder: Default::default(),
+                wheel_duck: Default::default(),
                 wheel_ui_noted: false,
                 rstick_keys: false,
                 dev: crate::devtools::Dev::new(),
