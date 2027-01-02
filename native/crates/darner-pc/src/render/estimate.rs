@@ -871,6 +871,9 @@ impl Recorder {
             list.SetGraphicsRootUnorderedAccessView(3, p.cells.GetGPUVirtualAddress());
             list.SetGraphicsRootUnorderedAccessView(4, p.points.GetGPUVirtualAddress());
             list.OMSetRenderTargets(1, Some(&handle), false, None);
+            if std::mem::take(&mut self.fixed.vrs_rate) != 0 {
+                list.RSSetShadingRate(D3D12_SHADING_RATE_1X1, None);
+            }
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             list.DrawInstanced(3, 1, 0, 0);
         }

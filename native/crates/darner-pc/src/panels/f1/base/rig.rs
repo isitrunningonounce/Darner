@@ -959,9 +959,9 @@ pub fn summary(rec: &Recommendation) -> String {
 }
 
 /// The same as one short line for F1's box, without the reasons:
-/// "Preset low for 7.2 GB video memory, RTX 20 series".
+/// "Preset Low for 7.2 GB video memory, RTX 20 series".
 pub fn short_summary(rec: &Recommendation) -> String {
-    let preset = i18n::text(&format!("look.auto.preset.{}", rec.preset)).to_owned();
+    let preset = i18n::text(&format!("look.start.picture_preset.{}", rec.preset)).to_owned();
     let memory = gb(rec.budget_mb);
     match rec.rtx_series {
         Some(series) => i18n::format("look.auto.summary_rtx", &[&preset, &memory, &series]),
@@ -1178,7 +1178,6 @@ pub(crate) fn monitor() -> Option<Monitor> {
     (ok && mode.dmPelsHeight > 0).then_some(Monitor { width: mode.dmPelsWidth, height: mode.dmPelsHeight, refresh_hz: mode.dmDisplayFrequency })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1186,8 +1185,8 @@ mod tests {
     #[test]
     fn every_preset_has_its_name_in_the_catalog() {
         for preset in ["ultra", "low", "medium", "high", "veryhigh", "max", "custom"] {
-            let key = format!("look.auto.preset.{preset}");
-            assert_eq!(i18n::in_english(|| i18n::lookup(&key)), Some(preset), "{key}");
+            let key = format!("look.start.picture_preset.{preset}");
+            assert!(i18n::lookup(&key).is_some(), "{key}");
         }
     }
 }
