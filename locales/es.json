@@ -843,6 +843,7 @@
         "look.search.hint": "/  Buscar en todos los ajustes",
         "look.search.found": "{0} filas coinciden con \"{1}\"",
         "look.search.key": "Buscar",
+        "look.tag.changed": "Cambiado",
         "look.tag.untested": "Sin probar",
         "look.tag.no_frames": "No funciona",
         "look.tag.restart": "Reinicio",

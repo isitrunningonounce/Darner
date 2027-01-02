@@ -841,6 +841,7 @@
         "look.search.hint": "/  Buscar em todas as configurações",
         "look.search.found": "{0} opções encontradas para \"{1}\"",
         "look.search.key": "Buscar",
+        "look.tag.changed": "Alterado",
         "look.tag.untested": "Não testado",
         "look.tag.no_frames": "Inativa",
         "look.tag.restart": "Reinício",

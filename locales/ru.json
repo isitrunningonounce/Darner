@@ -838,6 +838,7 @@
     "look.search.hint": "/  Поиск по всем настройкам",
     "look.search.found": "Совпадений с \"{1}\": {0}",
     "look.search.key": "Поиск",
+    "look.tag.changed": "Изменено",
     "look.tag.untested": "Не проверено",
     "look.tag.no_frames": "Не работает",
     "look.tag.restart": "Перезапуск",

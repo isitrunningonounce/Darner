@@ -842,6 +842,7 @@
         "look.search.hint": "/  Cerca in tutte le impostazioni",
         "look.search.found": "{0} righe corrispondono a \"{1}\"",
         "look.search.key": "Cerca",
+        "look.tag.changed": "Modificato",
         "look.tag.untested": "Non testata",
         "look.tag.no_frames": "Non attiva",
         "look.tag.restart": "Riavvio",

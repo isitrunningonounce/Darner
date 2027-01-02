@@ -832,6 +832,7 @@
         "look.search.hint": "/  Hledat ve všech nastaveních",
         "look.search.found": "Řádky odpovídající \"{1}\": {0}",
         "look.search.key": "Hledat",
+        "look.tag.changed": "Změněno",
         "look.tag.untested": "Netestováno",
         "look.tag.no_frames": "Neběží",
         "look.tag.restart": "Restart",

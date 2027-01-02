@@ -845,6 +845,7 @@
         "look.search.hint": "/  搜索所有设置",
         "look.search.found": "{0} 项匹配“{1}”",
         "look.search.key": "搜索",
+        "look.tag.changed": "已更改",
         "look.tag.untested": "未测试",
         "look.tag.no_frames": "未运行",
         "look.tag.restart": "需重启",

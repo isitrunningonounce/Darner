@@ -845,6 +845,7 @@
         "look.search.hint": "/  Chercher dans tous les réglages",
         "look.search.found": "{0} lignes correspondent à « {1} »",
         "look.search.key": "Chercher",
+        "look.tag.changed": "Modifié",
         "look.tag.untested": "Non testé",
         "look.tag.no_frames": "Inactif",
         "look.tag.restart": "Redémarrage",

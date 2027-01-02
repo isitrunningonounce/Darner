@@ -2271,6 +2271,31 @@ fn t(key: &str) -> &str {
     crate::panels::f1::base::core::i18n::text(key)
 }
 
+/// Of a row of Darner's own that is either off or on: which of the two it is without a value in the file. Such a row is a switch, with a value or not.
+/// (A row of the game's own has a third state, whatever the game has there.)
+fn switch_default(def: &crate::panels::f1::base::settings::Setting) -> Option<bool> {
+    let [off, on] = def.choices else { return None };
+    match def.target.layer_default() {
+        Some(usual @ ("off" | "on")) if off.text == "off" && on.text == "on" => Some(usual == "on"),
+        _ => None,
+    }
+}
+
+/// What the other side of the switch is in the file: nothing where that is the default.
+fn switched(wanted: Option<usize>, default: bool) -> Option<usize> {
+    let to = !wanted.map_or(default, |i| i == 1);
+    (to != default).then_some(usize::from(to))
+}
+
+/// Whether a row's value is another than `before`; both as [`values_of`] counts.
+fn is_other(s: &State, item: Item, before: usize, now: usize) -> bool {
+    let plain = |at: usize| match item {
+        Item::Opt(o) if at == 0 => switch_default(s.opts[o].def).map_or(0, |on| usize::from(on) + 1),
+        _ => at,
+    };
+    plain(before) != plain(now)
+}
+
 /// How many values a row has and the index of the one it has, in the order
 /// the help lists them; none for a row whose value is not chosen here.
 fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
@@ -3038,6 +3063,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     } else if act & CONFIRM != 0
         && let Some((n, now)) = list.get(at).and_then(|i| values_of(s, i))
         && n > 2
+        && !matches!(list.get(at), Some(&Item::Opt(o)) if switch_default(s.opts[o].def).is_some())
     {
         s.menu.look.choosing = Some(now);
     } else if act & (LEFT | RIGHT | CONFIRM | RESET) != 0 {
@@ -3302,6 +3328,10 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             Some(&Item::Opt(o)) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
                 Some(var) => s.menu.note = Some(crate::panels::f1::base::core::i18n::format("menu.note.fixed_by_env", &[&var])),
                 None if act & RESET != 0 => menu::change(s, o, None),
+                None if let Some(default) = switch_default(s.opts[o].def) => {
+                    let to = switched(s.opts[o].wanted, default);
+                    menu::change(s, o, to);
+                }
                 None => {
                     let count = s.opts[o].def.choices.len() + 1;
                     let now = menu::index(s.opts[o].wanted);
@@ -3778,8 +3808,9 @@ fn view(s: &State) -> View {
                                 .chain((0..opt.def.choices.len()).map(|i| opt.display_text(Some(i))))
                                 .collect();
                             let texts: Vec<&str> = opt.def.choices.iter().map(|c| c.text).collect();
-                            let control = match opt.wanted {
-                                Some(i) if texts == ["off", "on"] => Control::Switch(i == 1),
+                            let control = match (opt.wanted, switch_default(opt.def)) {
+                                (Some(i), _) if texts == ["off", "on"] => Control::Switch(i == 1),
+                                (None, Some(on)) => Control::Switch(on),
                                 _ => Control::Choice,
                             };
                             let pending = opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_))
@@ -4278,9 +4309,11 @@ fn view(s: &State) -> View {
         if matches!(lines.get(line), Some(Line::Row { pending: true, .. })) {
             row.push((upper(t("look.tag.restart"), chinese), dmenu::Mark::Warn));
         }
-        if s.menu.look.studio.initial.iter().find(|(i,_)|*i==item)
-            .is_some_and(|val| !s.menu.look.studio.last.contains(val)) {
-            row.push(("Changed".into(),dmenu::Mark::Info));
+        let value = |snapshot: &[(Item, usize)]| snapshot.iter().find(|(i, _)| *i == item).map(|&(_, at)| at);
+        if let Some(before) = value(&s.menu.look.studio.initial)
+            && value(&s.menu.look.studio.last).is_none_or(|now| is_other(s, item, before, now))
+        {
+            row.push((t("look.tag.changed").to_owned(), dmenu::Mark::Info));
         }
         if let Item::Opt(o)=item {
             let impact=match s.opts[o].def.key {
@@ -4993,5 +5026,24 @@ mod memory_tests {
     fn what_stays_for_later_does_not_fill_the_card() {
         assert!(memory_full(95, 100, 0) && !memory_full(95, 100, 10) && !memory_full(80, 100, 0));
         assert!(!memory_full(5, 0, 0) && !memory_full(5, 100, 10));
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::{switch_default, switched};
+    use crate::panels::f1::base::settings::SETTINGS;
+
+    #[test]
+    fn a_switch_has_two_sides_and_is_one_without_a_value_too() {
+        let of = |key: &str| switch_default(SETTINGS.iter().find(|row| row.key == key).unwrap());
+        for key in ["first_person", "first_person_prompt", "stay_under_screen", "sharper_textures"] {
+            assert_eq!(of(key), Some(false), "{key}");
+        }
+        // (The game's own default is not known here, and these have more than two.)
+        assert!(["motion_blur", "frame_generation", "reflex"].iter().all(|key| of(key).is_none()));
+        // Off, on and off again: nothing stays in the file. An off that is there goes on, too.
+        assert_eq!((switched(None, false), switched(Some(1), false), switched(Some(0), false)), (Some(1), None, Some(1)));
+        assert_eq!((switched(None, true), switched(Some(0), true), switched(Some(1), true)), (Some(0), None, Some(0)));
     }
 }

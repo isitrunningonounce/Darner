@@ -844,6 +844,7 @@
         "look.search.hint": "/  搜尋所有設定",
         "look.search.found": "{0} 項符合「{1}」",
         "look.search.key": "搜尋",
+        "look.tag.changed": "已變更",
         "look.tag.untested": "未測試",
         "look.tag.no_frames": "未執行",
         "look.tag.restart": "需重新啟動",

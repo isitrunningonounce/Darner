@@ -842,6 +842,7 @@
         "look.search.hint": "/  Tüm ayarlarda ara",
         "look.search.found": "\"{1}\" ile eşleşen {0} satır",
         "look.search.key": "Ara",
+        "look.tag.changed": "Değiştirildi",
         "look.tag.untested": "Denenmedi",
         "look.tag.no_frames": "Çalışmıyor",
         "look.tag.restart": "Yeniden başlat",

@@ -845,6 +845,7 @@
         "look.search.hint": "/  Alle Einstellungen durchsuchen",
         "look.search.found": "{0} Zeilen passen zu \"{1}\"",
         "look.search.key": "Suche",
+        "look.tag.changed": "Geändert",
         "look.tag.untested": "Ungetestet",
         "look.tag.no_frames": "Läuft nicht",
         "look.tag.restart": "Neustart",

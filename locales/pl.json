@@ -841,6 +841,7 @@
         "look.search.hint": "/  Szukaj we wszystkich ustawieniach",
         "look.search.found": "{0} wierszy pasuje do \"{1}\"",
         "look.search.key": "Szukaj",
+        "look.tag.changed": "Zmieniono",
         "look.tag.untested": "Nieprzetestowane",
         "look.tag.no_frames": "Nie działa",
         "look.tag.restart": "Restart",

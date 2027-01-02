@@ -878,6 +878,7 @@
         "look.search.hint": "/  Search every setting",
         "look.search.found": "{0} rows match \"{1}\"",
         "look.search.key": "Search",
+        "look.tag.changed": "Changed",
         "look.tag.untested": "Untested",
         "look.tag.no_frames": "Not running",
         "look.tag.restart": "Restart",
