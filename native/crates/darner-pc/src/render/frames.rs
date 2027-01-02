@@ -2,7 +2,7 @@
 //! is drawn yet, and how fast they are shown.
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use windows::Win32::System::Threading::{WaitOnAddress, WakeByAddressAll};
@@ -32,11 +32,62 @@ pub(crate) fn most() -> Option<u32> {
     [asked(), for_screen(), super::behind::most()].into_iter().flatten().min()
 }
 
-/// The player's own limit, if there is one. Nothing may let more frames through than that, in a menu either: the engine's clock goes on by at least one
-/// frame of its own limit each time, so at twice as many the pause menu and the map run at twice their speed (issue 1416).
+/// The player's own limit, if there is one, or what a menu has instead ([`menu`]). Nothing else may let more frames through than that: the engine's clock
+/// goes on by at least one frame of its own limit each time, so at twice as many the pause menu and the map run at twice their speed (issue 1416).
 fn asked() -> Option<u32> {
-    Some(MOST.load(Relaxed)).filter(|&n| n > 0)
+    Some(MOST.load(Relaxed)).filter(|&n| n > 0).map(|n| n.max(IN_MENU.load(Relaxed)))
 }
+
+/// The limit of the menu that is open, and the engine's clock knows it; nought: none of its own.
+static IN_MENU: AtomicU32 = AtomicU32::new(0);
+
+/// The limit while the game is paused, of one that has `made` pictures to each frame in the world. No generator makes any of a menu, so a low limit
+/// is all one sees there: it may have as many frames as are shown in the world, though not more than [`SMOOTH`] for that.
+fn in_menu(most: u32, made: u32) -> u32 {
+    const SMOOTH: u32 = 60;
+    most.max(most.saturating_mul(made + 1).min(SMOOTH))
+}
+
+/// The limit and the least step of the engine's clock go together. `step`: that, in seconds (the engine writes it only when it takes over settings, from
+/// their limit); `own`: the player's limit; `to`: the menu's. The step is made smaller before there are more frames, and put back after: a smaller one
+/// changes nothing for fewer frames. What is asked for now ([`asked`]) is left in `now`.
+fn menu(step: &mut f32, own: u32, to: u32, now: &AtomicU32) {
+    if own > 0 && to > own {
+        *step = 1.0 / to as f32;
+        now.store(to, Relaxed);
+    } else if now.swap(0, Relaxed) > 0 && own > 0 {
+        *step = 1.0 / own as f32;
+    }
+}
+
+/// With each frame: whether a menu is open that is to be as smooth as the world is with generated pictures. `DARNER_MENU_RATE=0`: never.
+fn menus() {
+    const LEAST_STEP: usize = 0x684_9844;
+    static MAY: LazyLock<bool> = LazyLock::new(|| std::env::var("DARNER_MENU_RATE").map_or(true, |v| v.trim() != "0"));
+    let own = MOST.load(Relaxed);
+    // (What is made to each frame is asked first: without any the menu is nothing special.)
+    let made = if *MAY && own > 0 { super::generate::wanted().unwrap_or(0) } else { 0 };
+    let to = if made > 0 && darner_input::paused() { in_menu(own, made) } else { own };
+    if to <= own && IN_MENU.load(Relaxed) == 0 {
+        return;
+    }
+    let Some(base) = super::hooks::base() else { return };
+    let before = IN_MENU.load(Relaxed);
+    let at = (base + LEAST_STEP) as *mut f32;
+    // SAFETY: a number of the running game's data, whole in one write, which the engine reads once a frame (+0x2226040, +0x2226854) and writes only when it
+    // takes over settings (+0x22435ea).
+    unsafe {
+        let mut step = at.read_volatile();
+        menu(&mut step, own, to, &IN_MENU);
+        at.write_volatile(step);
+    }
+    let after = IN_MENU.load(Relaxed);
+    if before != after && !SAID_MENU.swap(true, Relaxed) {
+        tracing::info!("render::frames: the pause menu and the map have up to {after} frames a second, where the player's limit is {own}");
+    }
+}
+
+static SAID_MENU: AtomicBool = AtomicBool::new(false);
 
 /// How many pictures the window's screen shows a second; nought: not known.
 static SCREEN: AtomicU32 = AtomicU32::new(0);
@@ -83,6 +134,8 @@ fn held() -> String {
             "another window is in front"
         } else if screen_holds() {
             "to stay under the screen's rate"
+        } else if IN_MENU.load(Relaxed) > 0 {
+            "a menu with the player's limit"
         } else {
             "the player's limit"
         };
@@ -128,6 +181,7 @@ pub fn world_drawn() -> bool {
 
 /// A frame begins: its number.
 pub(super) fn begins(_: Duration) -> u64 {
+    menus();
     BEGUN.fetch_add(1, Relaxed) + 1
 }
 
@@ -473,6 +527,29 @@ mod tests {
         let said: Vec<_> = [5140, 5200, 5310].into_iter().chain((7..=100).map(|i| 5010 + i * 50)).filter_map(|ms| one(&mut rate, at(ms))).collect();
         assert_eq!(said, [("19.6 fps, 51.1 ms a frame, the longest 110.0 ms, 1 long".to_owned(), 98, 490)]);
         assert_eq!(one(&mut rate, at(17000)), Some(("0.1 fps, 6990.0 ms a frame, the longest 6990.0 ms, 1 long".to_owned(), 1, 5)));
+    }
+
+    #[test]
+    fn a_menu_is_as_smooth_as_the_world_and_the_engines_clock_knows() {
+        assert_eq!([(20, 1), (20, 2), (30, 1), (40, 1), (40, 3), (90, 1), (20, 0)].map(|(most, made)| in_menu(most, made)), [40, 60, 60, 60, 60, 90, 20]);
+        let (now, mut step) = (AtomicU32::new(0), 1.0 / 30.0);
+        let mut turn = |step: &mut f32, own, to| {
+            menu(step, own, to, &now);
+            (*step, now.load(Relaxed))
+        };
+        assert_eq!(turn(&mut step, 30, 30), (1.0 / 30.0, 0));
+        assert_eq!(turn(&mut step, 30, 60), (1.0 / 60.0, 60));
+        // The engine takes over settings meanwhile, with its own step.
+        step = 1.0 / 30.0;
+        assert_eq!(turn(&mut step, 30, 60), (1.0 / 60.0, 60));
+        // The menu closes, by then with another limit; afterwards the step is the engine's alone.
+        assert_eq!(turn(&mut step, 40, 40), (1.0 / 40.0, 0));
+        step = 0.5;
+        assert_eq!(turn(&mut step, 40, 40), (0.5, 0));
+        // No limit any more: the engine has written what it wants.
+        assert_eq!(turn(&mut step, 30, 60), (1.0 / 60.0, 60));
+        step = 0.001;
+        assert_eq!(turn(&mut step, 0, 0), (0.001, 0));
     }
 
     #[test]
