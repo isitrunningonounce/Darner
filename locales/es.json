@@ -7,6 +7,18 @@
         "es-419"
     ],
     "messages": {
+        "bench.fail.letters": "{0} has letters that cannot be handed on",
+        "bench.fail.no_data": "the game has no data folder yet",
+        "bench.fail.no_goal": "there is no such goal",
+        "bench.fail.no_parent": "the data folder is in no other",
+        "bench.fail.not_copy": "{0} is there, and no copy of ours",
+        "bench.fail.saving": "The game is still saving. Try again in a moment.",
+        "bench.head": "Benchmark",
+        "bench.run.not_reached": "{0} not reached: {1} fps",
+        "bench.run.reached": "{0} reached: {1} fps",
+        "bench.why.few_first": "the benchmark has too few frames of its first values",
+        "bench.why.few_picked": "the benchmark has too few frames of what it picked",
+        "bench.why.stuck": "step {0} did not end within {1} minutes",
         "card.refused.head": "{0} no es compatible",
         "card.refused.text": "Le falta algo que el juego necesita, así que dibuja {0}, lo que puede ser muy lento. Los ajustes no lo cambian. El log dice qué falta.",
         "compare.all": "{0} pruebas seguidas, unos {1} minutos. Deja el juego en marcha",

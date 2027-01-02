@@ -9,6 +9,18 @@
         "fr-LU"
     ],
     "messages": {
+        "bench.fail.letters": "{0} has letters that cannot be handed on",
+        "bench.fail.no_data": "the game has no data folder yet",
+        "bench.fail.no_goal": "there is no such goal",
+        "bench.fail.no_parent": "the data folder is in no other",
+        "bench.fail.not_copy": "{0} is there, and no copy of ours",
+        "bench.fail.saving": "The game is still saving. Try again in a moment.",
+        "bench.head": "Benchmark",
+        "bench.run.not_reached": "{0} not reached: {1} fps",
+        "bench.run.reached": "{0} reached: {1} fps",
+        "bench.why.few_first": "the benchmark has too few frames of its first values",
+        "bench.why.few_picked": "the benchmark has too few frames of what it picked",
+        "bench.why.stuck": "step {0} did not end within {1} minutes",
         "card.refused.head": "{0} n'est pas pris en charge",
         "card.refused.text": "Il lui manque quelque chose dont le jeu a besoin : {0} dessine à sa place, ce qui peut être très lent. Les réglages n'y changent rien. Le log dit ce qui manque.",
         "compare.all": "{0} tests à la suite, environ {1} minutes. Laissez le jeu tourner",
