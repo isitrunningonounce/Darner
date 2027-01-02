@@ -549,7 +549,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
                         s.menu.note = Some(tf(said::CLEARED, &[&t(&mouse::name_key(meta.key)), &file]));
                     }
                     Err(e) => {
-                        s.menu.note = Some(tf(said::CLEAR_FAILED, &[&t(&mouse::name_key(meta.key)), &e]));
+                        s.menu.note = Some(tf(said::CLEAR_FAILED, &[&t(&mouse::name_key(meta.key)), &super::why::why(&e)]));
                     }
                 }
             } else {
@@ -569,9 +569,9 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
                         s.menu.note = Some(if shared.is_empty() { note } else { tf(said::ALSO_ON, &[&note, &shared.join(", ")]) });
                     }
                     // (Nothing was changed.)
-                    Err(e) if mouse::of_truekeys(meta.key) => s.menu.note = Some(e),
+                    Err(e) if mouse::of_truekeys(meta.key) => s.menu.note = Some(super::why::why(e)),
                     Err(e) => {
-                        s.menu.note = Some(tf(said::NOT_SAVED, &[&t(&mouse::name_key(meta.key)), &e]));
+                        s.menu.note = Some(tf(said::NOT_SAVED, &[&t(&mouse::name_key(meta.key)), &super::why::why(&e)]));
                     }
                 }
             }
@@ -932,7 +932,7 @@ pub(super) fn show(s: &State) {
 
 /// Changes keyboard driving, which counts from the next start on.
 pub(super) fn set_keyboard_driving(s: &mut State, on: bool) {
-    s.menu.note = mouse::set_keyboard_driving(on).err().map(|e| e.to_string());
+    s.menu.note = mouse::set_keyboard_driving(on).err().map(super::why::why);
 }
 
 #[cfg(test)]

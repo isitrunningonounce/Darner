@@ -26,6 +26,7 @@ pub(super) mod textbox;
 mod tools;
 pub(crate) use tools::follow_monitor;
 mod trainer;
+mod why;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

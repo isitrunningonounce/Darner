@@ -465,7 +465,7 @@ fn save_current(s: &mut State) {
         }
         Err(e) => {
             tracing::info!("settings       menu: keybind preset not saved in {} ({e})", dir.display());
-            s.menu.note = Some(crate::panels::f1::base::core::i18n::format("look.keybinds.not_saved", &[&e]));
+            s.menu.note = Some(crate::panels::f1::base::core::i18n::format("look.keybinds.not_saved", &[&super::why::why(&e)]));
         }
     }
 }
@@ -488,7 +488,7 @@ fn load_named(s: &mut State, name: &str) {
             tracing::info!("settings       menu: keybind preset {name} loaded, layout {} ({})", profile.as_str(), path.display());
             crate::panels::f1::base::core::i18n::format("look.keybinds.loaded", &[&name, &preset.ignored])
         }
-        Err(e) => crate::panels::f1::base::core::i18n::format("look.mnk.not_saved", &[&e]),
+        Err(e) => crate::panels::f1::base::core::i18n::format("look.mnk.not_saved", &[&super::why::why(&e)]),
     });
 }
 
@@ -502,6 +502,6 @@ fn delete_named(s: &mut State, name: &str) {
             tracing::info!("settings       menu: keybind preset {name} moved to {}", to.display());
             crate::panels::f1::base::core::i18n::format("look.keybinds.deleted", &[&name, &to.display()])
         }
-        Err(e) => crate::panels::f1::base::core::i18n::format("look.keybinds.not_deleted", &[&e]),
+        Err(e) => crate::panels::f1::base::core::i18n::format("look.keybinds.not_deleted", &[&super::why::why(&e)]),
     });
 }
