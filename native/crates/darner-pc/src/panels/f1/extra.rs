@@ -1504,7 +1504,7 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     if let Some(went) = ours::set(o.key, value) {
         if let Err(why) = went {
             tracing::warn!("menu: {}: {why}", o.key);
-            s.menu.note = Some(name(why.leak()).to_owned());
+            s.menu.note = Some(name(super::base::ready::shown(why.leak())).to_owned());
         }
         return;
     }
