@@ -128,6 +128,11 @@ fn begin(game: &Path) -> std::io::Result<()> {
             tracing::info!(file = %file.display(), "keyboard and mouse: a drone has keys of its own now ([drone]): W A S D fly it, Space and LShift are up and down");
         }
         let now = drones.or(now);
+        let loots = looting(now.as_ref().unwrap_or(&theirs));
+        if loots.is_some() {
+            tracing::info!(file = %file.display(), "keyboard and mouse: Y on foot loots, talks and uses without picking up a weapon now");
+        }
+        let now = loots.or(now);
         let back = pressed(now.as_ref().unwrap_or(&theirs)).map(|(text, keys)| {
             let keys = keys.join(", ");
             tracing::info!(file = %file.display(), "keyboard and mouse: other lines press {keys}, which [native] did not have: put back");
@@ -339,6 +344,33 @@ fn droning(text: &str) -> Option<String> {
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let new = ["", "# A drone, put in by Darner: the mouse or J / L turn it."].into_iter().chain(usual);
     Some(text.lines().chain(new).collect::<Vec<_>>().join(end) + end)
+}
+
+/// A file made before the usual one had it, with a key on foot that loots and never picks up a weapon: a tap of E takes the weapon beside a body first,
+/// and E held lifts the body. `None`: E is not the usual one there, Y is the player's for something, or another key loots already.
+fn looting(text: &str) -> Option<String> {
+    let usual = USUAL.lines().find(|line| named(line, "Y").is_some_and(|what| what.starts_with("key:F22")))?;
+    let (its, ours) = (lines_of(text), lines_of(USUAL));
+    let on_foot = |key: &str| ("foot".to_owned(), key.to_owned());
+    let taken = |((section, key), what): (&(String, String), &String)| {
+        let section = section.split(':').next().unwrap_or("").trim();
+        ["foot", "common"].contains(&section) && (key == "y" || section == "foot" && key != "e" && what.contains("key:f22"))
+    };
+    if its.get(&on_foot("e")) != ours.get(&on_foot("e")) || its.iter().any(taken) {
+        return None;
+    }
+    let mut foot = false;
+    let at = text.lines().position(|line| {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if let Some(name) = line.strip_prefix('[') {
+            foot = name.split([']', ':']).next().unwrap_or("").trim().eq_ignore_ascii_case("foot");
+        }
+        foot && line.split_once('=').is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("E"))
+    })? + 1;
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.splice(at..at, ["# Loots, talks and uses without picking up a weapon, put in by Darner. (To have none: Y = with nothing behind it.)", usual]);
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    Some(lines.join(end) + end)
 }
 
 /// A file made before the usual one had them, with I J K L as the whole right stick wherever something asks for it, not on foot alone. `None`: they are
@@ -943,6 +975,20 @@ mod tests {
         // One from before all of them gets there in the same start.
         let first: String = before.lines().filter(|l| !l.contains("SCRIPT_RIGHT_AXIS_")).map(|l| format!("{l}\n")).collect();
         assert!(sticking(&turning(&first).unwrap()).is_some_and(|text| lines_of(&text) == lines_of(&before_photo())));
+    }
+
+    #[test]
+    fn a_file_from_before_gets_a_key_that_loots() {
+        let before: String = USUAL.lines().filter(|l| !l.starts_with("Y = key:F22")).map(|l| format!("{l}\r\n")).collect();
+        let after = looting(&before).expect("it is put in");
+        assert!(lines_of(&after) == lines_of(USUAL) && !after.replace("\r\n", "").contains('\n'));
+        assert_eq!((looting(&after), looting(USUAL)), (None, None));
+        // Who took it out, has Y for something, a key of their own that loots, or another E is left alone.
+        for own in ["Y =", "Y = PHONE", "F6 = key:F22", "E = key:F22"] {
+            assert_eq!(looting(&before.replace("[foot]\r\n", &format!("[foot]\r\n{own}\r\n"))), None, "{own}");
+        }
+        assert_eq!(looting(&before.replace("[common]\r\n", "[common]\r\nY = PHONE\r\n")), None);
+        assert_eq!(looting("[foot]\nW = MOVE_UP_ONLY\n"), None);
     }
 
     #[test]

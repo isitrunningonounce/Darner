@@ -12,6 +12,8 @@ Started as Native (the default), the keyboard and mouse are played with **TrueKe
 
 A drone has keys of its own there (`[drone]`): `W` `A` `S` `D` fly it, `Space` and the left `Shift` are up and down, and the mouse or `J` and `L` turn it. A file whose helicopter keys were changed keeps those for drones too.
 
+On foot `E` tapped picks up a weapon first, and `E` held lifts a body. `Y` loots, talks and uses, as the button of that name on a controller, and never picks up a weapon: next to a body with a weapon beside it, tap `Y`. Prompts for these show `Y`; `E` goes on doing them too. Darner puts the key into an older `truekeys.ini` at the start, unless `E` was changed there, `Y` has something to do on foot, or another key has `key:F22`. An empty line `Y =` under `[foot]` takes it out.
+
 **F1 → Keyboard/Mouse** shows TrueKeys' keys on a keyboard and a mouse (native program only). **F1 → Controls → Key bindings** beside it has only what is on no key yet, and **Reset keys and mouse**; the search finds the row of every key:
 
 - Keys that do something and can be changed are cyan, keys that do something and stay as they are (the left and right mouse button, the wheel, `Esc`, `F7`) are grey, and free keys are dark. The letters are those of your keyboard's layout.

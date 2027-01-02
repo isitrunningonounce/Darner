@@ -1736,6 +1736,9 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert!(foot_e.iter().any(|t| t.short && t.what == What::Key(key_code("F21").unwrap())));
         assert!(foot_e.iter().any(|t| t.hold && t.what == What::Key(key_code("F22").unwrap())));
         assert!(!foot_e.iter().any(|t| t.hold && t.what == What::Key(key_code("F21").unwrap())));
+        // Y loots and never picks up, and stays the game's own Y.
+        let foot_y = def.lookup(&def.chain("foot", false), key_code("Y").unwrap()).expect("[foot] Y");
+        assert_eq!(foot_y.iter().map(|t| (t.short || t.hold, &t.what)).collect::<Vec<_>>(), ["F22", "Y"].map(|k| (false, What::Key(key_code(k).unwrap()))).iter().map(|(s, w)| (*s, w)).collect::<Vec<_>>());
     }
 
     #[test]
