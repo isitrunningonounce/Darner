@@ -70,6 +70,27 @@ pub(crate) fn screen_holds() -> bool {
     !super::idle::rests() && super::behind::most().is_none() && for_screen().is_some_and(|few| asked().is_none_or(|asked| few < asked))
 }
 
+/// What holds the frames back now, for the log. (A player who looks for more frames may have set a limit of their own.)
+fn held() -> String {
+    let screen = match SCREEN.load(Relaxed) {
+        0 => "the screen's rate is not known".into(),
+        hertz => format!("the screen shows {hertz} a second"),
+    };
+    let most = most().map_or("as many frames a second as there can be".into(), |most| {
+        let by = if super::idle::rests() {
+            "nobody plays"
+        } else if super::behind::most() == Some(most) {
+            "another window is in front"
+        } else if screen_holds() {
+            "to stay under the screen's rate"
+        } else {
+            "the player's limit"
+        };
+        format!("at most {most} real frames a second: {by}")
+    });
+    format!("{most}; {screen}, and {} are generated to each", super::generate::to_a_frame())
+}
+
 /// For the menu's row.
 pub(crate) fn screen_status() -> String {
     let (hertz, made) = (SCREEN.load(Relaxed), super::generate::to_a_frame());
@@ -276,6 +297,12 @@ pub(super) fn shown() {
         let speed = speed(past.frames, past.gone);
         tracing::info!("{past}{all}{speed}{}", memory.map_or(String::new(), |memory| format!("; {}", super::card::memory_line(memory))));
         slow.iter().for_each(|long| tracing::info!("{long}"));
+        static HELD: Mutex<String> = Mutex::new(String::new());
+        let (now, mut before) = (held(), HELD.lock().unwrap_or_else(PoisonError::into_inner));
+        if *before != now {
+            tracing::info!("{now}");
+            *before = now;
+        }
         let mut times: Vec<_> = SHOWN.back().take(past.frames as usize).map(ms).collect();
         crate::session::figures(&mut times, past.gone, past.draws, memory);
         super::others::looked_at();
@@ -527,14 +554,17 @@ mod tests {
         assert_eq!(most(), None);
         keep_under_screen(true);
         assert_eq!((most(), screen_holds()), (Some(59), true));
+        assert_eq!(held(), "at most 59 real frames a second: to stay under the screen's rate; the screen shows 60 a second, and 0 are generated to each");
         limit(Some(40));
         assert_eq!((most(), screen_holds()), (Some(40), false));
         assert_eq!(screen_status(), "This screen shows 60 a second: at most 59 frames");
+        assert_eq!(held(), "at most 40 real frames a second: the player's limit; the screen shows 60 a second, and 0 are generated to each");
         // One nothing is known of.
         screen_shows(1);
         assert_eq!((most(), screen_holds()), (Some(40), false));
         keep_under_screen(false);
         limit(None);
+        assert_eq!(held(), "as many frames a second as there can be; the screen's rate is not known, and 0 are generated to each");
     }
 
     #[test]
