@@ -16,6 +16,8 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 
+use darner_core::i18n::{format, in_english, text};
+
 use crate::{rows, settings};
 
 /// A turn lasts so long, and its first part does not count: the frames on their way then are still the other turn's, and filters begin anew.
@@ -63,6 +65,39 @@ static SUBJECTS: &[Subject] = &[
     setting("lens_flare", "Lens flare"),
     setting("heat_haze", "Heat haze"),
 ];
+
+/// What the code says of why nothing is measured or a change cannot be compared, each with its key in the catalog.
+const WHY: &[(&str, &str)] = &[
+    ("a menu of Darner's is open", "compare.why.menu"),
+    ("another window is in front, and the frame limit in the background holds", "compare.why.behind"),
+    ("it has no such choice", "compare.why.no_choice"),
+    ("it is not there", "compare.why.not_there"),
+    ("nobody knows it", "compare.why.unknown"),
+    ("the clock is set to 9:00 and the light settles", "compare.why.light"),
+    ("the game is minimized", "compare.why.minimized"),
+    ("the game's world is not there yet", "compare.why.world"),
+    ("the idle camera is up", "compare.why.idle"),
+    ("there are no settings", "compare.why.no_settings"),
+    ("there is no such setting", "compare.why.no_setting"),
+];
+
+/// Such a reason in the player's language. (What is not known here stays as it is.)
+fn shown(why: &str) -> String {
+    if let Some((_, key)) = WHY.iter().find(|(said, _)| *said == why) {
+        text(key).to_owned()
+    } else if let Some(value) = why.strip_prefix("it does not take ") {
+        format("compare.why.not_taken", &[&value])
+    } else if let Some(by) = why.strip_suffix(" in the environment says it") {
+        format("compare.why.environment", &[&by])
+    } else {
+        why.to_owned()
+    }
+}
+
+/// A subject's name in the player's language.
+fn shown_name(name: &str) -> String {
+    SUBJECTS.iter().find(|s| s.name == name).map_or_else(|| name.to_owned(), |s| text(&std::format!("compare.name.{}", s.key)).to_owned())
+}
 
 /// The values of the row, "off" first, then all of them one after another.
 pub(crate) const CHOICES: &[&str] = &[
@@ -221,7 +256,7 @@ impl Waiting {
             tracing::info!("compare: {}", why.map_or("measures".to_owned(), |why| format!("waits: {why}")));
         }
         if let Some(why) = why.filter(|_| tell) {
-            crate::panels::notice("Compare a change", format!("Nothing is measured yet: {why}"));
+            crate::panels::notice_made(false, || [text("compare.head").to_owned(), format("compare.waits", &[&shown(why)])]);
         }
     }
 }
@@ -260,7 +295,9 @@ fn run() {
 fn all(still: &dyn Fn() -> bool, chance: &mut u64) {
     let minutes = (SUBJECTS.len() * PAIRS_EACH) as f64 * 2.0 * TURN.as_secs_f64() / 60.0;
     tracing::info!("compare: all {} one after another, {PAIRS_EACH} pairs each: about {minutes:.0} minutes", SUBJECTS.len());
-    crate::panels::notice("Compare a change", format!("{} tests in a row, about {minutes:.0} minutes. Leave the game running", SUBJECTS.len()));
+    crate::panels::notice_made(false, || {
+        [text("compare.head").to_owned(), format("compare.all", &[&SUBJECTS.len(), &std::format!("{minutes:.0}")])]
+    });
     let mut came: Vec<(&str, Result<Said, String>)> = Vec::new();
     for (i, subject) in SUBJECTS.iter().enumerate() {
         tracing::info!("compare: {} of {}: {}", i + 1, SUBJECTS.len(), subject.name);
@@ -271,21 +308,24 @@ fn all(still: &dyn Fn() -> bool, chance: &mut u64) {
         if !whole && said.as_ref().is_ok_and(|said| said.pairs < 3) {
             break;
         }
-        let text = match &said {
-            Ok(said) => {
-                tracing::info!("compare: {}", said.line(subject.name, most));
-                said.short(most)
-            }
-            Err(why) => {
-                tracing::warn!("compare: {} can't be compared: {why}", subject.name);
-                format!("It can't be compared: {why}")
-            }
-        };
+        match &said {
+            Ok(said) => tracing::info!("compare: {}", said.line(subject.name, most)),
+            Err(why) => tracing::warn!("compare: {} can't be compared: {why}", subject.name),
+        }
+        if whole {
+            crate::panels::notice_made(false, || {
+                let head = format("compare.of", &[&(i + 1), &SUBJECTS.len(), &shown_name(subject.name)]);
+                let words = match &said {
+                    Ok(said) => said.short(most),
+                    Err(why) => format("compare.cannot", &[&shown(why)]),
+                };
+                [head, words]
+            });
+        }
         came.push((subject.name, said));
         if !whole {
             break;
         }
-        crate::panels::notice(format!("Compare {} of {}: {}", i + 1, SUBJECTS.len(), subject.name), text);
     }
     if came.is_empty() {
         return;
@@ -297,7 +337,7 @@ fn all(still: &dyn Fn() -> bool, chance: &mut u64) {
     if still() {
         WHICH.store(0, Relaxed);
         rows::compare_ended();
-        crate::panels::lasting_notice("Compare a change: all tests are done", dearest(&came));
+        crate::panels::notice_made(true, || [text("compare.done").to_owned(), dearest(&came)]);
     }
 }
 
@@ -325,10 +365,10 @@ fn dearest(came: &[(&str, Result<Said, String>)]) -> String {
         came.iter().filter_map(|(name, said)| Some((*name, said.as_ref().ok().filter(|said| said.settled() && said.more > 0.0)?.more))).collect();
     cost.sort_by(|a, b| b.1.total_cmp(&a.1));
     if cost.is_empty() {
-        return "None of them costs time that can be told from chance. The log has every result".into();
+        return text("compare.none_costs").to_owned();
     }
-    let list: Vec<String> = cost.iter().take(3).map(|(name, ms)| format!("{name} {ms:.2} ms")).collect();
-    format!("Costs the most: {}. The log has every result", list.join(", "))
+    let list: Vec<String> = cost.iter().take(3).map(|(name, ms)| std::format!("{} {ms:.2} ms", shown_name(name))).collect();
+    format("compare.dearest", &[&list.join(", ")])
 }
 
 /// Until there are `most` pairs or the player chooses something else. `said` hears of every new one.
@@ -367,14 +407,14 @@ fn compare(subject: &Subject, most: usize, still: &dyn Fn() -> bool, said: &dyn 
 fn gives_up(subject: &Subject, why: &str) {
     WHICH.store(0, Relaxed);
     rows::compare_ended();
-    crate::panels::notice("Compare a change", format!("{} can't be compared: {why}", subject.name));
+    crate::panels::notice_made(false, || [text("compare.head").to_owned(), format("compare.subject_cannot", &[&shown_name(subject.name), &shown(why)])]);
 }
 
 fn report(subject: &Subject, pairs: &[[f64; 2]]) {
     let said = Said::of(pairs);
     let most = crate::render::frames::most();
     tracing::info!("compare: {}", said.line(subject.name, most));
-    crate::panels::notice(format!("Compare: {}", subject.name), said.short(most));
+    crate::panels::notice_made(false, || [format("compare.report", &[&shown_name(subject.name)]), said.short(most)]);
 }
 
 /// Two turns beside each other: how long a frame took with it on and with it off. None: one of them says nothing.
@@ -460,18 +500,21 @@ impl Said {
 
     fn short(&self, most: Option<u32>) -> String {
         if self.held(most) {
-            return "The frame rate limit holds the frames, so a difference can't be seen. Raise the limit in F1".into();
+            return text("compare.held").to_owned();
         }
-        let (more, chance) = (self.more, self.chance);
+        let (more, chance) = (self.more, std::format!("{:.2}", self.chance));
         if !self.settled() {
-            return format!("No difference found yet: {more:+.2} ms a frame, give or take {chance:.2}");
+            return format("compare.no_difference", &[&std::format!("{more:+.2}"), &chance]);
         }
-        let fps = self.sides.map(|ms| 1000.0 / ms);
-        format!("On {} {:.2} ms a frame, give or take {chance:.2} ({:.1} fps on, {:.1} off)", if more > 0.0 { "costs" } else { "saves" }, more.abs(), fps[0], fps[1])
+        let fps = self.sides.map(|ms| std::format!("{:.1}", 1000.0 / ms));
+        let key = if more > 0.0 { "compare.costs" } else { "compare.saves" };
+        format(key, &[&std::format!("{:.2}", more.abs()), &chance, &fps[0], &fps[1]])
     }
 
     fn line(&self, name: &str, most: Option<u32>) -> String {
-        format!("{name}: {} [{} pairs, {:.2} ms on, {:.2} ms off, on less off {:+.3} +- {:.3}]", self.short(most), self.pairs, self.sides[0], self.sides[1], self.more, self.chance)
+        // (For the log: English whatever language is shown.)
+        let short = in_english(|| self.short(most));
+        std::format!("{name}: {short} [{} pairs, {:.2} ms on, {:.2} ms off, on less off {:+.3} +- {:.3}]", self.pairs, self.sides[0], self.sides[1], self.more, self.chance)
     }
 }
 
@@ -533,6 +576,23 @@ mod tests {
         assert!(lines[2].contains("no difference") && lines[4].contains("gone") && lines[0].contains("+1.5"), "{lines:?}");
         assert!(dearest(&came).starts_with("Costs the most: C 1.50 ms, A 0.50 ms."), "{}", dearest(&came));
         assert!(dearest(&came[..1]).starts_with("None"));
+    }
+
+    #[test]
+    fn what_is_said_is_in_the_catalog_as_the_code_says_it() {
+        let english = |key: &str| in_english(|| darner_core::i18n::lookup(key));
+        for (said, key) in WHY {
+            assert_eq!(english(key), Some(*said), "{key}");
+        }
+        for s in SUBJECTS {
+            assert_eq!(english(&std::format!("compare.name.{}", s.key)), Some(s.name), "{}", s.key);
+        }
+        // Every reason for waiting is one of them.
+        for at in 0..6 {
+            let is = |i: usize| at == i;
+            let why = lacking(!is(0), is(1), is(2), is(3), is(4), !is(5)).expect("a reason");
+            assert!(WHY.iter().any(|(said, _)| *said == why), "{why}");
+        }
     }
 
     #[test]
