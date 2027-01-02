@@ -9,6 +9,18 @@
         "zh-Hans-SG"
     ],
     "messages": {
+        "bench.fail.letters": "{0} has letters that cannot be handed on",
+        "bench.fail.no_data": "the game has no data folder yet",
+        "bench.fail.no_goal": "there is no such goal",
+        "bench.fail.no_parent": "the data folder is in no other",
+        "bench.fail.not_copy": "{0} is there, and no copy of ours",
+        "bench.fail.saving": "The game is still saving. Try again in a moment.",
+        "bench.head": "Benchmark",
+        "bench.run.not_reached": "{0} not reached: {1} fps",
+        "bench.run.reached": "{0} reached: {1} fps",
+        "bench.why.few_first": "the benchmark has too few frames of its first values",
+        "bench.why.few_picked": "the benchmark has too few frames of what it picked",
+        "bench.why.stuck": "step {0} did not end within {1} minutes",
         "card.refused.head": "不支持 {0}",
         "card.refused.text": "它缺少游戏需要的功能，因此改由 {0} 绘制，可能会非常慢。调整设置无法改变这一点。日志中写明了缺少什么。",
         "compare.all": "连续 {0} 项测试，约 {1} 分钟。请让游戏保持运行",
