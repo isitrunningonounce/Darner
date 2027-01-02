@@ -339,6 +339,44 @@ fn the_logs_zip_is_in_the_simple_footer(output: [u32; 2], pictures: Option<&Path
 }
 
 /// (Part of the test below: the menu is open.)
+fn the_tools_speak_the_players_language(output: [u32; 2], pictures: Option<&Path>) {
+    use overlay::dmenu::Hit;
+    // (The language is that of the tests beside this one too: others only for whoever looks at the pictures.)
+    let shown: &[&str] = if pictures.is_some() { &["en", "ru", "de", "fr", "pt-BR", "zh-CN"] } else { &["en"] };
+    for &language in shown {
+        i18n::set_language(Some(language));
+        look::click(state().as_mut().unwrap(), Hit::More);
+        // (Not the advisor's page: it asks which card is there.)
+        for page in [0, 2, 3, 4] {
+            look::click(state().as_mut().unwrap(), Hit::Tab(page));
+            menu::show(state().as_ref().unwrap());
+            let pane = overlay::painted((output[0], output[1])).unwrap();
+            if let Some(to) = pictures {
+                png(&to.join(format!("tools-{language}-{page}.png")), output, &pane);
+            }
+        }
+        look::click(state().as_mut().unwrap(), Hit::More);
+    }
+    i18n::set_language(Some("en"));
+    menu::show(state().as_ref().unwrap());
+    overlay::painted((output[0], output[1])).unwrap();
+}
+
+#[test]
+fn every_text_of_the_tools_is_there() {
+    let source = include_str!("studio.rs");
+    let mut count = 0;
+    for key in source.split('"').filter(|part| part.starts_with("studio.") && !part.contains(['/', ' ', '\n'])) {
+        assert!(i18n::lookup(key).is_some(), "{key}");
+        if key.starts_with("studio.goal.") {
+            assert!(i18n::lookup(&format!("{key}.about")).is_some(), "{key}.about");
+        }
+        count += 1;
+    }
+    assert!(count > 60, "{count}");
+}
+
+/// (Part of the test below: the menu is open.)
 fn the_mouse_reaches_the_lines_of_a_list(output: [u32; 2]) {
     use overlay::dmenu::{Hit, hit_at};
     let note = || state().as_ref().unwrap().menu.note.clone();
@@ -660,6 +698,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     }
 
     the_logs_zip_is_in_the_simple_footer(output, pictures.as_deref());
+    the_tools_speak_the_players_language(output, pictures.as_deref());
 
     // A key that goes down and up at once counts once, however long nobody looks.
     let mut panels = crate::panels::Panels::default();

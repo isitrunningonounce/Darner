@@ -5,14 +5,15 @@ use crate::panels::f1::base::gpu::overlay::{display, perf};
 use std::{fs, path::PathBuf, time::Instant};
 
 type Snapshot = Vec<(Item, usize)>;
+/// The goals' texts; `.about` beside each says what it does.
 const GOALS: [&str; 7] = [
-    "Best quality at stable 30 FPS",
-    "Maximum FPS",
-    "Balanced",
-    "Maximum quality",
-    "Native quality",
-    "Low latency",
-    "Best quality at stable 60 FPS",
+    "studio.goal.quality30",
+    "studio.goal.fps",
+    "studio.goal.balanced",
+    "studio.goal.quality",
+    "studio.goal.native",
+    "studio.goal.latency",
+    "studio.goal.quality60",
 ];
 const MODES: [&str; 6] = [
     "native",
@@ -174,14 +175,14 @@ fn history(s: &mut State, undo: bool) {
         push(if undo { &mut u.redo } else { &mut u.undo }, prev);
         s.menu.note = Some(
             if undo {
-                "Change undone"
+                tr("studio.note.undone")
             } else {
-                "Change restored"
+                tr("studio.note.redone")
             }
             .into(),
         );
     } else {
-        s.menu.note = Some("No further changes in this session".into());
+        s.menu.note = Some(tr("studio.note.no_more").into());
     }
 }
 fn dir(s: &State) -> PathBuf {
@@ -637,7 +638,7 @@ fn plan_entries(s: &State) -> Vec<(String, String)> {
     plan_rows(s, &job)
         .into_iter()
         .map(|r| match r {
-            PlanRow::Goal => (tr("bench.plan.goal").to_owned(), GOALS[u.plan_goal].to_owned()),
+            PlanRow::Goal => (tr("bench.plan.goal").to_owned(), tr(GOALS[u.plan_goal]).to_owned()),
             PlanRow::Console => {
                 let mut v = console_name(u.plan_s).to_owned();
                 if menu::console_fixed() {
@@ -680,7 +681,7 @@ fn plan_entries(s: &State) -> Vec<(String, String)> {
             PlanRow::Replace => {
                 let (names, _) = slot_names(s);
                 let r = u.replace;
-                let name = names[r].clone().unwrap_or_else(|| format!("Profile {}", r + 1));
+                let name = names[r].clone().unwrap_or_else(|| fmt("studio.slot.name", &[&(r + 1)]));
                 (tr("bench.plan.replace").to_owned(), fmt("bench.results.slot", &[&(r + 1), &name]))
             }
             PlanRow::Name => (tr("bench.results.saved_as").to_owned(), job.name()),
@@ -795,11 +796,11 @@ const PAGES: [PageId; 5] = [
     PageId::About,
 ];
 const TITLES: [&str; 5] = [
-    "Quick tools",
-    "Settings advisor",
-    "Profiles",
-    "Changed settings",
-    "About",
+    "studio.tab.home",
+    "studio.tab.advisor",
+    "studio.tab.profiles",
+    "studio.tab.changes",
+    "studio.tab.about",
 ];
 fn open(s: &mut State, page: PageId) {
     if !active(s) {
@@ -831,7 +832,7 @@ fn open(s: &mut State, page: PageId) {
         };
         edit(s).gpu = gpu
             .map(|g| format!("{} • {} MB", g.name, mb))
-            .unwrap_or("GPU unknown".into());
+            .unwrap_or_else(|| tr("studio.gpu.unknown").into());
     }
     if page == PageId::Results && ui(s).results.is_empty() {
         let rows = fs::read_to_string(dir(s).join("last-benchmark.txt")).unwrap_or_default();
@@ -841,7 +842,7 @@ fn open(s: &mut State, page: PageId) {
         edit(s).names = (0..6)
             .map(|i| {
                 menu::value(s, &format!("profile_name_{i}"))
-                    .unwrap_or_else(|| format!("Profile {}", i + 1))
+                    .unwrap_or_else(|| fmt("studio.slot.name", &[&(i + 1)]))
             })
             .collect();
     }
@@ -884,22 +885,22 @@ fn entries(s: &State, page: PageId) -> Vec<(String, String)> {
     let row = |a: &str, b: &str| (a.to_string(), b.to_string());
     match page {
         PageId::Home => vec![
-            row("Settings advisor", "Choose a goal"),
-            row("Undo", "Ctrl + Z"),
-            row("Redo", "Ctrl + Y"),
-            row("Pin or unpin selected setting", "P"),
-            row("Revert selected setting", "Opening value"),
-            row("Reset selected section", "Defaults"),
-            row("Changed settings", "Review"),
-            row("Settings profiles", "Manage"),
-            row("Menu scale", &format!("{}%", u.scale.max(80))),
-            row("More actions", "Original toolbar"),
-            row("Return to settings", "Back"),
+            row(tr("studio.tab.advisor"), tr("studio.advisor.value")),
+            row(tr("studio.undo"), "Ctrl + Z"),
+            row(tr("studio.redo"), "Ctrl + Y"),
+            row(tr("studio.pin"), "P"),
+            row(tr("studio.revert"), tr("studio.revert.value")),
+            row(tr("studio.section"), tr("studio.section.value")),
+            row(tr("studio.tab.changes"), tr("studio.changes.value")),
+            row(tr("studio.profiles"), tr("studio.profiles.value")),
+            row(tr("studio.scale"), &format!("{}%", u.scale.max(80))),
+            row(tr("studio.toolbar"), tr("studio.toolbar.value")),
+            row(tr("studio.return"), tr("bench.plan.back")),
         ],
         PageId::Advisor => GOALS
             .iter()
-            .map(|g| row(g, "Run benchmark"))
-            .chain(GOALS.iter().map(|g| row(g, "Apply now")))
+            .map(|g| row(tr(g), tr("studio.run.value")))
+            .chain(GOALS.iter().map(|g| row(tr(g), tr("studio.apply.value"))))
             .chain(std::iter::once(row(tr("bench.results.open"), tr("bench.results.open_value"))))
             .collect(),
         PageId::Plan => plan_entries(s),
@@ -915,33 +916,33 @@ fn entries(s: &State, page: PageId) -> Vec<(String, String)> {
             list
         }
         PageId::Profiles => vec![
-            row("Active slot", &u.names[u.slot]),
-            row("Save current settings", "Save"),
-            row("Load this slot", "Load"),
-            row("Rename this slot", "Type name"),
-            row("Duplicate to next slot", &u.names[(u.slot + 1) % 6]),
-            row("Restore session backup", "Restore"),
-            row("Restore pre-test settings", "Restore"),
-            row("Import settings", "Choose file"),
-            row("Export settings", "Save file"),
-            row("Restore earlier session", "Restore"),
+            row(tr("studio.slot"), &u.names[u.slot]),
+            row(tr("studio.save"), tr("studio.save.value")),
+            row(tr("studio.load"), tr("studio.load.value")),
+            row(tr("studio.rename"), tr("studio.rename.value")),
+            row(tr("studio.copy"), &u.names[(u.slot + 1) % 6]),
+            row(tr("studio.restore.session"), tr("studio.restore.value")),
+            row(tr("studio.restore.trial"), tr("studio.restore.value")),
+            row(tr("look.share.import.label"), tr("studio.import.value")),
+            row(tr("look.share.export.label"), tr("studio.export.value")),
+            row(tr("studio.restore.earlier"), tr("studio.restore.value")),
         ],
         PageId::Changes => {
             let mut list: Vec<_> = changes(s)
                 .into_iter()
-                .map(|x| row(&describe(s, x), "Revert"))
+                .map(|x| row(&describe(s, x), tr("studio.change.value")))
                 .collect();
             if list.is_empty() {
-                list.push(row("No changes since first opening F1", "Back"));
+                list.push(row(tr("studio.changes.none"), tr("bench.plan.back")));
             }
             list
         }
         PageId::About => vec![
             row("Darner", crate::panels::f1::base::gpu::build_name()),
-            row("Project", "git.gtahub.st/trustno1/darner"),
-            row("Back", ""),
+            row(tr("studio.project"), "git.gtahub.st/trustno1/darner"),
+            row(tr("bench.plan.back"), ""),
         ],
-        PageId::Rename => vec![row("Profile name", &format!("{}|", u.typing))],
+        PageId::Rename => vec![row(tr("studio.name"), &format!("{}|", u.typing))],
     }
 }
 fn pin(s: &mut State) {
@@ -949,7 +950,7 @@ fn pin(s: &mut State) {
         .origin
         .filter(|i| ui(s).initial.iter().any(|x| x.0 == *i))
     else {
-        s.menu.note = Some("Select a graphics setting first".into());
+        s.menu.note = Some(tr("studio.note.pick").into());
         return;
     };
     let pins = &mut edit(s).pins;
@@ -965,7 +966,7 @@ fn pin(s: &mut State) {
         .collect::<Vec<_>>()
         .join(",");
     menu::set_value(s, "quick_pins", Some(&text));
-    s.menu.note = Some("Quick Settings favorites updated".into());
+    s.menu.note = Some(tr("studio.note.pins").into());
 }
 /// The six settings slots' names and whether each has a file.
 fn slot_names(s: &State) -> ([Option<String>; 6], [bool; 6]) {
@@ -990,13 +991,13 @@ fn confirm(s: &mut State, index: usize) -> bool {
         true
     } else {
         edit(s).armed = Some(index);
-        s.menu.note = Some("Select again to confirm, or Back to cancel".into());
+        s.menu.note = Some(tr("studio.note.confirm").into());
         false
     }
 }
 fn restore_file(s: &mut State, path: PathBuf) {
     if !path.is_file() {
-        s.menu.note = Some("No saved settings here yet".into());
+        s.menu.note = Some(tr("studio.note.empty").into());
         return;
     }
     s.menu.note = Some(share::import_file(s, &path));
@@ -1021,7 +1022,7 @@ fn profile_action(s: &mut State, i: usize, back: bool) {
                 fs::read_to_string(path)
             };
             s.menu.note = Some(match data.and_then(|d| write(s, dest, &d)) {
-                Ok(()) => "Settings saved".into(),
+                Ok(()) => tr("studio.note.saved").into(),
                 Err(e) => e.to_string(),
             });
         }
@@ -1094,7 +1095,7 @@ pub(super) fn act(s: &mut State, a: u32) {
             4 => {
                 if let Some(&x) = ui(s).initial.iter().find(|x| Some(x.0) == ui(s).origin) {
                     assign(s, &vec![x]);
-                    s.menu.note = Some("Restored opening value".into())
+                    s.menu.note = Some(tr("studio.note.reverted").into())
                 }
             }
             5 if confirm(s, i) => {
@@ -1114,7 +1115,7 @@ pub(super) fn act(s: &mut State, a: u32) {
                         set_to(s, i, to);
                     }
                 }
-                s.menu.note = Some("Section reset. Ctrl + Z to undo.".into());
+                s.menu.note = Some(tr("studio.note.section").into());
             }
             6 => open(s, PageId::Changes),
             7 => open(s, PageId::Profiles),
@@ -1157,10 +1158,7 @@ pub(super) fn act(s: &mut State, a: u32) {
             let dest = plan(s, i, 0);
             assign(s, &dest);
             leave(s);
-            s.menu.note = Some(format!(
-                "{} applied • Check restart indicators • Ctrl + Z to undo",
-                GOALS[i]
-            ));
+            s.menu.note = Some(fmt("studio.apply.done", &[&tr(GOALS[i])]));
         }
         PageId::Profiles => profile_action(s, i, a & LEFT != 0),
         PageId::Changes => {
@@ -1226,7 +1224,7 @@ pub(super) fn decorate(s: &State, v: &mut View) {
     v.expert = false;
     // The tools are a page of their own, not the simple view: its title says so (Expert
     // stays as it was underneath; anth_iv, 12-17).
-    v.title = "DARNER TOOLS".to_owned();
+    v.title = tr("studio.title").to_owned();
     v.graph.clear();
     let data = entries(s, page);
     let at = u.cursor.min(data.len() - 1);
@@ -1234,33 +1232,25 @@ pub(super) fn decorate(s: &State, v: &mut View) {
         PageId::Plan | PageId::Results => 1,
         _ => PAGES.iter().position(|p| *p == page).unwrap_or(2),
     };
-    v.tabs = TITLES.iter().map(|t| t.to_string()).collect();
+    v.tabs = TITLES.iter().map(|t| tr(t).to_owned()).collect();
     v.tab = tab;
     v.help_title = data[at].0.clone();
     v.help_text=match page {
-        PageId::Advisor=>format!("{}\n{}\n{}",u.gpu,[
-            "Caps at 30 real FPS and disables frame generation; the best tier that holds 30 wins.",
-            "Lower internal resolution and texture detail for throughput. Removes the FPS limit.",
-            "Suggested from graphics memory and output size. Restores default texture detail.",
-            "Native render scale and default texture detail. Disables generated frames.",
-            "Keep your output resolution. Disable upscaling, neural rendering and generated frames.",
-            "Remove the cap and disable generated frames. Reflex requires compatible hardware.",
-            "Caps at 60 real FPS and disables frame generation; the best tier that holds 60 (never a frame under 30) wins."
-        ][at % GOALS.len()], if at < GOALS.len() {
+        PageId::Advisor=>format!("{}\n{}\n{}",u.gpu,tr(&format!("{}.about", GOALS[at % GOALS.len()])), if at < GOALS.len() {
             tr("bench.advisor.run_help_native")
         } else if at == 2 * GOALS.len() {
             tr("bench.results.help")
         } else {
-            "Apply now: sets this goal's settings without testing. Ctrl + Z undoes."
+            tr("studio.apply.about")
         }),
         PageId::Plan=>plan_help(s, at),
         PageId::Results=>tr("bench.results.help").to_owned(),
-        PageId::Profiles=>"Six settings slots, separate from player saves. Loading imports shareable graphics and controls. Duplicate writes to the next slot. Existing slots require confirmation.".into(),
-        PageId::Changes=>"Opening values are shown. Select one to restore it without changing other settings.".into(),
-        PageId::Rename=>"Type letters, spaces or numbers. Enter saves. Esc cancels.".into(),
-        PageId::About=>format!("{}\nUse F1 to return to the game. F3 displays performance statistics.",u.result),
-        PageId::Home if s.menu.look.pad => format!("{}\nHold L3 (left stick click) for fullscreen preview. Hold R3 (right stick click) to compare live graphics with the last edit. Undo and Redo are rows in this list. View goes back from these tools.",u.origin.map(|i|label_of(s,i)).unwrap_or_default()),
-        PageId::Home=>format!("{}\nHold V for fullscreen preview. Hold B to compare live graphics with the last edit. Ctrl + Z / Y undoes or redoes graphics changes. T opens these tools.",u.origin.map(|i|label_of(s,i)).unwrap_or_default()),
+        PageId::Profiles=>tr("studio.profiles.about").into(),
+        PageId::Changes=>tr("studio.changes.about").into(),
+        PageId::Rename=>tr("studio.name.about").into(),
+        PageId::About=>format!("{}\n{}",u.result,tr("studio.about.about")),
+        PageId::Home if s.menu.look.pad => format!("{}\n{}",u.origin.map(|i|label_of(s,i)).unwrap_or_default(),tr("studio.home.pad")),
+        PageId::Home=>format!("{}\n{}",u.origin.map(|i|label_of(s,i)).unwrap_or_default(),tr("studio.home.keys")),
     };
     v.options = match page {
         PageId::Advisor if at < 2 * GOALS.len() => plan(s, at % GOALS.len(), 0)
@@ -1282,7 +1272,7 @@ pub(super) fn decorate(s: &State, v: &mut View) {
     let heading = match page {
         PageId::Plan => tr("bench.plan.title").to_owned(),
         PageId::Results => tr("bench.results.title").to_owned(),
-        _ => TITLES[tab].into(),
+        _ => tr(TITLES[tab]).into(),
     };
     v.lines = vec![Line::Heading(heading)];
     for (label, value) in data {
