@@ -1,6 +1,36 @@
 //! What limits the frames (F2), and what the player can do about it. From Darner's overlay (`overlay/display.rs`, `advice`).
+use super::f1::i18n::{format as tf, text as t};
 use super::figures::Figures;
 use super::page::*;
+
+/// The catalog keys of what the panel says, each with the number of values its text takes.
+mod said {
+    pub(super) const TITLE: &str = "limits.title";
+    pub(super) const RATE: &str = "limits.rate";
+    pub(super) const NO_RATE: &str = "limits.rate.none";
+    pub(super) const UNKNOWN: &str = "limits.unknown";
+    pub(super) const PROMISE: &str = "limits.memory_left";
+    pub(super) const PROMISE_HELP: &str = "limits.memory_left.help";
+    pub(super) const PIPELINES: &str = "limits.pipelines";
+    pub(super) const PIPELINES_HELP: &str = "limits.pipelines.help";
+    pub(super) const SCREEN: &str = "limits.screen_rate";
+    pub(super) const SCREEN_HELP: &str = "limits.screen_rate.help";
+    pub(super) const LIMIT: &str = "limits.frame_limit";
+    pub(super) const LIMIT_HELP: &str = "limits.frame_limit.help";
+    pub(super) const CARD: &str = "limits.card";
+    pub(super) const CARD_HELP: &str = "limits.card.help";
+    pub(super) const REFLEX: &str = "limits.card_reflex";
+    pub(super) const BOTH: &str = "limits.card_and_processor";
+    pub(super) const BOTH_HELP: &str = "limits.card_and_processor.help";
+    pub(super) const PROCESSOR: &str = "limits.processor";
+    pub(super) const PROCESSOR_HELP: &str = "limits.processor.help";
+    pub(super) const CARD_MEMORY: &str = "limits.card_memory";
+    pub(super) const CARD_MEMORY_HELP: &str = "limits.card_memory.help";
+    pub(super) const SLOW_MEMORY: &str = "limits.slow_memory";
+    pub(super) const SLOW_MEMORY_HELP: &str = "limits.slow_memory.help";
+    #[cfg(test)]
+    pub(super) const ALL: [(&str, usize); 23] = [(TITLE, 0), (RATE, 2), (NO_RATE, 0), (UNKNOWN, 0), (PROMISE, 1), (PROMISE_HELP, 0), (PIPELINES, 1), (PIPELINES_HELP, 0), (SCREEN, 1), (SCREEN_HELP, 1), (LIMIT, 1), (LIMIT_HELP, 0), (CARD, 1), (CARD_HELP, 0), (REFLEX, 2), (BOTH, 1), (BOTH_HELP, 0), (PROCESSOR, 1), (PROCESSOR_HELP, 0), (CARD_MEMORY, 2), (CARD_MEMORY_HELP, 0), (SLOW_MEMORY, 2), (SLOW_MEMORY_HELP, 0)];
+}
 
 /// What is known besides the figures.
 #[derive(Clone, Copy, Default, Debug)]
@@ -31,7 +61,7 @@ impl Also {
 }
 
 /// Each thing, and what helps, the gravest first.
-fn causes(f: &Figures, also: &Also) -> Vec<(String, &'static str)> {
+fn causes(f: &Figures, also: &Also) -> Vec<(String, String)> {
     /// The card counts as busy all the time from here on (percent).
     const BUSY: f32 = 93.0;
     /// From here on a frame is hardly longer than the card's work in it.
@@ -40,38 +70,40 @@ fn causes(f: &Figures, also: &Also) -> Vec<(String, &'static str)> {
     const HELD: f32 = 0.25;
     let mut all = Vec::new();
     let Some(frame) = f.frame.filter(|&ms| ms > 0.0) else { return all };
+    let help = |key| t(key).to_owned();
     if let Some(left) = also.promise.filter(|&left| left < 2 << 30) {
-        all.push((format!("Windows has only {:.1} GB of memory left to give", left as f64 / f64::from(1 << 30)), "Close other programs, or make room for the page file"));
+        all.push((tf(said::PROMISE, &[&format!("{:.1}", left as f64 / f64::from(1 << 30))]), help(said::PROMISE_HELP)));
     }
     let most = also.most.filter(|&most| 1000.0 / frame >= 0.95 * most as f32);
     if f.waiting > 0 {
-        all.push((format!("Pipelines are being made ({})", f.waiting), "It passes by itself"));
+        all.push((tf(said::PIPELINES, &[&f.waiting]), help(said::PIPELINES_HELP)));
     }
+    let percent = |busy: f32| format!("{busy:.0}");
     match (most, f.card) {
         (Some(most), _) if also.for_screen => {
-            all.push((format!("The screen's rate: {most} real frames a second"), "A lower frame generation, or \"Stay under the screen's rate\" off"));
+            all.push((tf(said::SCREEN, &[&most]), tf(said::SCREEN_HELP, &[&t("setting.stay_under_screen.label")])));
         }
-        (Some(most), _) => all.push((format!("The limit of {most} frames a second"), "Set a higher limit")),
-        (None, Some(busy)) if busy >= BUSY => all.push((format!("The graphics card, busy {busy:.0}%"), "A lower render size or upscaler mode, or less ray tracing")),
+        (Some(most), _) => all.push((tf(said::LIMIT, &[&most]), help(said::LIMIT_HELP))),
+        (None, Some(busy)) if busy >= BUSY => all.push((tf(said::CARD, &[&percent(busy)]), help(said::CARD_HELP))),
         (None, Some(busy)) if busy >= NEARLY && also.reflex.is_some_and(|ms| ms >= HELD * frame) => {
-            let held = also.reflex.unwrap_or_default();
-            all.push((format!("The graphics card, busy {busy:.0}%: Reflex holds each frame back {held:.0} ms for it"), "A lower render size or upscaler mode, or less ray tracing"));
+            let held = format!("{:.0}", also.reflex.unwrap_or_default());
+            all.push((tf(said::REFLEX, &[&percent(busy), &held]), help(said::CARD_HELP)));
         }
         (None, Some(busy)) if busy >= NEARLY => {
-            all.push((format!("The graphics card and the processor: the card is busy {busy:.0}%"), "A lower render size helps a little, frame generation more"));
+            all.push((tf(said::BOTH, &[&percent(busy)]), help(said::BOTH_HELP)));
         }
         (None, Some(busy)) if f.waiting == 0 => {
-            all.push((format!("The processor: the card is busy only {busy:.0}%"), "Frame generation, or fewer programs beside the game; a lower render size will not help"));
+            all.push((tf(said::PROCESSOR, &[&percent(busy)]), help(said::PROCESSOR_HELP)));
         }
         _ => {}
     }
     // (What only stays on the card for later goes as soon as anything needs the room.)
     if let Some([has, may]) = f.card_memory.filter(|&[has, may]| may > 0 && has.saturating_sub(f.card_later) >= may / 100 * 97) {
-        let [has, may] = [has, may].map(|n| n as f64 / f64::from(1 << 30));
-        all.push((format!("The card's memory is nearly full ({has:.1} of {may:.1} GB)"), "Lower textures, a higher memory limit, or close what else uses the card"));
+        let [has, may] = [has, may].map(|n| format!("{:.1}", n as f64 / f64::from(1 << 30)));
+        all.push((tf(said::CARD_MEMORY, &[&has, &may]), help(said::CARD_MEMORY_HELP)));
     }
     if let Some((runs, made_for)) = also.slow_memory {
-        all.push((format!("The memory runs at {runs} MT/s and is made for {made_for}"), "Turn on XMP or EXPO in the BIOS"));
+        all.push((tf(said::SLOW_MEMORY, &[&runs, &made_for]), help(said::SLOW_MEMORY_HELP)));
     }
     all
 }
@@ -83,13 +115,16 @@ pub(super) fn page(f: &Figures, also: &Also) -> Page {
     let mut p = Page::wide(WIDTH);
     p.more(0.35);
     let y = p.more(1.7);
-    let rate = f.frame.filter(|&ms| ms > 0.0).map_or("- fps".into(), |ms| format!("{:.0} fps   {ms:.1} ms", 1000.0 / ms));
-    p.words([MARGIN, y], [INSIDE, 1.7], "What limits the frames", How::of(VALUE).bold());
+    let rate = f.frame.filter(|&ms| ms > 0.0).map_or_else(
+        || t(said::NO_RATE).to_owned(),
+        |ms| tf(said::RATE, &[&format!("{:.0}", 1000.0 / ms), &format!("{ms:.1}")]),
+    );
+    p.words([MARGIN, y], [INSIDE, 1.7], t(said::TITLE), How::of(VALUE).bold());
     p.words([MARGIN, y], [INSIDE, 1.7], rate, How::of(TEXT).at(Side::Right));
     let causes = causes(f, also);
     if causes.is_empty() {
         let y = p.more(1.45);
-        p.words([MARGIN, y], [INSIDE, 1.45], "Not known yet", How::of(QUIET));
+        p.words([MARGIN, y], [INSIDE, 1.45], t(said::UNKNOWN), How::of(QUIET));
     }
     for (what, helps) in causes {
         let y = p.more(1.45);
@@ -104,6 +139,16 @@ pub(super) fn page(f: &Figures, also: &Also) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_panel_says_is_in_the_catalog_with_its_values() {
+        for (key, values) in said::ALL {
+            let text = crate::panels::f1::i18n::lookup(key).unwrap_or_else(|| panic!("{key} is not in the catalog"));
+            for at in 0..=values {
+                assert_eq!(text.contains(&format!("{{{at}}}")), at < values, "{key}: {text}");
+            }
+        }
+    }
 
     #[test]
     fn the_limit_is_named() {
