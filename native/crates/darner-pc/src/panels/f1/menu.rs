@@ -13,6 +13,24 @@ use crate::panels::f1::base::gpu::overlay;
 use crate::panels::f1::base::modules::gameinput::mouse;
 
 use super::{Pick, State, share, state};
+use crate::panels::f1::base::core::i18n::{format as tf, text as t};
+
+/// The catalog keys of what the menu says about itself and its keys, each with the number of values its text takes.
+pub(crate) mod said {
+    pub(crate) const MIDDLE: &str = "menu.middle";
+    pub(crate) const MOVED: &str = "menu.moved";
+    pub(crate) const CANCELLED: &str = "menu.rebind.cancelled";
+    pub(crate) const CLEARED: &str = "menu.rebind.cleared";
+    pub(crate) const CLEAR_FAILED: &str = "menu.rebind.clear_failed";
+    pub(crate) const BOUND: &str = "menu.rebind.bound";
+    pub(crate) const ALSO_ON: &str = "menu.rebind.also_on";
+    pub(crate) const NOT_SAVED: &str = "menu.rebind.not_saved";
+    pub(crate) const RESET: &str = "menu.rebind.reset";
+    pub(crate) const RESET_FAILED: &str = "menu.rebind.reset_failed";
+    pub(crate) const CREDIT: &str = "look.trainer.credit";
+    #[cfg(test)]
+    pub(crate) const ALL: [(&str, usize); 11] = [(MIDDLE, 0), (MOVED, 2), (CANCELLED, 0), (CLEARED, 2), (CLEAR_FAILED, 2), (BOUND, 3), (ALSO_ON, 2), (NOT_SAVED, 2), (RESET, 3), (RESET_FAILED, 2), (CREDIT, 0)];
+}
 
 /// The menu's actions, as bits of what is held.
 pub const UP: u32 = 1;
@@ -384,9 +402,9 @@ fn move_menu(s: &mut State, keys: &[u8], fresh: &[u8], pad: u32, before_pad: u32
     crate::panels::f1::base::gpu::overlay::set_menu_position(x, y);
     set_value(s, "menu_position", Some(&format!("{x},{y}")));
     s.menu.note = Some(if (x, y) == (50, 50) {
-        "Menu in the middle. Ctrl + arrows (pad: View + d-pad) move it.".to_owned()
+        t(said::MIDDLE).to_owned()
     } else {
-        format!("Menu moved ({x}% across, {y}% down). Ctrl + Home puts it back in the middle.")
+        tf(said::MOVED, &[&x, &y])
     });
     true
 }
@@ -523,24 +541,21 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             let meta = mouse::CONTROLS[rb.control_idx.min(mouse::CONTROLS.len() - 1)];
             // Esc cancels, except on the Menu and Pause rows, where it is the key asked for.
             if vk == 0x1B && !matches!(meta.key, "menu" | "pause") {
-                s.menu.note = Some("Rebind cancelled.".to_owned());
+                s.menu.note = Some(t(said::CANCELLED).to_owned());
             } else if clears_binding(vk) && !mouse::of_truekeys(meta.key) {
                 match mouse::clear_control(meta.key) {
                     Ok(path) => {
-                        s.menu.note = Some(format!(
-                            "Cleared {} (saved to {}).",
-                            meta.label,
-                            path.file_name().unwrap_or_default().to_string_lossy()
-                        ));
+                        let file = path.file_name().unwrap_or_default().to_string_lossy();
+                        s.menu.note = Some(tf(said::CLEARED, &[&t(&mouse::name_key(meta.key)), &file]));
                     }
                     Err(e) => {
-                        s.menu.note = Some(format!("Cleared {} (save failed: {e}).", meta.label));
+                        s.menu.note = Some(tf(said::CLEAR_FAILED, &[&t(&mouse::name_key(meta.key)), &e]));
                     }
                 }
             } else {
                 let bound = if rb.add { mouse::add_control_key(meta.key, vk) } else { mouse::rebind_control(meta.key, vk) };
                 let shared = mouse::rows_sharing_key(meta.key, vk);
-                let also = if shared.is_empty() { String::new() } else { format!(" Also on: {}.", shared.join(", ")) };
+                let shared: Vec<String> = shared.iter().map(|row| t(&mouse::name_key(row)).to_owned()).collect();
                 match bound {
                     Ok((name, path)) => {
                         tracing::info!(
@@ -549,19 +564,14 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
                             name,
                             path.display()
                         );
-                        s.menu.note = Some(format!(
-                            "Bound {} -> {name} (saved to {}).{also}",
-                            meta.label,
-                            path.file_name().unwrap_or_default().to_string_lossy()
-                        ));
+                        let file = path.file_name().unwrap_or_default().to_string_lossy();
+                        let note = tf(said::BOUND, &[&t(&mouse::name_key(meta.key)), &name, &file]);
+                        s.menu.note = Some(if shared.is_empty() { note } else { tf(said::ALSO_ON, &[&note, &shared.join(", ")]) });
                     }
                     // (Nothing was changed.)
                     Err(e) if mouse::of_truekeys(meta.key) => s.menu.note = Some(e),
                     Err(e) => {
-                        s.menu.note = Some(format!(
-                            "Bound {} live, but could not save controls.ini ({e}).",
-                            meta.label
-                        ));
+                        s.menu.note = Some(tf(said::NOT_SAVED, &[&t(&mouse::name_key(meta.key)), &e]));
                     }
                 }
             }

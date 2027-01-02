@@ -1055,3 +1055,23 @@ fn the_shader_heaps_row_goes_through_its_sizes() {
     assert_eq!((extra::next_heap(Some(1536), false), extra::next_heap(Some(1536), true)), (2048, 1024));
     assert_eq!((extra::next_heap(Some(4096), false), extra::next_heap(Some(4096), true)), (2048, 2048));
 }
+
+#[test]
+fn what_the_menu_says_is_in_the_catalog_with_its_values() {
+    use crate::panels::f1::base::core::i18n;
+    for (key, values) in menu::said::ALL {
+        let text = i18n::lookup(key).unwrap_or_else(|| panic!("{key} is not in the catalog"));
+        for at in 0..=values {
+            assert_eq!(text.contains(&format!("{{{at}}}")), at < values, "{key}: {text}");
+        }
+    }
+}
+
+/// The message after a key is bound names the other rows in the player's language, so it is told which rows they are.
+#[test]
+fn rows_that_share_a_key_are_told_as_rows_not_as_english_labels() {
+    use base::mouse::{CONTROLS, rows_sharing_key};
+    let shared: Vec<&str> = CONTROLS.iter().flat_map(|m| (1..=255).flat_map(move |vk| rows_sharing_key(m.key, vk))).collect();
+    assert!(!shared.is_empty());
+    assert!(shared.iter().all(|row| CONTROLS.iter().any(|m| m.key == *row)), "{shared:?}");
+}

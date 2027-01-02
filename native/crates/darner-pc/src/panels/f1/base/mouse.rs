@@ -1195,7 +1195,7 @@ pub(crate) fn rows_sharing_key(row: &str, vk: u8) -> Vec<&'static str> {
     }
     let key = vk_name(normalize_rebind_vk(vk));
     let counts = |row: &str| !truekeys::on() || is_own_hotkey(row);
-    CONTROLS.iter().filter(|m| m.key != row && counts(m.key) && keys_of(m.key).contains(&key)).map(|m| m.label).collect()
+    CONTROLS.iter().filter(|m| m.key != row && counts(m.key) && keys_of(m.key).contains(&key)).map(|m| m.key).collect()
 }
 
 pub(crate) fn profile() -> Profile {

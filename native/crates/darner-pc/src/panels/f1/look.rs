@@ -1079,12 +1079,6 @@ const KEYS: &str = "look.tab.keys";
 /// The trainer's tab (`super::trainer`).
 const TRAINER: &str = "look.tab.trainer";
 const ONLINE: &str = "online.tab";
-/// The trainer tab's credit line: Darner's trainer is a small part of worldsmith's.
-const TRAINER_CREDIT: &str = "Based on worldsmith by worldsmithh (git.gtahub.st/WorldSmith/WorldSmithTrainerVI). \
-    For a full trainer, we recommend using theirs.";
-/// The same credit line in Chinese, keeping the attribution name and link.
-const TRAINER_CREDIT_ZH: &str = "基于 worldsmith by worldsmithh（git.gtahub.st/WorldSmith/WorldSmithTrainerVI）制作。完整版修改器推荐使用他们的作品。";
-
 /// The QUICK tab, first: its first section's rows drawn as cards.
 const QUICK: &str = "look.tab.quick";
 /// The search's results: a tab after the others, shown while the box is open.
@@ -3282,14 +3276,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                         match mouse::reset_control(meta.key) {
                             Ok((name, path)) => {
                                 tracing::info!("controls       reset {} -> {} (written to {})", meta.key, name, path.display());
-                                s.menu.note = Some(format!(
-                                    "Reset {} -> {name} (saved to {}).",
-                                    meta.label,
-                                    path.file_name().unwrap_or_default().to_string_lossy()
-                                ));
+                                let file = path.file_name().unwrap_or_default().to_string_lossy();
+                                s.menu.note = Some(crate::panels::f1::base::core::i18n::format(super::menu::said::RESET, &[&t(&mouse::name_key(meta.key)), &name, &file]));
                             }
                             Err(e) => {
-                                s.menu.note = Some(format!("Reset {} failed: {e}", meta.label));
+                                s.menu.note = Some(crate::panels::f1::base::core::i18n::format(super::menu::said::RESET_FAILED, &[&t(&mouse::name_key(meta.key)), &e]));
                             }
                         }
                     }
@@ -4437,7 +4428,7 @@ fn view(s: &State) -> View {
         if !view.help_text.is_empty() {
             view.help_text.push_str("\n\n");
         }
-        view.help_text.push_str(if chinese { TRAINER_CREDIT_ZH } else { TRAINER_CREDIT });
+        view.help_text.push_str(t(super::menu::said::CREDIT));
     }
     // (A list explains itself, also over the bar it was opened from.)
     if let Some(target) = s.menu.look.shortcut
