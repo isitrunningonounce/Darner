@@ -10,6 +10,10 @@
 //! A second pool ends the same way, at +0x3e425da: 40,000 entries of 16 bytes, one for each thing the engine has by its name while something names it.
 //! Three players' games ended there with 40,000 of 40,000 in use, two of them with details drawn four times as far and more (of the third it is
 //! not known). It has 60,000 now (0.3 MiB more); the table beside it is made after the pool's own number. Places have 16 bits.
+//!
+//! A third one ends at +0x35ca2d2: 8,000 entries of 0x120 bytes, made from lists of things placed in the world (+0x35c9eb0; what they are is not
+//! known). A player's game ended there with 8,000 of 8,000 in use, with crowds, traffic and draw distance at 150 % and details drawn four times as far.
+//! It has 16,000 now (2.2 MiB more). All that go over it take the number from the pool, and a handle has 17 bits for the place.
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 
@@ -24,9 +28,15 @@ const NAMED_AT: usize = 0x05DC_1020;
 const NAMED_ASKS: [u8; 5] = [0xE8, 0x1B, 0xDF, 0x30, 0xFF]; // call +0x50cef40
 const NAMED_PLACES: u32 = 60_000;
 
+/// Where the engine asks for the third pool's, and how many there are now.
+const PLACED_AT: usize = 0x05AD_9B60;
+const PLACED_ASKS: [u8; 5] = [0xE8, 0xDB, 0x53, 0x5F, 0xFF]; // call +0x50cef40
+const PLACED_PLACES: u32 = 16_000;
+
 /// Where the engine has the pools' addresses, and in a pool: how many places there are, and how many are in use.
 const POOL: usize = 0x098F_1478;
 const NAMED_POOL: usize = 0x098D_26A0;
+const PLACED_POOL: usize = 0x0A9E_C958;
 const COUNT: usize = 0xC;
 const USED: usize = 0x10;
 
@@ -36,6 +46,8 @@ static MOST: AtomicU32 = AtomicU32::new(0);
 static EVER: AtomicU32 = AtomicU32::new(0);
 /// Of the second pool, in all.
 static NAMED_EVER: AtomicU32 = AtomicU32::new(0);
+/// Of the third pool, in all.
+static PLACED_EVER: AtomicU32 = AtomicU32::new(0);
 
 /// How many places are in use in the pool whose address is at `pool`, and how many there are; none before the engine has made it.
 ///
@@ -65,6 +77,10 @@ pub(super) fn look() {
     if let Some((used, _)) = unsafe { used(base, NAMED_POOL) } {
         NAMED_EVER.fetch_max(used, Relaxed);
     }
+    // SAFETY: as above.
+    if let Some((used, _)) = unsafe { used(base, PLACED_POOL) } {
+        PLACED_EVER.fetch_max(used, Relaxed);
+    }
 }
 
 /// How full the pool is, for the log.
@@ -78,7 +94,9 @@ pub(crate) fn line() -> Option<String> {
     let most = MOST.swap(0, Relaxed).max(now);
     // SAFETY: as above.
     let named = unsafe { used(base, NAMED_POOL) }.map_or_else(String::new, |(now, of)| format!("; things by name: {now} of {of}, at most {}", NAMED_EVER.load(Relaxed).max(now)));
-    Some(format!("the world's objects there in full: {now} of {of}, at most {most} since the last line and {} in all{named}", EVER.load(Relaxed).max(most)))
+    // SAFETY: as above.
+    let placed = unsafe { used(base, PLACED_POOL) }.map_or_else(String::new, |(now, of)| format!("; placed things: {now} of {of}, at most {}", PLACED_EVER.load(Relaxed).max(now)));
+    Some(format!("the world's objects there in full: {now} of {of}, at most {most} since the last line and {} in all{named}{placed}", EVER.load(Relaxed).max(most)))
 }
 
 /// The answer instead of the question.
@@ -94,6 +112,8 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
     unsafe { super::mend(base, AT, &ASKS, &says(PLACES), "room for the world's objects") }?;
     // SAFETY: as above.
     unsafe { super::mend(base, NAMED_AT, &NAMED_ASKS, &says(NAMED_PLACES), "room for things by name") }?;
+    // SAFETY: as above.
+    unsafe { super::mend(base, PLACED_AT, &PLACED_ASKS, &says(PLACED_PLACES), "room for placed things") }?;
     BASE.store(base, Relaxed);
     Ok(())
 }
@@ -113,6 +133,11 @@ mod tests {
         const { assert!(super::NAMED_PLACES > 40_000 && super::NAMED_PLACES < 0xFFFE) };
         let by = i32::from_le_bytes(super::NAMED_ASKS[1..].try_into().unwrap());
         assert_eq!((super::NAMED_AT + 5).wrapping_add_signed(by as isize), 0x050C_EF40);
+        // The third pool's: a place has 17 bits, as the first one's.
+        assert_eq!(super::says(super::PLACED_PLACES), [0xB8, 0x80, 0x3E, 0, 0]);
+        const { assert!(super::PLACED_PLACES > 8_000 && super::PLACED_PLACES < 0x1_FFFE) };
+        let by = i32::from_le_bytes(super::PLACED_ASKS[1..].try_into().unwrap());
+        assert_eq!((super::PLACED_AT + 5).wrapping_add_signed(by as isize), 0x050C_EF40);
     }
 
     #[test]
