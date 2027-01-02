@@ -218,6 +218,25 @@ pub(super) struct Line {
     pub(super) value: String,
 }
 
+/// Why an import did not happen, in the menu's language. The reason itself stays in English, which is what the log keeps; what Windows says is left as
+/// it is, so that it can be searched for.
+fn shown(why: &str) -> String {
+    use crate::panels::f1::base::core::i18n::{format, text};
+    match why {
+        "the file is too large to be a settings file" => return text("share.error.too_large").to_owned(),
+        "not a settings file made by the export (no [darner-settings] version)" => return text("share.error.not_export").to_owned(),
+        "the file dialog failed" => return text("share.error.dialog").to_owned(),
+        _ => {}
+    }
+    if let Some((version, rest)) = why.strip_prefix("version ").and_then(|r| r.split_once(" is not one this build reads (it reads up to ")) {
+        return format("share.error.version", &[&version, &rest.trim_end_matches(')')]);
+    }
+    match why.strip_prefix("COM did not start (").and_then(|r| r.strip_suffix(')')) {
+        Some(code) => format("share.error.com", &[&code]),
+        None => why.to_owned(),
+    }
+}
+
 /// The lines of an import file, or why it is not a settings file.
 pub(super) fn parse(text: &str) -> Result<Vec<Line>, String> {
     let text = text.trim_start_matches('\u{feff}');
@@ -614,7 +633,7 @@ pub(super) fn import_file(s: &mut State, path: &Path) -> String {
         }
         Err(e) => {
             tracing::info!("settings       import: {} not imported ({e})", path.display());
-            crate::panels::f1::base::core::i18n::format("share.import_failed", &[&e])
+            crate::panels::f1::base::core::i18n::format("share.import_failed", &[&shown(&e)])
         }
     }
 }
@@ -798,7 +817,7 @@ fn pick_file(owner: isize, start: Option<&Path>) -> Result<Option<PathBuf>, Stri
         FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog, IShellItem,
         SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
     };
-    use windows::core::{HRESULT, PCWSTR, w};
+    use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 
     const ERROR_CANCELLED: u32 = 1223;
     // SAFETY: COM on a thread of its own, initialised and uninitialised here;
@@ -813,14 +832,14 @@ fn pick_file(owner: isize, start: Option<&Path>) -> Result<Option<PathBuf>, Stri
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR)?;
             let for_tv = FOR_TV.load(std::sync::atomic::Ordering::Relaxed);
-            dialog.SetTitle(if for_tv { w!("Select Steam game for TV") } else { w!("Import F10 settings (.ini)") })?;
+            // (Kept until the dialog is gone: it is given pointers to them.)
+            let of = |key: &str| HSTRING::from(crate::panels::f1::base::core::i18n::text(key));
+            let title = of(if for_tv { "share.picker.tv_title" } else { "share.picker.settings_title" });
+            let (named, all) = (of(if for_tv { "share.picker.game_files" } else { "share.picker.settings_files" }), of("share.picker.all_files"));
+            dialog.SetTitle(PCWSTR(title.as_ptr()))?;
             let types = [
-                if for_tv {
-                    COMDLG_FILTERSPEC { pszName: w!("Games (*.exe)"), pszSpec: w!("*.exe") }
-                } else {
-                    COMDLG_FILTERSPEC { pszName: w!("Settings (*.ini)"), pszSpec: w!("*.ini") }
-                },
-                COMDLG_FILTERSPEC { pszName: w!("All files"), pszSpec: w!("*.*") },
+                COMDLG_FILTERSPEC { pszName: PCWSTR(named.as_ptr()), pszSpec: if for_tv { w!("*.exe") } else { w!("*.ini") } },
+                COMDLG_FILTERSPEC { pszName: PCWSTR(all.as_ptr()), pszSpec: w!("*.*") },
             ];
             dialog.SetFileTypes(&types)?;
             if let Some(start) = start {
@@ -893,7 +912,7 @@ pub(super) fn finish_pick(s: &mut State, result: Result<Option<PathBuf>, String>
         return match result {
             // (Whoever cancels keeps what they had, and so does whoever takes a file of no game of Steam's.)
             Ok(None) => String::new(),
-            Err(e) => crate::panels::f1::base::core::i18n::format("share.dialog_failed", &[&e]),
+            Err(e) => crate::panels::f1::base::core::i18n::format("share.dialog_failed", &[&shown(&e)]),
             Ok(Some(path)) if !crate::television::copy::is_a_game(&path) => crate::panels::f1::base::core::i18n::text("television.not_steam").to_owned(),
             Ok(Some(path)) => {
                 let name = tv_game(s, Some(&path)).unwrap_or_default();
@@ -903,7 +922,7 @@ pub(super) fn finish_pick(s: &mut State, result: Result<Option<PathBuf>, String>
     }
     match result {
         Ok(None) => crate::panels::f1::base::core::i18n::text("share.cancelled").to_owned(),
-        Err(e) => crate::panels::f1::base::core::i18n::format("share.dialog_failed", &[&e]),
+        Err(e) => crate::panels::f1::base::core::i18n::format("share.dialog_failed", &[&shown(&e)]),
         Ok(Some(path)) => import_file(s, &path),
     }
 }
@@ -931,6 +950,24 @@ fn open_import_dialog(s: &State) -> String {
     } else {
         crate::panels::f1::base::core::i18n::text("share.dialog_busy").to_owned()
     }
+}
+
+/// Each reason an import gives is in the catalog, in English as the code says it.
+#[cfg(test)]
+#[test]
+fn why_an_import_did_not_happen_is_in_the_catalog() {
+    let version = parse("[darner-settings]\nversion = 999\n").unwrap_err();
+    let none = parse("[settings]\n").unwrap_err();
+    for why in [&version, &none, "the file is too large to be a settings file", "the file dialog failed", "COM did not start (0x80010106)"] {
+        assert_eq!(shown(why), why);
+    }
+    for key in ["too_large", "not_export", "version", "dialog", "com"] {
+        assert!(darner_core::i18n::lookup(&format!("share.error.{key}")).is_some(), "{key}");
+    }
+    for key in ["settings_title", "tv_title", "settings_files", "game_files", "all_files"] {
+        assert!(darner_core::i18n::lookup(&format!("share.picker.{key}")).is_some(), "{key}");
+    }
+    assert_eq!(shown("Access is denied. (os error 5)"), "Access is denied. (os error 5)");
 }
 
 #[cfg(test)]
