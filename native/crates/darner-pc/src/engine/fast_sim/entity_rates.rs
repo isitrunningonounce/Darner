@@ -360,15 +360,15 @@ pub(super) unsafe fn prepare(base: usize, plan: &mut Plan) -> Result<(), String>
     };
     plan.calls.push(call);
     unsafe {
-        crowd::prepare(base, plan)?;
-        drivers::prepare(base, plan)?;
-        parts::prepare(base, plan)?;
-        passes::prepare(base, plan)?;
-        distant::prepare(base, plan)?;
-        textures::prepare(base, plan)?;
-        effects::prepare(base, plan)?;
-        seen::prepare(base, plan)?;
-        parked::prepare(base, plan)
+        plan.part("crowd", |plan| crowd::prepare(base, plan))?;
+        plan.part("drivers", |plan| drivers::prepare(base, plan))?;
+        plan.part("parts", |plan| parts::prepare(base, plan))?;
+        plan.part("passes", |plan| passes::prepare(base, plan))?;
+        plan.part("distant", |plan| distant::prepare(base, plan))?;
+        plan.part("textures", |plan| textures::prepare(base, plan))?;
+        plan.part("effects", |plan| effects::prepare(base, plan))?;
+        plan.part("seen", |plan| seen::prepare(base, plan))?;
+        plan.part("parked", |plan| parked::prepare(base, plan))
     }
 }
 

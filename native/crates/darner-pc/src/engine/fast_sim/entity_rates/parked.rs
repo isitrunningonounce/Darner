@@ -268,8 +268,14 @@ unsafe fn row(component: *const u8) -> Option<(&'static Row, *mut u8, u32)> {
         }
         let id: u32 = read(entity, 0x9c);
         let row = row_of(id)?;
-        (row.vehicle.load(Ordering::Acquire) == id).then_some((row, entity, id))
+        // (One that was not looked at lately has no row that says anything: it would rest for good.)
+        (row.vehicle.load(Ordering::Acquire) == id && lately(row.seen.load(Ordering::Relaxed), FRAME.load(Ordering::Acquire))).then_some((row, entity, id))
     }
+}
+
+/// Whether it was looked at in this frame or the last one.
+fn lately(seen: u32, frame: u32) -> bool {
+    frame.wrapping_sub(seen) <= 1
 }
 
 fn turn(id: u32, turns: u32) -> bool {
@@ -556,4 +562,13 @@ pub(super) unsafe fn prepare(base: usize, plan: &mut Plan) -> Result<(), String>
             .push(call(base, "parked_vehicles_direct", at, start, with));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_row_says_nothing_once_its_vehicle_is_not_looked_at() {
+        assert!(super::lately(7, 7) && super::lately(7, 8) && super::lately(u32::MAX, 0));
+        assert!(!super::lately(7, 9) && !super::lately(7, 6_000));
+    }
 }

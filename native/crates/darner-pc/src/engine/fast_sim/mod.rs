@@ -36,10 +36,27 @@ struct Plan {
     entries: Vec<Entry>,
     detours: Vec<(Entry, &'static AtomicUsize)>,
     reads: Vec<ClockRead>,
+    without: Vec<&'static str>,
 }
 
 fn enabled(value: Option<&str>) -> bool {
     value == Some("1")
+}
+
+/// The parts `DARNER_FAST_SIM_WITHOUT` can leave out, to find the one a fault comes from. (The entities' rates themselves are not one: the others go
+/// by the step they measure.)
+const PARTS: [&str; 10] = ["jobs", "crowd", "drivers", "parts", "passes", "distant", "textures", "effects", "seen", "parked"];
+
+/// The parts named in `value`, and the words in it that are none.
+fn without(value: &str) -> (Vec<&'static str>, Vec<&str>) {
+    let (mut out, mut unknown) = (Vec::new(), Vec::new());
+    for word in value.split([',', ' ']).filter(|word| !word.is_empty()) {
+        match PARTS.iter().find(|part| **part == word) {
+            Some(part) => out.push(*part),
+            None => unknown.push(word),
+        }
+    }
+    (out, unknown)
 }
 
 /// All ranges must belong to mapped, readable code. No concurrent patchers.
@@ -66,12 +83,26 @@ unsafe fn same(base: usize, start: usize, end: usize, expected: &str) -> bool {
 }
 
 impl Plan {
-    unsafe fn prepare(base: usize) -> Result<Self, String> {
-        let mut plan = Plan::default();
+    /// Prepares one part. One that is left out is prepared all the same, since others may use what it holds, and changes nothing of the engine's.
+    fn part(&mut self, name: &str, prepare: impl FnOnce(&mut Self) -> Result<(), String>) -> Result<(), String> {
+        debug_assert!(PARTS.contains(&name));
+        let before = (self.calls.len(), self.entries.len(), self.detours.len(), self.reads.len());
+        prepare(self)?;
+        if self.without.contains(&name) {
+            self.calls.truncate(before.0);
+            self.entries.truncate(before.1);
+            self.detours.truncate(before.2);
+            self.reads.truncate(before.3);
+        }
+        Ok(())
+    }
+
+    unsafe fn prepare(base: usize, without: Vec<&'static str>) -> Result<Self, String> {
+        let mut plan = Plan { without, ..Plan::default() };
         // SAFETY: install checked the build. Modules only populate the plan and their
         // private state here, and have no callers until all hooks have been placed.
         unsafe {
-            simulation::prepare(base, &mut plan)?;
+            plan.part("jobs", |plan| simulation::prepare(base, plan))?;
             entity_rates::prepare(base, &mut plan)?;
         }
         let mut sites = Vec::new();
@@ -126,6 +157,7 @@ impl Plan {
             replacements = self.entries.len(),
             detours = self.detours.len(),
             clock_reads = self.reads.len(),
+            without = self.without.join(","),
             "fast simulation: installed"
         );
         Ok(())
@@ -142,7 +174,12 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
         tracing::warn!("fast simulation: unsupported build, left off");
         return Ok(());
     }
-    match unsafe { Plan::prepare(base) } {
+    let value = std::env::var("DARNER_FAST_SIM_WITHOUT").unwrap_or_default();
+    let (without, unknown) = without(&value);
+    if !unknown.is_empty() {
+        tracing::warn!("fast simulation: DARNER_FAST_SIM_WITHOUT knows no {}; its parts: {}", unknown.join(", "), PARTS.join(", "));
+    }
+    match unsafe { Plan::prepare(base, without) } {
         Ok(plan) => unsafe { plan.apply() },
         Err(reason) => {
             tracing::warn!(%reason, "fast simulation: left off");
@@ -168,6 +205,22 @@ mod tests {
             assert!(!enabled(value));
         }
         assert!(enabled(Some("1")));
+    }
+
+    #[test]
+    fn a_part_that_is_left_out_changes_nothing_and_the_others_stay() {
+        assert_eq!(without("parked, crowd,,wheels"), (vec!["parked", "crowd"], vec!["wheels"]));
+        assert_eq!(without(""), (vec![], vec![]));
+        let add = |plan: &mut Plan| {
+            plan.calls.push(Call { name: "x", at: 0, expected: [0xe8; 5], with: 0 });
+            plan.reads.push(ClockRead { at: 0, old: [0; 4], new: [0; 4] });
+            Ok(())
+        };
+        let mut plan = Plan { without: vec!["parked"], ..Plan::default() };
+        plan.part("crowd", add).unwrap();
+        plan.part("parked", add).unwrap();
+        assert_eq!((plan.calls.len(), plan.reads.len()), (1, 1));
+        assert!(plan.part("parked", |_| Err("differs".into())).is_err());
     }
 
     #[test]
