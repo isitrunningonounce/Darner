@@ -795,7 +795,7 @@
         "look.share.export.about": "Zapíše všechna nastavení nabídky F10 do {0} vedle souboru settings.ini a zobrazí soubor v Průzkumníku. Export můžete sdílet. Složky, cesty a nastavení specifická pro tento počítač se vynechají.",
         "look.share.export.label": "Export nastavení",
         "look.share.export.value": "Exportovat",
-        "look.share.import.about": "Načte a použije exportovaný soubor .ini vybraný v dialogu Windows. Neznámé klíče, neplatné hodnoty, složky a cesty se přeskočí.",
+        "look.share.import.about": "Načte a použije exportovaný soubor .ini vybraný v dialogu Windows. Neznámé klíče, neplatné hodnoty, složky a cesty se přeskočí. Předchozí nastavení zůstane ve složce souboru settings.ini jako darner-settings-before-import.ini: importem se vrátíte zpět.",
         "look.share.import.label": "Import nastavení",
         "look.share.import.value": "Vybrat soubor...",
         "look.share.export_controls.about": "Zapíše jen vaše přiřazení kláves a ovladače a makra do darner-controls-export.ini vedle settings.ini a ukáže ho v Průzkumníku, abyste je mohli sdílet.",

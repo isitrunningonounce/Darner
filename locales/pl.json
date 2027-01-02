@@ -795,7 +795,7 @@
         "look.share.export.about": "Zapisuje wszystkie ustawienia F10 do pliku {0} obok settings.ini i pokazuje go w Eksploratorze, aby można go było udostępnić. Foldery, ścieżki i wszystko, co dotyczy tylko tego komputera, są pomijane.",
         "look.share.export.label": "Eksportuj ustawienia",
         "look.share.export.value": "Eksportuj teraz",
-        "look.share.import.about": "Wczytuje wyeksportowany plik .ini wybrany w oknie Windows i stosuje go. Nieznane klucze są ignorowane; nieprawidłowe wartości, foldery i ścieżki są pomijane.",
+        "look.share.import.about": "Wczytuje wyeksportowany plik .ini wybrany w oknie Windows i stosuje go. Nieznane klucze są ignorowane; nieprawidłowe wartości, foldery i ścieżki są pomijane. Poprzednie ustawienia zostają w folderze pliku settings.ini jako darner-settings-before-import.ini: zaimportuj go, aby wrócić.",
         "look.share.import.label": "Importuj ustawienia",
         "look.share.import.value": "Wybierz plik...",
         "look.share.export_controls.about": "Zapisuje tylko przypisania klawiszy, przycisków kontrolera i makra do darner-controls-export.ini obok settings.ini i pokazuje go w Eksploratorze, aby można je udostępnić.",

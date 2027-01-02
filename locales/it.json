@@ -796,7 +796,7 @@
         "look.share.export.about": "Scrive tutte le impostazioni di F10 in {0} accanto a settings.ini e lo mostra in Esplora file, così puoi condividerlo. Cartelle, percorsi e tutto ciò che è specifico di questo PC vengono esclusi.",
         "look.share.export.label": "Esporta impostazioni",
         "look.share.export.value": "Esporta ora",
-        "look.share.import.about": "Legge un file .ini esportato, scelto nella finestra di Windows, e lo applica. Le chiavi sconosciute vengono ignorate; i valori non validi, le cartelle e i percorsi vengono saltati.",
+        "look.share.import.about": "Legge un file .ini esportato, scelto nella finestra di Windows, e lo applica. Le chiavi sconosciute vengono ignorate; i valori non validi, le cartelle e i percorsi vengono saltati. Le impostazioni di prima restano nella cartella di settings.ini come darner-settings-before-import.ini: importalo per tornare indietro.",
         "look.share.import.label": "Importa impostazioni",
         "look.share.import.value": "Scegli file...",
         "look.share.export_controls.about": "Scrive solo i tasti, i comandi del controller e le macro in darner-controls-export.ini accanto a settings.ini e lo mostra in Esplora file, così puoi condividerli.",

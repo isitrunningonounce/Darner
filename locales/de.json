@@ -799,7 +799,7 @@
         "look.share.export.about": "Schreibt alle F10-Einstellungen in {0} neben settings.ini und zeigt die Datei im Explorer, zum Teilen. Ordner, Pfade und alles, was nur zu diesem PC gehört, fehlen darin.",
         "look.share.export.label": "Einstellungen exportieren",
         "look.share.export.value": "Jetzt exportieren",
-        "look.share.import.about": "Liest eine exportierte .ini aus dem Windows-Dialog und wendet sie an. Unbekannte Schlüssel werden ignoriert; ungültige Werte, Ordner und Pfade werden übersprungen.",
+        "look.share.import.about": "Liest eine exportierte .ini aus dem Windows-Dialog und wendet sie an. Unbekannte Schlüssel werden ignoriert; ungültige Werte, Ordner und Pfade werden übersprungen. Was vorher galt, liegt im Ordner der settings.ini als darner-settings-before-import.ini: importiere es, um zurückzugehen.",
         "look.share.import.label": "Einstellungen importieren",
         "look.share.import.value": "Datei wählen...",
         "look.share.export_controls.about": "Schreibt nur deine Tastenbelegung sowie Controller-Belegung und Makros in darner-controls-export.ini neben settings.ini und zeigt sie im Explorer, damit du sie teilen kannst.",

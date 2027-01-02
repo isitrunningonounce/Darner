@@ -36,6 +36,9 @@ pub(super) const FILE_NAME: &str = "darner-settings-export.ini";
 /// The file of F1 > Settings > Export controls: key bindings and controller bindings only.
 pub(super) const CONTROLS_FILE_NAME: &str = "darner-controls-export.ini";
 
+/// What the settings were before the last import, beside `settings.ini` too: imported, it gives them back, and holds what it took the place of.
+pub(super) const BEFORE_NAME: &str = "darner-settings-before-import.ini";
+
 /// The next import (its dialog) applies only key bindings and controller bindings.
 static CONTROLS_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -570,6 +573,14 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
     Outcome { applied, skipped: plan.skipped, ignored: plan.ignored.len(), restart }
 }
 
+/// The text of [`BEFORE_NAME`]: an export that names the console even where nobody chose one, as what is imported may.
+fn before(mut now: Vec<Entry>, series_s: bool) -> String {
+    if !now.iter().any(|e| e.section == MENU_SECTION && e.key == "console") {
+        now.push(entry(MENU_SECTION, "console", if series_s { "series-s" } else { "series-x" }));
+    }
+    render(&now)
+}
+
 /// Reads `path` as an export and applies it; the note says what happened.
 pub(super) fn import_file(s: &mut State, path: &Path) -> String {
     let result = (|| -> Result<Outcome, String> {
@@ -581,6 +592,12 @@ pub(super) fn import_file(s: &mut State, path: &Path) -> String {
         let lines = parse(&mouse::decode_controls(&bytes))?;
         let plan = plan(&lines);
         let only = CONTROLS_ONLY.swap(false, std::sync::atomic::Ordering::Relaxed);
+        // (After `path` was read: it may be this very file.)
+        let kept = s.path.with_file_name(BEFORE_NAME);
+        match save(&kept, &before(snapshot(s), menu::series_s(s))) {
+            Ok(()) => tracing::info!("settings       import: what they were is kept in {}", kept.display()),
+            Err(e) => tracing::warn!("settings       import: what they were is not kept in {} ({e})", kept.display()),
+        }
         Ok(apply(s, if only { plan.bindings_only() } else { plan }))
     })();
     match result {
@@ -933,5 +950,19 @@ mod changed_tests {
         assert!(others > 50, "{others}");
         // (An option of the other section is left out by its own word, `default`.)
         assert!(as_it_comes(&entry(MENU_SECTION, "see", "20")) && !as_it_comes(&entry(SETTINGS_SECTION, "text", "small")));
+    }
+
+    #[test]
+    fn what_was_before_an_import_can_be_imported() {
+        let now = || vec![entry(SETTINGS_SECTION, SETTINGS[0].key, "default"), entry(MENU_SECTION, "see", "20")];
+        let has = |text: &str, value: &str| parse(text).unwrap().iter().filter(|l| l.key == "console" && l.value == value).count();
+        assert_eq!((has(&before(now(), true), "series-s"), has(&before(now(), false), "series-x")), (1, 1));
+        // One that was chosen stays the only one.
+        let mut chosen = now();
+        chosen.push(entry(MENU_SECTION, "console", "series-x"));
+        let text = before(chosen, true);
+        assert_eq!((has(&text, "series-x"), has(&text, "series-s")), (1, 0));
+        let plan = plan(&parse(&text).unwrap());
+        assert!(plan.skipped.is_empty() && plan.ignored.is_empty());
     }
 }

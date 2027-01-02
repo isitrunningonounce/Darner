@@ -796,7 +796,7 @@
         "look.share.export.about": "F10'daki tüm ayarları settings.ini'nin yanındaki {0} dosyasına yazar ve Gezgin'de gösterir; böylece paylaşabilirsiniz. Klasörler, yollar ve bu bilgisayara özel her şey dosyaya konmaz.",
         "look.share.export.label": "Ayarları dışa aktar",
         "look.share.export.value": "Şimdi dışa aktar",
-        "look.share.import.about": "Windows penceresinde seçtiğiniz dışa aktarılmış .ini dosyasını okuyup uygular. Bilinmeyen anahtarlar yok sayılır; geçersiz değerler, klasörler ve yollar atlanır.",
+        "look.share.import.about": "Windows penceresinde seçtiğiniz dışa aktarılmış .ini dosyasını okuyup uygular. Bilinmeyen anahtarlar yok sayılır; geçersiz değerler, klasörler ve yollar atlanır. Önceki ayarlarınız settings.ini klasöründe darner-settings-before-import.ini olarak saklanır: geri dönmek için onu içe aktarın.",
         "look.share.import.label": "Ayarları içe aktar",
         "look.share.import.value": "Dosya seç...",
         "look.share.export_controls.about": "Yalnızca tuş atamalarınızı, kumanda atamalarınızı ve makroları settings.ini yanındaki darner-controls-export.ini dosyasına yazar ve paylaşabilmeniz için Gezgin'de gösterir.",
