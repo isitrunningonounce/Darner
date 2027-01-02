@@ -35,7 +35,7 @@ pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, c: &Choices, rep
         return Ok(());
     }
     if !crate::system::saves_settle(Duration::from_secs(5)) {
-        return Err("The game is still saving. Try again in a moment.".into());
+        return Err(tr("bench.fail.saving").into());
     }
     if bench::no_save() {
         return Err(tr("bench.run.no_save").into());
@@ -43,7 +43,7 @@ pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, c: &Choices, rep
     let mut job = studio::bench_job(s, goal, series_s, c, super::base::profiles::MAIN);
     job.replace = replace;
     let with = bench::ready(goal)?;
-    let copy = bench::copied().ok_or("the game has no data folder yet")?;
+    let copy = bench::copied().ok_or_else(|| tr("bench.fail.no_data"))?;
     // The copy's files get what every measure has; the player's stay as they are.
     let said = |e: std::io::Error| format!("{}: {e}", copy.display());
     let settings = copy.join("settings.ini");
@@ -128,7 +128,19 @@ fn told(cut: &bench::Cut) -> String {
     match cut {
         bench::Cut::Cancelled => tr("bench.run.cancelled").to_owned(),
         bench::Cut::NoWorld => tr("bench.run.no_world").to_owned(),
-        bench::Cut::Stopped(why) => fmt("bench.run.stopped", &[why]),
+        bench::Cut::Stopped(why) => fmt("bench.run.stopped", &[&stop_reason(why)]),
+    }
+}
+
+/// The run's own reasons in the player's language. (What the scene says stays as it is.)
+fn stop_reason(why: &str) -> String {
+    match why {
+        "the benchmark has too few frames of its first values" => tr("bench.why.few_first").to_owned(),
+        "the benchmark has too few frames of what it picked" => tr("bench.why.few_picked").to_owned(),
+        _ => match why.strip_prefix("step ").and_then(|rest| rest.strip_suffix(" minutes")).and_then(|rest| rest.split_once(" did not end within ")) {
+            Some((step, minutes)) => fmt("bench.why.stuck", &[&step, &minutes]),
+            None => why.to_owned(),
+        },
     }
 }
 
@@ -329,6 +341,14 @@ mod tests {
         let said = told(&bench::Cut::Stopped("go stop1: never started".into()));
         assert!(said.contains("go stop1: never started"), "{said}");
         assert_ne!(told(&bench::Cut::NoWorld), told(&bench::Cut::Cancelled));
+    }
+
+    #[test]
+    fn the_runs_own_reasons_are_known() {
+        // (In English they read as the run writes them.)
+        for why in ["the benchmark has too few frames of its first values", "the benchmark has too few frames of what it picked", "step 2 did not end within 5 minutes", "go stop1: never started"] {
+            assert_eq!(darner_core::i18n::in_english(|| stop_reason(why)), why);
+        }
     }
 
     #[test]
