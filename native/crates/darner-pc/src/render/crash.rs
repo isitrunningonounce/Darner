@@ -294,7 +294,7 @@ fn known(device: &ID3D12Device) -> String {
     if on() {
         text += &lists_of(device);
     }
-    if !text.contains(COULD_NOT_READ)
+    if !is_placed(&text)
         && let Some(all) = ALL.get()
     {
         let _ = write!(text, "; addresses of the card's: {}", all());
@@ -303,6 +303,12 @@ fn known(device: &ID3D12Device) -> String {
 }
 
 const COULD_NOT_READ: &str = "; it could not read ";
+
+/// Whether an address the card could not read is told, and whose it is: `: ` and that come right behind it ([`fault`]). Where nobody knows it, what
+/// there is beside it may tell.
+fn is_placed(text: &str) -> bool {
+    text.split_once(COULD_NOT_READ).is_some_and(|(_, at)| at.split(';').next().is_some_and(|at| at.contains(": ")))
+}
 
 /// An address as the device gives it. Intel's begin above bit 47, which is repeated above there, and the one its card could not read comes without that.
 fn whole(at: u64) -> u64 {
@@ -420,6 +426,14 @@ mod tests {
         for as_it_is in [0, 0x12_3456_7890, 0x7fff_ffff_ffff, 0xffff_8004_0403_0000] {
             assert_eq!(super::whole(as_it_is), as_it_is);
         }
+    }
+
+    #[test]
+    fn an_address_nobody_knows_is_told_with_what_lies_beside_it() {
+        let told = |at: &str| super::is_placed(&format!("; it was 0 min after the start{}{at}; there now: nothing; gone lately: nothing", super::COULD_NOT_READ));
+        assert!(told("0x12345000: 16 bytes into a buffer of ours"));
+        assert!(!told("0x800003c9f000"), "what stands behind it is no place");
+        assert!(!super::is_placed("; no address it could not read: nothing"));
     }
 
     #[test]
