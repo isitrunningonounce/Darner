@@ -187,6 +187,8 @@ fn set_up() -> Result<Option<usize>, String> {
         online::install(file.clone());
         panels::load(file.clone());
         trainer::rows::load(&file);
+        // (The driver takes a moment to answer, and the window need not wait for it.)
+        std::thread::spawn(render::reads_room);
         return panels::launcher::run().map(|()| None);
     }
     // SAFETY: a plain question.

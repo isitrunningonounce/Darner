@@ -399,6 +399,34 @@ unsafe fn on_disk(driver: &Driver, all: Handle, profile: Handle) -> String {
     format!("{on}; {most}")
 }
 
+/// What the driver keeps for this program's programs, in bytes (nought: nothing is set), asked without the card and without changing anything: for the
+/// launcher, which shows it before any game has begun. None: no driver of NVIDIA's answers.
+pub(super) fn room() -> Option<u32> {
+    let path = std::env::current_exe().ok()?;
+    let mut whole = path.to_str().map(plain).and_then(text)?;
+    let driver = Driver::load().ok()?;
+    // SAFETY: as in `set`; the session is closed again, and nothing is written in it.
+    unsafe {
+        let open: unsafe extern "C" fn(*mut Handle) -> i32 = driver.get(0x0694_d52e).ok()?;
+        let close: unsafe extern "C" fn(Handle) -> i32 = driver.get(0xdad9_cff8).ok()?;
+        let load: unsafe extern "C" fn(Handle) -> i32 = driver.get(0x375d_bd6b).ok()?;
+        let find: unsafe extern "C" fn(Handle, *mut u16, *mut Handle, *mut Program) -> i32 = driver.get(0xeee5_66b2).ok()?;
+        let mut all: Handle = std::ptr::null_mut();
+        good(open(&mut all), "NvAPI_DRS_CreateSession").ok()?;
+        let mut profile: Handle = std::ptr::null_mut();
+        let room = match load(all) {
+            0 => match find(all, whole.as_mut_ptr(), &mut profile, &mut *empty::<Program>()) {
+                0 => Some(value(&driver, all, profile, SETTING).unwrap_or(0)),
+                NO_SUCH_PROGRAM => Some(0),
+                _ => None,
+            },
+            _ => None,
+        };
+        close(all);
+        room
+    }
+}
+
 /// So much from the next start on, as the player asks.
 pub(super) fn keep_room(mib: u32) -> Result<(), String> {
     set(Some(mib << 20)).map(|_| ()).map_err(|Refused(why, _)| why)
@@ -477,6 +505,12 @@ mod tests {
         // Chosen: 512, set or not, stays as it is; and 768 is raised to only from less.
         assert_eq!([0, 512, 768, 2048].map(|n| at_least(mib(n), mib(512)) >> 20), [0, 512, 768, 2048]);
         assert_eq!([0, 512, 768, 1024].map(|n| at_least(mib(n), mib(768)) >> 20), [768, 768, 768, 1024]);
+    }
+
+    /// (This program of tests has no profile of its own. Without NVIDIA's driver there is no answer.)
+    #[test]
+    fn what_the_driver_keeps_is_read_without_a_card_opened() {
+        assert_eq!(room(), Driver::load().is_ok().then_some(0));
     }
 
     #[test]

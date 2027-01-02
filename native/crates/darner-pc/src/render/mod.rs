@@ -292,6 +292,13 @@ pub(crate) fn card_name() -> Option<String> {
     figures::card_name()
 }
 
+/// The launcher's menu says how much NVIDIA's driver keeps for the game's programs; in the game the card's start says it (`driver_profile::ask_for_room`).
+pub(crate) fn reads_room() {
+    if let Some(bytes) = driver_profile::room() {
+        crate::session::room_for_programs(bytes);
+    }
+}
+
 /// NVIDIA's driver keeps so many MiB for this program's programs, from the next start on.
 pub(crate) fn keep_room(mib: u32) -> Result<(), String> {
     driver_profile::keep_room(mib)
