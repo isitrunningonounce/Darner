@@ -298,7 +298,7 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
     let there = [&[0x48, 0xB8][..], &(memory as *const () as usize).to_le_bytes(), &[0xFF, 0xE0]].concat();
     let all = [functions, vec![(MEMORY, &*there.leak(), false), (COPIES, COPIES_CODE, false), (INSISTS, INSISTS_CODE, false), (FIT, FIT_CODE, false), (FILES_NEW_FIT, FILES_NEW_FIT_CODE, false), (ROOM_LEAST, ROOM_LEAST_CODE, false), (ROOM_SMALL, ROOM_SMALL_CODE, false), (HEAPS_TURN, HEAPS_TURN_CODE, true), (HEAPS_TURNED_TOO, HEAPS_TURNED_TOO_CODE, false), (HEAPS_TURNED, HEAPS_TURNED_CODE, false), (DESCRIBE_DRAW, HEAPS_TURN_CODE, true), (DESCRIBES, DESCRIBES_CODE, false)]].concat();
     let all = [all, on256::places().into_iter().map(|(place, was)| (place, was, false)).collect()].concat();
-    let base = image(&all, &[0xA94_3AA8, 0xA94_37B0, 0x75E_7408, FRAMES, SIZES, LISTS_GONE, TRANSIENT, MATERIALS, FRAME_HEAPS, COUNTED, COUNT, VIEW_POOL, MATERIALS_USED, BYTES_MOST]);
+    let base = image(&all, &[0xA94_3AA8, 0xA94_37B0, 0x75E_7408, FRAMES, SIZES, LISTS_GONE, TRANSIENT, MATERIALS, FRAME_HEAPS, COUNTED, COUNT, VIEW_POOL, MATERIALS_USED, 0x852_7DC8, 0xAB4_A400, BYTES_MOST]);
     BASE.store(base, Relaxed);
     put(base + 0xA94_3AA8, d.records);
     let lists = Arc::new(Submission::new(&d.gpu.device, d.gpu.queue.clone(), d.r.space.mapper().clone()).unwrap());

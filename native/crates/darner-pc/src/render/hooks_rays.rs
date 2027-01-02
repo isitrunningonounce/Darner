@@ -51,6 +51,16 @@ pub(super) mod place {
     /// The most of those bytes, and how many of them wait to be given back.
     pub(crate) const BYTES_MOST: usize = 0x842_07F0;
     pub(crate) const BYTES_GOING: usize = 0x842_0800;
+    /// The engine's scene for rays. What looks smaller from the camera than an angle is left out of it, and so out of reflections and of light that
+    /// bounces: a car long before a bus. Both angles, in degrees, come from the quality of the structures as the scene is made; a look (of a place or
+    /// a weather) can multiply each, by its number among the engine's looks.
+    pub(crate) const SCENE: usize = 0x852_7DC8;
+    pub(crate) const SMALLEST: [usize; 2] = [0x164, 0x168];
+    pub(crate) const SMALLEST_LOOK: [usize; 2] = [0x444, 0x448];
+    pub(crate) const LOOKS: usize = 0xAB4_A400;
+    pub(crate) const LOOKS_ARE: u32 = 1407;
+    /// The engine's own most.
+    pub(crate) const SMALLEST_MOST: f32 = 8.0;
 }
 
 slots! { O_MEMORY O_MEMORY_BACK O_FILE O_GONE O_STRETCH }
@@ -145,6 +155,7 @@ extern "system" fn gone(list: u32) {
     // SAFETY: the engine's own call, before it empties the list.
     listening("structures' end", |s| unsafe {
         s.how_full();
+        s.smallest();
         s.gone(list);
     });
     original!(O_GONE, fn(u32) -> (), list);
@@ -233,6 +244,23 @@ impl State {
         }
     }
 
+    /// The angles under which the engine leaves things out of what rays may hit, for the log when they change.
+    ///
+    /// # Safety
+    /// The engine's variables.
+    unsafe fn smallest(&self) {
+        static SAID: [AtomicU32; 2] = [const { AtomicU32::new(u32::MAX) }; 2];
+        static LINES: AtomicU32 = AtomicU32::new(0);
+        // SAFETY: the caller's; a scene stays where it is once it is made.
+        let Some(angles) = (unsafe { smallest_angles(get(self.base + place::SCENE), self.base + place::LOOKS) }) else { return };
+        // (To a tenth of a degree: a look comes over some seconds.)
+        let now = angles.map(|a| (a * 10.0).round() as u32);
+        let same = [0, 1].map(|i| SAID[i].swap(now[i], Loose) == now[i]);
+        if same != [true; 2] && LINES.fetch_add(1, Loose) < 40 {
+            tracing::info!("PC renderer: structures: left out of what rays may hit is what looks smaller than {:.1} and {:.1} degrees", angles[0], angles[1]);
+        }
+    }
+
     /// # Safety
     /// A list of the engine's, which this thread is about to empty.
     unsafe fn gone(&self, list: u32) {
@@ -248,6 +276,27 @@ impl State {
             }
         }
     }
+}
+
+/// The engine's angle with what a look makes of it, in degrees.
+fn smallest_angle(own: f32, times: f32) -> f32 {
+    let angle = own * times;
+    if angle.is_finite() { angle.clamp(0.0, place::SMALLEST_MOST) } else { 0.0 }
+}
+
+/// Both angles of a scene (none: it is not made yet), with what the looks make of them now.
+///
+/// # Safety
+/// The engine's scene, or nought, and its looks' numbers.
+unsafe fn smallest_angles(scene: usize, looks: usize) -> Option<[f32; 2]> {
+    // SAFETY: the caller's.
+    (scene != 0).then(|| unsafe {
+        [0, 1].map(|i| {
+            let look = get::<u32>(scene + place::SMALLEST_LOOK[i]);
+            let times = if look < place::LOOKS_ARE { get::<f32>(looks + 4 * look as usize) } else { 1.0 };
+            smallest_angle(get(scene + place::SMALLEST[i]), times)
+        })
+    })
 }
 
 /// So many of the engine's things in a row.
@@ -386,6 +435,27 @@ const _: () = assert!(size_of::<Inputs>() == 24);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_looks_small_is_left_out_by_the_scenes_angles_and_the_looks() {
+        let (mut scene, mut looks) = ([0u32; 0x460 / 4], [1f32; place::LOOKS_ARE as usize]);
+        scene[place::SMALLEST[0] / 4] = 2f32.to_bits();
+        scene[place::SMALLEST[1] / 4] = 1.5f32.to_bits();
+        scene[place::SMALLEST_LOOK[0] / 4] = 0x7e;
+        // (No look has a word about the other.)
+        scene[place::SMALLEST_LOOK[1] / 4] = place::LOOKS_ARE;
+        // SAFETY: both are the test's own, and as large as the engine's.
+        let angles = |scene: &[u32], looks: &[f32]| unsafe { smallest_angles(scene.as_ptr() as usize, looks.as_ptr() as usize) };
+        assert_eq!(angles(&scene, &looks), Some([2.0, 1.5]));
+        looks[0x7e] = 1.5;
+        assert_eq!(angles(&scene, &looks), Some([3.0, 1.5]));
+        looks[0x7e] = 9.0;
+        assert_eq!(angles(&scene, &looks), Some([8.0, 1.5]));
+        looks[0x7e] = f32::NAN;
+        assert_eq!(angles(&scene, &looks), Some([0.0, 1.5]));
+        // SAFETY: none is there, so nothing is read.
+        assert_eq!(unsafe { smallest_angles(0, 0) }, None);
+    }
 
     /// The code as it is behind the change, and what it answers while the player plays and while a place loads.
     fn new_files(mut code: [u8; 8], console: Console) -> (bool, [u8; 8]) {
