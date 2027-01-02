@@ -673,7 +673,7 @@ fn tell_of(name: &str) -> bool {
     }
     told.push(name.into());
     drop(told);
-    crate::panels::lasting_notice(format!("Damaged game file: {name}"), "The game may hang until an undamaged copy is in its place.");
+    crate::panels::lasting_notice_said(crate::panels::Said::new("notice.damaged").with(name), crate::panels::Said::new("notice.damaged.hang"));
     true
 }
 
