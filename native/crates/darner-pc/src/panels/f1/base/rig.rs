@@ -44,6 +44,8 @@
 //! Left out of Darner's: the Resizable BAR check through the Vulkan loader (it changes no pick,
 //! only a note, and loads Vulkan's layers into the process), so [`Hardware::rebar`] stays unknown.
 
+use darner_core::i18n;
+
 /// Darner's F1 presets ("PRESETS" row, its `host/menu.rs`), which the tiers start from.
 mod settings {
     pub const PRESET: &str = "DARNER_MENU_PRESET";
@@ -959,8 +961,12 @@ pub fn summary(rec: &Recommendation) -> String {
 /// The same as one short line for F1's box, without the reasons:
 /// "Preset low for 7.2 GB video memory, RTX 20 series".
 pub fn short_summary(rec: &Recommendation) -> String {
-    let card = rec.rtx_series.map_or_else(String::new, |s| format!(", RTX {s} series"));
-    format!("Preset {} for {} video memory{card}", rec.preset, gb(rec.budget_mb))
+    let preset = i18n::text(&format!("look.auto.preset.{}", rec.preset)).to_owned();
+    let memory = gb(rec.budget_mb);
+    match rec.rtx_series {
+        Some(series) => i18n::format("look.auto.summary_rtx", &[&preset, &memory, &series]),
+        None => i18n::format("look.auto.summary", &[&preset, &memory]),
+    }
 }
 
 // ------------------------------------------------------------ the PC
@@ -1170,4 +1176,18 @@ pub(crate) fn monitor() -> Option<Monitor> {
     // SAFETY: a sized structure the call fills in; no device name: the main monitor.
     let ok = unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) } != 0;
     (ok && mode.dmPelsHeight > 0).then_some(Monitor { width: mode.dmPelsWidth, height: mode.dmPelsHeight, refresh_hz: mode.dmDisplayFrequency })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_preset_has_its_name_in_the_catalog() {
+        for preset in ["ultra", "low", "medium", "high", "veryhigh", "max", "custom"] {
+            let key = format!("look.auto.preset.{preset}");
+            assert_eq!(i18n::in_english(|| i18n::lookup(&key)), Some(preset), "{key}");
+        }
+    }
 }
