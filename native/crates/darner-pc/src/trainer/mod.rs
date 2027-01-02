@@ -622,7 +622,7 @@ pub fn last() -> String {
 /// weather it picked, `weather` (an index into [`WEATHERS`]).
 pub fn last_text(last: &str, weather: usize) -> String {
     if last == "trainer.done.weather" {
-        darner_core::i18n::format(last, &[&WEATHER_NAMES[weather % WEATHER_STEPS]])
+        darner_core::i18n::format(last, &[&weather_label(weather % WEATHER_STEPS)])
     } else if last == "trainer.done.rain" {
         darner_core::i18n::format(last, &[&rain_name(RAIN_STRENGTH.load(Ordering::Relaxed))])
     } else if let Some(row) = ROWS.iter().find(|r| r.done == last) {
@@ -860,7 +860,7 @@ static PROFILE_PICKS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(
 const PROFILE_NAMES: [&str; 4] = ["Psycho", "Violent", "Hardened", "Professional"];
 
 fn profile_name(s: usize) -> String {
-    s.checked_sub(1).and_then(|i| PROFILE_NAMES.get(i)).map_or_else(|| "the game's own".to_owned(), |n| (*n).to_owned())
+    words(&format!("trainer.profile.pick{}", if s <= PROFILE_NAMES.len() { s } else { 0 }))
 }
 
 /// The profile picked on Jason's (`who` 0) or Lucia's (1) row: 0 the title's own, else 1 + the level.
@@ -895,6 +895,16 @@ fn slider(steps: usize, at: usize) -> String {
     format!("[{bar}]")
 }
 
+/// The catalog's text under `key`.
+fn words(key: &str) -> String {
+    darner_core::i18n::text(key).to_owned()
+}
+
+/// What the screen calls weather `w` ([`WEATHER_NAMES`] is what `trainer.ini` and the log call it).
+fn weather_label(w: usize) -> String {
+    words(&format!("trainer.weather.pick{w}"))
+}
+
 fn wind_name(s: usize) -> String {
     slider(WINDS.len(), s)
 }
@@ -905,9 +915,9 @@ const CYCLES: [u64; 6] = [0, 1, 2, 5, 10, 30];
 
 fn cycle_name(s: usize) -> String {
     match CYCLES.get(s).copied().unwrap_or(0) {
-        0 => "off".to_owned(),
-        1 => "every minute".to_owned(),
-        m => format!("every {m} minutes"),
+        0 => words("trainer.weather_cycle.pick0"),
+        1 => words("trainer.weather_cycle.pick1"),
+        m => darner_core::i18n::format("trainer.weather_cycle.every", &[&m]),
     }
 }
 
@@ -1014,7 +1024,7 @@ const RAIN_STEPS: usize = 11;
 
 /// What the Rain strength row calls pick `s`.
 fn rain_name(s: usize) -> String {
-    if s == 0 { "the weather's own".to_owned() } else { format!("{}%", s * 10) }
+    if s == 0 { words("trainer.weather_rain.own") } else { darner_core::i18n::format("trainer.weather_rain.percent", &[&(s * 10)]) }
 }
 
 /// The rain the trainer makes fall at once for rain strength `s` and weather `w` (an index
@@ -1062,7 +1072,7 @@ pub fn list_names(i: usize) -> (Vec<String>, usize) {
     let now = weather() % WEATHER_STEPS;
     let g = weather_group(i).unwrap_or(0);
     (
-        WEATHER_GROUPS[g].iter().map(|&w| WEATHER_NAMES[w].to_owned()).collect(),
+        WEATHER_GROUPS[g].iter().map(|&w| weather_label(w)).collect(),
         WEATHER_GROUPS[g].iter().position(|&w| w == now).unwrap_or(0),
     )
 }
@@ -1135,10 +1145,7 @@ const SEAS: [&str; 13] = [
 ];
 
 fn waves_name(s: usize) -> String {
-    match s.checked_sub(1).and_then(|b| SEAS.get(b).map(|n| (b, n))) {
-        Some((b, name)) => format!("{b} {name}"),
-        None => "the weather's own".to_owned(),
-    }
+    words(&format!("trainer.waves.pick{}", if s <= SEAS.len() { s } else { 0 }))
 }
 
 /// The Ocean waves pick (0 the weather's own, else 1 + the Beaufort number), and the one last
@@ -1203,10 +1210,7 @@ fn pc_clock() -> (u64, u64, u64) {
 const TIMES: [&str; 8] = ["Midnight", "Night", "Dawn", "Morning", "Noon", "Afternoon", "Evening", "Late evening"];
 
 fn time_name(s: usize) -> String {
-    match s.checked_sub(1).and_then(|i| TIMES.get(i).map(|n| (i, n))) {
-        Some((i, name)) => format!("{:02}:00 {name}", i * 3),
-        None => "the game's own".to_owned(),
-    }
+    words(&format!("trainer.time_of_day.pick{}", if s <= TIMES.len() { s } else { 0 }))
 }
 
 /// The Time of day row's pick: 0 leaves the game's clock alone, else 1 + the step to set.
@@ -3080,6 +3084,25 @@ mod tests {
         assert_eq!(RAIN_AT[..2], [RAIN_SET, RAIN_SET + 4]);
         assert!(RAIN_AT.contains(&WET_SET) && RAIN_AT.contains(&PUDDLES_SET));
         assert_eq!(RAIN_AT.len(), 4);
+    }
+
+    /// What the screen calls the rows' values, in English, is what the code calls them.
+    #[test]
+    fn every_value_has_its_name_in_the_catalog() {
+        for (w, name) in WEATHER_NAMES.iter().enumerate() {
+            assert_eq!(weather_label(w), *name);
+        }
+        for (i, name) in TIMES.iter().enumerate() {
+            assert_eq!(time_name(i + 1), format!("{:02}:00 {name}", i * 3));
+        }
+        for (b, name) in SEAS.iter().enumerate() {
+            assert_eq!(waves_name(b + 1), format!("{b} {name}"));
+        }
+        for (i, name) in PROFILE_NAMES.iter().enumerate() {
+            assert_eq!(profile_name(i + 1), *name);
+        }
+        assert_eq!((time_name(0), profile_name(0), waves_name(0)), ("the game's own".into(), "the game's own".into(), "the weather's own".into()));
+        assert_eq!((cycle_name(0), cycle_name(1), cycle_name(2)), ("off".into(), "every minute".into(), "every 2 minutes".into()));
     }
 
     /// Rain strength: the weather's own first (only rain rows rain then), then tenths of full
