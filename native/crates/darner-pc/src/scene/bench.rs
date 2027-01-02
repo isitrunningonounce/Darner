@@ -11,11 +11,23 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+use darner_core::i18n;
+
 use super::go::{Height, Stop};
 use super::Step;
 
 /// By their place in the menu's list.
 pub(crate) const GOALS: [&str; 7] = ["Stable 30", "Best FPS", "Balanced", "Max quality", "Native", "Low latency", "Stable 60"];
+/// The goals as the plan page names them, in the same order.
+const GOAL_KEYS: [&str; 7] = [
+    "studio.goal.quality30",
+    "studio.goal.fps",
+    "studio.goal.balanced",
+    "studio.goal.quality",
+    "studio.goal.native",
+    "studio.goal.latency",
+    "studio.goal.quality60",
+];
 const MOST_FPS: usize = 1;
 const MAX_QUALITY: usize = 3;
 const NATIVE: usize = 4;
@@ -303,7 +315,9 @@ impl Bench {
         }
         text.lines().for_each(|line| tracing::info!("benchmark: {line}"));
         std::fs::write(&self.file, &text).map_err(|e| format!("{}: {e}", self.file.display()))?;
-        crate::panels::notice("Benchmark", format!("{} {reached}: {:.0} fps", GOALS[self.goal], checked.fps));
+        let key = if checked.passes(self.goal) { "bench.run.reached" } else { "bench.run.not_reached" };
+        let said = crate::panels::Said::new(key).with_key(GOAL_KEYS[self.goal]).with(format!("{:.0}", checked.fps));
+        crate::panels::notice_said(crate::panels::Said::new("bench.head"), said);
         Ok(())
     }
 }
@@ -343,12 +357,12 @@ fn place(data: &Path) -> Option<PathBuf> {
 
 /// Copies the saves of the profile in `own` and the settings in `data` to where the benchmark plays, and gives the root of that data folder.
 fn copy(own: &Path, data: &Path) -> Result<PathBuf, String> {
-    let to = place(data).ok_or("the data folder is in no other")?;
-    let root = to.parent().ok_or("the data folder is in no other")?.to_owned();
+    let to = place(data).ok_or_else(|| i18n::text("bench.fail.no_parent"))?;
+    let root = to.parent().ok_or_else(|| i18n::text("bench.fail.no_parent"))?.to_owned();
     let said = |e: std::io::Error| format!("{}: {e}", to.display());
     let mark = to.join(COPY);
     if to.exists() && !mark.is_file() {
-        return Err(format!("{} is there, and no copy of ours", to.display()));
+        return Err(i18n::format("bench.fail.not_copy", &[&to.display()]));
     }
     std::fs::create_dir_all(&to).map_err(said)?;
     std::fs::write(&mark, "Made for the benchmark of the settings advisor, anew for each run.\n").map_err(said)?;
@@ -374,11 +388,11 @@ pub(crate) fn no_save() -> bool {
 /// is only read.
 pub fn ready(goal: usize) -> Result<Vec<(&'static str, String)>, String> {
     if goal >= GOALS.len() {
-        return Err("there is no such goal".into());
+        return Err(i18n::text("bench.fail.no_goal").into());
     }
-    let own = DATA.get().ok_or("the game has no data folder yet")?;
-    let root = copy(own, &shared().ok_or("the game has no data folder yet")?)?;
-    let text = |path: OsString| path.into_string().map_err(|path| format!("{} has letters that cannot be handed on", path.display()));
+    let own = DATA.get().ok_or_else(|| i18n::text("bench.fail.no_data"))?;
+    let root = copy(own, &shared().ok_or_else(|| i18n::text("bench.fail.no_data"))?)?;
+    let text = |path: OsString| path.into_string().map_err(|path| i18n::format("bench.fail.letters", &[&path.display()]));
     let back = text(std::env::var_os("DARNER_DATA_DIR").unwrap_or_default())?;
     Ok(vec![("DARNER_DATA_DIR", text(root.into())?), (BACK, back), (RUN, goal.to_string()), ("DARNER_SCENE_END", "quit".into())])
 }
