@@ -4750,11 +4750,12 @@ fn darner_view(v: &View) -> dmenu::MenuView {
         .map(|(_, ((word, _), key))| format!("{key} {word}"))
         .collect::<Vec<_>>()
         .join("   ");
-    let hint=if v.pad && v.tab==0 && v.presets.is_some() {format!("{} Tools   {} Select   {} Back",keys[0],keys[3],keys[4])} else {hint};
+    let hint=if v.pad && v.tab==0 && v.presets.is_some() {format!("{} {}   {} {}   {} {}",keys[0],t("look.tab.tools"),keys[3],t("look.foot.select"),keys[4],t("look.foot.back"))} else {hint};
     let notes = v.notes.clone();
     dmenu::MenuView {
         tools_key: if v.playstation { "Create" } else if v.pad { "View" } else { "T" },
-        tools_label: if v.pad { "Expert mode" } else { "Tools" },
+        tools_label: t(if v.pad { "look.simple.expert" } else { "look.tab.tools" }).to_owned(),
+        tools_is_expert: v.pad,
         shortcut:v.shortcut,phase:v.phase,preview:v.preview,
         scale: if v.scale<80 {100}else{v.scale},graph:v.graph.clone(),compact:v.compact,dock:v.dock,dock_right:v.dock_right,
         expert: v.expert,
