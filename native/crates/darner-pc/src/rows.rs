@@ -61,6 +61,7 @@ pub static ROWS: &[Row] = &[
     now("weather_tint", "DARNER_WEATHER_TINT", &["100", "75", "50", "25", "0"]),
     // (No variable: the menu alone turns it on, and says what it waits for.)
     Row { key: "vipt", var: None, does: Does::Now(&["0", "1"]) },
+    Row { key: "vipt_night_only", var: None, does: Does::Now(&["0", "1"]) },
     Row { key: "vipt_profile", var: None, does: Does::Now(&["normal", "light", "high", "max"]) },
     Row { key: "vipt_shadows", var: None, does: Does::Now(&["1", "0"]) },
     Row { key: "vipt_split", var: None, does: Does::Now(&["0", "1"]) },
@@ -153,6 +154,7 @@ pub fn set(key: &str, value: &str) -> bool {
         "water_filter" => render::smooth::ask_water(on),
         "weather_tint" => crate::engine::looks::tint(value.parse().unwrap_or(100)),
         "vipt" => render::vipt::ask(on),
+        "vipt_night_only" => render::vipt::ask_night_only(on),
         "vipt_profile" => render::vipt::ask_profile(value),
         "vipt_shadows" => render::vipt::ask_shadows(on),
         "vipt_split" => render::vipt::ask_split(on),
@@ -225,6 +227,10 @@ pub(crate) fn turn_vipt() {
 
 fn begin_vipt() {
     set("vipt", "1");
+    if let Some(reason) = render::vipt::waiting() {
+        crate::panels::brief(darner_core::i18n::text(reason));
+        return;
+    }
     render::vipt::owe();
     if !render::vipt::ready() {
         crate::panels::brief("Path tracing is starting: a few seconds, the first time a minute or more");

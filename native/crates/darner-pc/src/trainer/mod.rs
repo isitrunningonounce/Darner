@@ -1588,8 +1588,14 @@ pub(crate) fn tick() {
         tell_where_the_player_stands();
     }
     if crate::render::vipt::seen() {
-        if let (Some(h), Some(m)) = (call(N::GetClockHours, &[]), call(N::GetClockMinutes, &[])) {
-            crate::render::vipt::clock(h[0] as u32, m[0] as u32);
+        use crate::render::vipt;
+        // A missing player during loading must not look like midnight.
+        let in_world = !vipt::night_only()
+            || (crate::render::frames::world_drawn() && call(N::PlayerPedId, &[]).is_some_and(|p| [p[0], p[1]] != [0, 0]));
+        if in_world && let (Some(h), Some(m)) = (call(N::GetClockHours, &[]), call(N::GetClockMinutes, &[])) {
+            vipt::clock(h[0] as u32, m[0] as u32);
+        } else {
+            vipt::clock_missing();
         }
     }
     cutscene_poll();

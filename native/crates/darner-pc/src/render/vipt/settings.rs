@@ -37,6 +37,20 @@ pub(super) fn shadows() -> bool {
     SHADOWS.load(Relaxed)
 }
 
+static NIGHT_ONLY: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn ask_night_only(on: bool) {
+    // A previous unscheduled sample may be from the title screen.
+    if on && !night_only() {
+        super::clock_missing();
+    }
+    NIGHT_ONLY.store(on, Relaxed);
+}
+
+pub(crate) fn night_only() -> bool {
+    NIGHT_ONLY.load(Relaxed)
+}
+
 static ON: AtomicBool = AtomicBool::new(false);
 static PROFILE: AtomicU8 = AtomicU8::new(NORMAL);
 /// The left half of the picture keeps the engine's light, to compare.

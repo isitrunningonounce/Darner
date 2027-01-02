@@ -174,6 +174,27 @@ fn the_player_hears_what_came_of_the_key() {
 }
 
 #[test]
+fn dawn_clears_comparison_water_and_history_even_if_night_returns_at_once() {
+    let here = Here::new();
+    let size = [1712, 960];
+    here.open.store(true, Relaxed);
+    here.split.store(true, Relaxed);
+    here.pictured(size, 10, true);
+    assert!(here.begins(0, size, 10).unwrap().anew);
+    here.gathered(10, Ok(()));
+    here.scenes_said(10, [5, 6]);
+    here.water_made(10);
+    here.pictured(size, 10, true);
+    assert_ne!(here.compared.load(Relaxed), 0);
+    assert!(!here.begins(0, size, 11).unwrap().anew);
+    here.close_for_day();
+    assert_eq!(here.divider(2560), 0);
+    assert!(held(&here.named).is_none());
+    assert!(!here.has_water(11) && !here.runs(11) && !here.open.load(Relaxed));
+    assert!(here.begins(0, size, 11).unwrap().anew);
+}
+
+#[test]
 fn the_shared_world_stays_off_a_second_queue() {
     assert!(check_queue(true, false, false).is_ok());
     assert!(check_queue(true, false, true).unwrap_err().contains("Split lighting work"));

@@ -980,6 +980,7 @@ pub(super) const STARTS: &[Start] = &[
     },
     // VIPT's path traced light and how many rays it may use (`crate::render::vipt`): off by default, at once.
     Start { key: "vipt", store: Store::Menu, values: OFF_ON, first: None },
+    Start { key: "vipt_night_only", store: Store::Menu, values: OFF_ON, first: None },
     Start {
         key: "vipt_profile",
         store: Store::Menu,

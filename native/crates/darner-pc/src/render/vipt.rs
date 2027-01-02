@@ -30,11 +30,12 @@ pub(in crate::render) mod guides;
 mod looks;
 pub(in crate::render) mod places;
 mod programs;
+mod schedule;
 pub(in crate::render) mod settings;
 mod world;
 
 pub(in crate::render) use tracer::Tracer;
-pub(crate) use settings::{ask, ask_profile, ask_shadows, ask_split, begins, holds, off_for_now, on, owe, seen, split};
+pub(crate) use settings::{ask, ask_night_only, ask_profile, ask_shadows, ask_split, begins, holds, night_only, off_for_now, on, owe, seen, split};
 use settings::{PROFILES, Profile};
 
 /// So many frames may lie between what one list of the engine's says and another uses: those of two frames are recorded side by side.
@@ -146,7 +147,7 @@ pub(super) struct Here {
     house: Mutex<House>,
     named: Mutex<Option<Named>>,
     last: Mutex<Last>,
-    /// The game's clock when it was last told, in minutes of its day and plus one (0: not yet), and since when it is another hour.
+    /// The game's clock as it was last told ([`schedule`]).
     clock: AtomicU32,
     jumped: Mutex<Option<Jumped>>,
     /// The left half of this frame stays the engine's ([`settings::split`], looked at once a frame: what is left out and what the programs are told go together).
@@ -182,8 +183,14 @@ pub(super) fn knows(program: u64) -> bool {
 
 /// The engine ended a frame.
 pub(super) fn frame(r: &Renderer) {
-    if settings::on() || HERE.any.load(Relaxed) {
-        HERE.turn(r);
+    let any = HERE.any.load(Relaxed);
+    if settings::on() || any {
+        let wait = waiting();
+        // Drain work already submitted even after dawn. Once empty, the
+        // engine renders on its own until the script supplies a night time.
+        if wait.is_none() || any || settings::owes() {
+            HERE.turn(r, wait);
+        }
     }
 }
 
@@ -205,6 +212,18 @@ pub(super) fn divider(width: u32) -> u32 {
 /// that only went by is no jump when it is on again, and a jump is known with its time.
 pub(crate) fn clock(hours: u32, minutes: u32) {
     HERE.clock(hours, minutes);
+}
+
+pub(crate) fn clock_missing() {
+    HERE.clock.store(0, Relaxed);
+}
+
+/// The master switch remains the player's choice, independent of the clock.
+pub(crate) fn waiting() -> Option<&'static str> {
+    if !settings::night_only() {
+        return None;
+    }
+    schedule::waiting(HERE.clock.load(Relaxed))
 }
 
 /// Its memory and programs are there: turned on, it needs a frame or two.
@@ -244,6 +263,9 @@ pub(crate) fn needs_start() -> bool {
 pub(crate) fn status() -> String {
     if !settings::on() {
         return if settings::seen() && crate::panels::end_is_free() { "Off now. End turns it on again" } else { "Off" }.into();
+    }
+    if let Some(reason) = waiting() {
+        return darner_core::i18n::text(reason).into();
     }
     if HERE.ran.load(Relaxed) != 0 {
         let [w, h] = HERE.picture().unwrap_or_default();
@@ -379,8 +401,11 @@ impl Here {
     }
 
     /// Once a frame: memory and programs come when they are wanted and go when they are not.
-    fn turn(&self, r: &Renderer) {
-        self.split.store(settings::split(), Relaxed);
+    fn turn(&self, r: &Renderer, wait: Option<&'static str>) {
+        if wait.is_some() {
+            self.close_for_day();
+        }
+        self.split.store(wait.is_none() && settings::split(), Relaxed);
         self.shadows.store(settings::shadows(), Relaxed);
         let mut house = held(&self.house);
         house.old.retain(|(since, _)| !r.lists.through(*since));
@@ -400,7 +425,7 @@ impl Here {
                 Err(_) => {}
             }
         }
-        let on = settings::on();
+        let on = settings::on() && wait.is_none();
         if !on {
             // (Turned on again, it is tried again.)
             house.refused = None;
@@ -430,7 +455,7 @@ impl Here {
             }
             Err(why) => {
                 self.stands_back(why.clone());
-                if house.idle.get_or_insert_with(Instant::now).elapsed() >= stays(on, settings::is_off_for_now()) {
+                if house.idle.get_or_insert_with(Instant::now).elapsed() >= stays(on || (settings::on() && HERE.clock.load(Relaxed) == 0), wait.is_none() && settings::is_off_for_now()) {
                     if let Some(making) = &house.making {
                         making.given_up.store(true, Relaxed);
                     }
@@ -447,7 +472,10 @@ impl Here {
         self.open.store(open, Relaxed);
         if settings::owes() {
             let refused = matches!(&wanted, Ok(level) if house.refused.as_ref().is_some_and(|r| r.0 == *level));
-            if let Some(news) = self.news(wanted.as_ref().err(), refused) {
+            if let Some(reason) = wait {
+                settings::told();
+                crate::panels::brief(darner_core::i18n::text(reason));
+            } else if let Some(news) = self.news(wanted.as_ref().err(), refused) {
                 settings::told();
                 crate::panels::brief(&news);
             }
@@ -455,6 +483,18 @@ impl Here {
         let holds = held(&self.tracer).is_some() || held(&self.looks).is_some() || house.making.is_some() || !house.old.is_empty();
         let any = guides || holds || house.refused.is_some();
         self.any.store(any, Relaxed);
+    }
+
+    /// A time jump may cross dawn and dusk within a couple of frames.
+    /// No pending comparison, water result or gather may bridge that gap.
+    fn close_for_day(&self) {
+        if self.open.swap(false, Relaxed) {
+            *held(&self.named) = None;
+            held(&self.last).times = 0;
+        }
+        self.ran.store(0, Relaxed);
+        self.compared.store(0, Relaxed);
+        self.water.store(0, Relaxed);
     }
 
     /// What a key that turned it on came to. (None: that is not known yet.)
@@ -538,14 +578,9 @@ impl Here {
     /// A night slept through, or a time picked in the trainer: the light kept on walls and in the haze is that of another hour, and what is seldom looked at
     /// would keep it for a minute and more.
     fn clock(&self, hours: u32, minutes: u32) {
-        const DAY: u32 = 24 * 60;
-        const JUMP: u32 = 20;
-        let now = (hours * 60 + minutes) % DAY;
-        let gone = match self.clock.swap(now + 1, Relaxed) {
-            0 => 0,
-            was => (now + DAY - (was - 1)) % DAY,
-        };
-        if gone.min(DAY - gone) > JUMP {
+        let now = schedule::sample(hours, minutes);
+        let previous = self.clock.swap(now, Relaxed);
+        if schedule::jumped(previous, now) {
             *held(&self.jumped) = Some(Jumped { at: Instant::now(), times: 0 });
         }
     }
@@ -603,7 +638,7 @@ impl Here {
     }
 }
 
-/// How long memory that is of no use stays.
+/// How long memory that is of no use stays. (`on`: also while only the clock is not known, as when a place loads at night.)
 fn stays(on: bool, off_for_now: bool) -> Duration {
     match (on, off_for_now) {
         (true, _) => IDLE,
